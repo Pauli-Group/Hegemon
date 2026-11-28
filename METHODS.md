@@ -1844,7 +1844,9 @@ stale parent, invalidated prepared contents, expiry, malformed fields and insuff
 work. Pending-action generation refreshes newly issued templates but does not
 invalidate an older, still-valid same-parent block snapshot. The local Stratum
 adapter reconstructs the same bytes independently and
-forwards only network-target solutions. Difficulty-1 share accounting never changes
+forwards only network-target solutions. It acknowledges
+`mining.extranonce.subscribe` because extranonce1 stays fixed for the
+connection. Difficulty-1 share accounting never changes
 network consensus. `scripts/test_bitcoin_asic_stratum.py` exercises real TCP protocol
 traffic; `scripts/test_bitcoin_asic_live.py --node-bin ABSOLUTE_BINARY` tests two
 disposable nodes, independent work solving, sync and restart. Hardware validation
