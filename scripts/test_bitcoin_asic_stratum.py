@@ -191,6 +191,24 @@ class StratumTCPTest(unittest.TestCase):
         self.send(5, "mining.submit", ["miner.1", "job-1", ex2, notify[7], nonce])
         self.assertEqual(self.read()["error"][1], "duplicate share")
 
+    def test_extranonce_subscription_is_acknowledged(self):
+        # Rented S19j Pro hashrate on MiningRigRentals sends this right after
+        # subscribe, reusing the subscribe id, and reconnects on a false reply
+        # without ever authorizing. extranonce1 is fixed per connection, so no
+        # mining.set_extranonce can follow and acknowledging is accurate.
+        ex1 = self.subscribe()
+        self.send(2, "mining.extranonce.subscribe", [])
+        ack = self.read()
+        self.assertEqual(ack["id"], 2)
+        self.assertIs(ack["result"], True)
+        self.assertIsNone(ack["error"])
+        notify = self.authorize()
+        self.send(4, "mining.submit", self.solution_params(ex1, notify))
+        self.assertTrue(self.read()["result"])
+        self.assertEqual(len(self.rpc.submissions), 1)
+        self.send(5, "mining.suggest_difficulty", [1024])
+        self.assertIs(self.read()["result"], False)
+
     def test_wrong_password_and_malformed_submission(self):
         self.subscribe()
         self.authorize("wrong")

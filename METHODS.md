@@ -1958,7 +1958,9 @@ stale parent, invalidated prepared contents, expiry, malformed fields and insuff
 work. Pending-action generation refreshes newly issued templates but does not
 invalidate an older, still-valid same-parent block snapshot. The local Stratum
 adapter reconstructs the same bytes independently and
-forwards only network-target solutions. Difficulty-1 share accounting never changes
+forwards only network-target solutions. It acknowledges
+`mining.extranonce.subscribe` because extranonce1 is fixed per connection and
+`mining.set_extranonce` is never sent. Difficulty-1 share accounting never changes
 network consensus. A validated network-target solution remains reserved in its
 existing bounded client handler when native JSON-RPC rejects it with exact code
 `-32602` and message `ASIC block import busy; retry solution`. The adapter retries
