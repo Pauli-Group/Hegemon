@@ -75,7 +75,12 @@ between `nbits` and the node's expanded target.
 
 Each connection gets a unique extranonce1 and provides the extranonce2 size
 returned by `mining.subscribe` (20+8 by default, 24+4 with the compatibility
-option). The node provides a serialized Bitcoin-shaped synthetic
+option). extranonce1 never changes for the life of a connection, so
+`mining.extranonce.subscribe` is acknowledged with `true` and no
+`mining.set_extranonce` is ever sent; some rental proxies disconnect before
+authorizing when that request is refused. `mining.suggest_difficulty` is
+answered `false` and `--share-difficulty` stays authoritative. The node
+provides a serialized Bitcoin-shaped synthetic
 coinbase wrapper. Its bytes are
 `coinbase_prefix || extranonce1 || extranonce2 || coinbase_suffix`.
 Double SHA-256 of those bytes is the sole merkle root, so `mining.notify` has
