@@ -83,7 +83,7 @@ class FormattingTests(unittest.TestCase):
 
     def test_all_checked_in_migrations_bind_exact_current_files_and_old_debt(self):
         baseline = gate.load_baseline(gate.ROOT / gate.BASELINE)
-        self.assertEqual(len(gate.REVIEWED_SOURCE_MIGRATIONS), 3)
+        self.assertEqual(len(gate.REVIEWED_SOURCE_MIGRATIONS), 4)
         for row in gate.REVIEWED_SOURCE_MIGRATIONS:
             self.assertEqual(baseline[row['path']], row['qualified_sha256'])
             self.assertEqual(hashlib.sha256((gate.ROOT / row['path']).read_bytes()).hexdigest(), row['postimage_sha256'])
