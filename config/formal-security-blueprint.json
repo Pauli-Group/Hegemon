@@ -8,8 +8,8 @@
       "command": "cargo test --quiet --manifest-path scripts/hegemon_formal_core/Cargo.toml governance_",
       "status": "passed",
       "exit_code": 0,
-      "executed_at": "2026-12-03T04:54:40Z",
-      "policy_inputs_blake3": "940fa0425dd4250350e14478636a0f44ed1ad46810ceae3835e2735a0a67b14b",
+      "executed_at": "2026-12-03T05:09:37Z",
+      "policy_inputs_blake3": "2c1119be5060da043a527680feb2d402b114530f46f1ebb2507188501e6ee63c",
       "report": {
         "passed": true,
         "test_filter": "governance_",
@@ -134,7 +134,7 @@
         "reviewer": "Codex (internal CI hygiene review)",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Internal source review on 2026-10-02: PR-only profile inspection accepts only the exact fail-closed unapproved-profile refusal and reports production_authority=false; tag release remains strict, and the historical native-backend posture does not authorize RP05. Focused profile and policy regressions pass. This is not an independent review, live binary attestation, or production authorization. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "3876ad3788a9a059eb6f195b6607d04e8afcf07fcf45b213f357080ae2a5afa7"
+        "content_blake3": "4f95a2c45a710753d40f32a4f00356482f5b2423696e834221f75c5ffa4ca963"
       },
       "falsification_cases": [
         {
