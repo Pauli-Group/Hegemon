@@ -217,6 +217,29 @@ filter_reject_only_matches() {
     done
 }
 
+# strings also emits short printable runs from machine instructions. Keep
+# case-insensitive matches for KZG in context and in structured identifiers.
+# An isolated acronym needs conventional spelling to count as text.
+filter_forbidden_binary_metadata() {
+    LC_ALL=C awk '
+        {
+            folded = tolower($0)
+            if (folded ~ /(^|[^[:alnum:]_])pallas([^[:alnum:]_]|$)|(^|[^[:alnum:]_])vesta([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])rsa([^[:alnum:]]|$)|(^|[^[:alnum:]])rsa_|(^|[^[:alnum:]_])plonk([^[:alnum:]_y]|$)/) {
+                print
+                next
+            }
+            if (folded ~ /(^|[^[:alnum:]])kzg([0-9]+|_[[:alnum:]_]+|commitment|proof)([^[:alnum:]_]|$)/) {
+                print
+                next
+            }
+            if (folded ~ /(^|[^[:alnum:]_])kzg([^[:alnum:]_]|$)/ &&
+                (folded !~ /^[^[:alnum:]_]*kzg[^[:alnum:]_]*$/ || $0 ~ /kzg|Kzg|KZG/)) {
+                print
+            }
+        }
+    '
+}
+
 search_source_pattern() {
     local pattern="$1"
 
@@ -442,7 +465,7 @@ if [ -f "$release_bin" ]; then
                 | filter_transparent_metadata_matches binary \
                 || true
             strings "$release_bin" 2>/dev/null \
-                | grep -iE "(^|[^[:alnum:]_])pallas([^[:alnum:]_]|$)|(^|[^[:alnum:]_])vesta([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])rsa([^[:alnum:]]|$)|(^|[^[:alnum:]])rsa_|(^|[^[:alnum:]_])plonk([^[:alnum:]_y]|$)|(^|[^[:alnum:]_])kzg([^[:alnum:]_]|$)" \
+                | filter_forbidden_binary_metadata \
                 || true
         )
         if [ -n "$symbol_matches" ]; then

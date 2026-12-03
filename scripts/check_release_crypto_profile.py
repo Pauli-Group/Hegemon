@@ -292,7 +292,7 @@ V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '6f7fc54022836421
  'scripts/check_v011_release_successor.py': '57fc47600c605512b00e9ca7cc7413fa1ca2d8e43d95adb226b633d610f9e603',
  'scripts/materialize_v011_predecessor.py': '0dc2b129332bf1276e5790a2db2682946e54f5af6b6850eaca50ca9e17b4dee5',
  'scripts/release_artifact_manifest.py': '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb',
- 'scripts/security-audit.sh': 'd2e5f5d954ef2de1b11399bd16549982a301fa988a38951c364cb6709e81fdc0'}
+ 'scripts/security-audit.sh': '776b819fc7ad79715914257aeda140d1268e60cb548b455ecac31a030979c370'}
 
 
 def sha256_file(file: Path) -> str:
