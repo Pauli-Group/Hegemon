@@ -35,9 +35,13 @@ pub(crate) fn error(message: &'static str) -> crate::TransactionCircuitError {
     crate::TransactionCircuitError::ConstraintViolation(message)
 }
 
-/// Source identity includes the actual graph, compression and proof backend.
-/// It is a provenance binding, not a proof of Rust/Lean equivalence.
+/// Relation identity used by asset spend proofs and their envelopes.
 pub fn relation_digest() -> [u8; 64] {
+    crate::qualified_relation::wire_digest(source_relation_digest())
+}
+
+/// Fingerprint of the actual graph, compression and proof backend.
+pub fn source_relation_digest() -> [u8; 64] {
     use sha2::{Digest as _, Sha512};
     static DIGEST: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
     *DIGEST.get_or_init(|| {
