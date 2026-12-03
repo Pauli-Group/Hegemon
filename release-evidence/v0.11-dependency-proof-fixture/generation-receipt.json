@@ -1,0 +1,367 @@
+{
+  "schema": "hegemon.v011.dependency-policy-proof-generation.v1",
+  "scope": "disposable-case-proving-and-inner-proof-verification",
+  "status": "PASS",
+  "exit_code": 0,
+  "source_revision": "f3c858dbc81ee907a1d477668d4595fbb9b05577",
+  "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
+  "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+  "cargo_lock_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
+  "command": [
+    "cargo",
+    "+1.91.1",
+    "test",
+    "--locked",
+    "--offline",
+    "--release",
+    "--jobs",
+    "2",
+    "-p",
+    "transaction-circuit",
+    "--lib",
+    "private_spend::policy_tests::bounded_policy_actual_proof_overhead",
+    "--",
+    "--exact",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "output_env": "HEGEMON_POLICY_PROOF_DIR",
+  "test_source_sha256": "151619b3588a7354b23879eb2bdc04ebe0fcaa51d70381d1478f7a087bd0c0d4",
+  "compiled_test_binary": {
+    "path": "transaction_circuit-004db7c54a274afa",
+    "bytes": 18893024,
+    "sha256": "5bbf1f712719896b7bee618353798a5af8782eecfff9d2ccbe71f0ceeb292019"
+  },
+  "stdout_stderr_sha256": "2ced8b517745a3084a7ada17a7828b9201680f5c635be378b1958e9026867a2e",
+  "elapsed_seconds": 206.42,
+  "measurements": [
+    {
+      "canonical_wires": 4547,
+      "carrier_bytes": 177065,
+      "case": "ordinary",
+      "linear_equations": 21320,
+      "nonlinear_batches": 721,
+      "proof_bytes": 171281,
+      "proving_seconds": 37.626037167,
+      "public_words": 86,
+      "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+      "rows": 837,
+      "verification_seconds": 0.427246625
+    },
+    {
+      "canonical_wires": 4547,
+      "carrier_bytes": 177065,
+      "case": "policy_create",
+      "linear_equations": 21320,
+      "nonlinear_batches": 721,
+      "proof_bytes": 171281,
+      "proving_seconds": 31.7415815,
+      "public_words": 86,
+      "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+      "rows": 837,
+      "verification_seconds": 0.324980583
+    },
+    {
+      "canonical_wires": 4547,
+      "carrier_bytes": 177065,
+      "case": "absolute_height",
+      "linear_equations": 21320,
+      "nonlinear_batches": 721,
+      "proof_bytes": 171281,
+      "proving_seconds": 36.448725667,
+      "public_words": 86,
+      "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+      "rows": 837,
+      "verification_seconds": 0.4264065
+    },
+    {
+      "canonical_wires": 4547,
+      "carrier_bytes": 177065,
+      "case": "policy_hash_release",
+      "linear_equations": 21320,
+      "nonlinear_batches": 721,
+      "proof_bytes": 171281,
+      "proving_seconds": 41.348880166,
+      "public_words": 86,
+      "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+      "rows": 837,
+      "verification_seconds": 0.456545375
+    },
+    {
+      "canonical_wires": 4547,
+      "carrier_bytes": 177065,
+      "case": "htlc_release",
+      "linear_equations": 21320,
+      "nonlinear_batches": 721,
+      "proof_bytes": 171281,
+      "proving_seconds": 51.417655416,
+      "public_words": 86,
+      "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+      "rows": 837,
+      "verification_seconds": 0.877304708
+    }
+  ],
+  "retained_disposable_artifact_inventory": [
+    {
+      "name": "absolute_height.proof",
+      "bytes": 171281,
+      "sha256": "060e06d238a74b2bc24e3b0f3cd6377c1d5cccd9629fe53f25ebb8281ec42a3c"
+    },
+    {
+      "name": "absolute_height.statement",
+      "bytes": 688,
+      "sha256": "66bbd965bf5c9a55c97cd9783dc327fa4c075484e2db22af7ab31cd2d5bc13b0"
+    },
+    {
+      "name": "htlc_release.proof",
+      "bytes": 171281,
+      "sha256": "fe0eaa25b1329bbc0d40896d4aae275e2a495b467befe697582cbdbde2457913"
+    },
+    {
+      "name": "htlc_release.statement",
+      "bytes": 688,
+      "sha256": "c6267fdc99026543872cacf34f9ba52670c34c0523d95a60da49e4c8e1f6ba29"
+    },
+    {
+      "name": "ordinary.proof",
+      "bytes": 171281,
+      "sha256": "791905db30518f4c9e1d78b8523d77b4cc516c64367bba3cb0c3b943f60017ac"
+    },
+    {
+      "name": "ordinary.statement",
+      "bytes": 688,
+      "sha256": "07bf3c7ae29cfa21b2654731835e34af244c370e069e6ef1896cde1c8094de80"
+    },
+    {
+      "name": "policy_create.proof",
+      "bytes": 171281,
+      "sha256": "abfcee21f2d7d611ee41bbc01a3fb14a0035739bf2ef0a9328ce96ff88b12bd4"
+    },
+    {
+      "name": "policy_create.statement",
+      "bytes": 688,
+      "sha256": "cae926d92fc29f4308c9140e218b2e19f78757423cb73489f81a090074f9a3f5"
+    },
+    {
+      "name": "policy_hash_release.proof",
+      "bytes": 171281,
+      "sha256": "2bfd05a97db73f51e457ee9fb2f255279a2dcae02b1c30b2495f74a7b64bc31e"
+    },
+    {
+      "name": "policy_hash_release.statement",
+      "bytes": 688,
+      "sha256": "d28560ebe0a98fc6cd028bb8e630b4c5af3ba1aa79f814d744aa6a8beb57b06c"
+    }
+  ],
+  "artifact_bytes_retained": 859845,
+  "source_inputs": [
+    {
+      "path": "circuits/transaction/src/private_spend.rs",
+      "bytes": 7386,
+      "sha256": "a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend/types.rs",
+      "bytes": 8729,
+      "sha256": "3807e1ff9f5cd02a4ce3a052a4afee0201b7fed7f8870b6f84b9c5e295f80770"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend/circuit.rs",
+      "bytes": 31692,
+      "sha256": "3a3a6517c7c95954ac396cd0e86829e9f66830e389507e213dbc82c55ff3c560"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend/helpers.rs",
+      "bytes": 4206,
+      "sha256": "69ed26b27cbb1d9e30d2bc93e6d1a687dc4826c63c44ce26a39b2e25d1abc2d1"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend/proof.rs",
+      "bytes": 3129,
+      "sha256": "2b71ea0b82d9fbbab5a6910de504682b9cee7d643594e9012737da3be1a7164d"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/circuit.rs",
+      "bytes": 59217,
+      "sha256": "364d4a90fba65d175f1fad4719caa23e30551dace9dca080feb4221b9275d501"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/sha256.rs",
+      "bytes": 16099,
+      "sha256": "d8e89fee084c66b04f4b86f3a118ce62881f4459a4eb37e8c1ee376370bcac2b"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc.rs",
+      "bytes": 29318,
+      "sha256": "e5926e5bee015a4cdc5c09c316e4fc0640a45fd0a7d6fee94abcd0d6869b901f"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_engine.rs",
+      "bytes": 813327,
+      "sha256": "e22044a84cacce46c266871dab74fc50eeb42c09ee147393c48a68ef2a5767c7"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_semantics.rs",
+      "bytes": 94303,
+      "sha256": "e9230ee4e62490800052627a014521e4a7c9403875d1504864183cd105e61e51"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_hx512_transcript.rs",
+      "bytes": 165633,
+      "sha256": "c9be52de7e56114727786c91a2b5c4347ae3ecfa90940b1cc8fa734c5fb7b104"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_v6_transcript.rs",
+      "bytes": 66023,
+      "sha256": "4f5833df06e8c8794cd04ddc3f3af053b47f200fd5f70231205b45a02eac4350"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_poseidon2_v8_rng_refinement.rs",
+      "bytes": 39660,
+      "sha256": "9671291f7ac84826cd3bea4617e41e1cf0adb7d829bdaa41113f7ea198669edc"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_poseidon2_v8_hash_schedule.rs",
+      "bytes": 78203,
+      "sha256": "f63bb415778dd2e0dacc7a2814861db24e48fb7f086f3f4799bf26cbf5dc955f"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_poseidon2_v8_types.rs",
+      "bytes": 103089,
+      "sha256": "0d40897eb0699fa3f09fada0dced803140c7475deb40d6b03117c9306a2e7329"
+    },
+    {
+      "path": "circuits/transaction-core/src/constants.rs",
+      "bytes": 6390,
+      "sha256": "3f1ec13a129bdd3bba8d0e07d3198ff1e8c6fa4b2ecec5e517743427264a20e4"
+    },
+    {
+      "path": "circuits/transaction-core/src/poseidon2_width16.rs",
+      "bytes": 27910,
+      "sha256": "18a9f3227e7fd46eca03a7963cb9998a777b00579b42843863eadeb9e2386b09"
+    },
+    {
+      "path": "circuits/transaction-core/src/poseidon2.rs",
+      "bytes": 3649,
+      "sha256": "0432952fef6850604773e6f42b7f9e03b898da1ab316e476069e58450484ec25"
+    },
+    {
+      "path": "circuits/transaction-core/src/hashing_pq.rs",
+      "bytes": 9481,
+      "sha256": "7d66a5cfe78d275b06f9f31cf7bd2b925690d8a6c3b028a1ee466292b05fb27f"
+    },
+    {
+      "path": "circuits/hegemon-field/src/lib.rs",
+      "bytes": 9190,
+      "sha256": "6058cb6f76eae3f5e6ab89405da433e0c28aef09dfc4f38d62c36d6d20cd7d1c"
+    },
+    {
+      "path": "crypto/src/private_note_encryption.rs",
+      "bytes": 16042,
+      "sha256": "4a3e256b01c3b541743b983fd34559d0b04968d2f35e07066a713ef480ab328a"
+    },
+    {
+      "path": "crypto/src/private_note_payload.rs",
+      "bytes": 31297,
+      "sha256": "37237a1a5ad8935dc17712be93d938878fa21eac72fc290002b30509e5d89d79"
+    },
+    {
+      "path": "crypto/src/ml_kem.rs",
+      "bytes": 13191,
+      "sha256": "8de074b11cb2c90a2d153e5351d6fc362b53eef0fbfab03bc5e37971c216dcd4"
+    },
+    {
+      "path": "crypto/src/deterministic.rs",
+      "bytes": 1577,
+      "sha256": "a552882af1525208bb5fc67cc682a23b3f57befd18bc0be497ed89f1beefa9d5"
+    },
+    {
+      "path": "crypto/src/traits.rs",
+      "bytes": 1725,
+      "sha256": "ccecb299964b31735b5499b7a15686cb168c0d79c6fbd08a67dc28544f58f631"
+    },
+    {
+      "path": "crypto/hash384/src/lib.rs",
+      "bytes": 36998,
+      "sha256": "0f36a3887f33a07c504cd3e19b05c87b9b7c7059947cedb42e1ab8f025356a6e"
+    },
+    {
+      "path": "protocol/shielded-pool/src/private_spend_transport.rs",
+      "bytes": 19176,
+      "sha256": "7bb336db9cfc8f076688d456d86571b4c867d0c8bb38d3bd7adf1e704085eb04"
+    },
+    {
+      "path": "protocol/versioning/src/launch_candidate_identity.rs",
+      "bytes": 1514,
+      "sha256": "4bd486cfd3333f8f817b4d8c147b7f4422497923e9456d684fb61e92f6db0dc1"
+    },
+    {
+      "path": "circuits/transaction-core/src/bounded_policy.rs",
+      "bytes": 9695,
+      "sha256": "e4fb340e9c905d5d46abf6a920d39336bb6db52444e4c88ff3668b1671cdfe49"
+    },
+    {
+      "path": "circuits/transaction/src/lib.rs",
+      "bytes": 21249,
+      "sha256": "d6dbc8c96e4e8e3b3c656d5f085576989be1f9ac3ecc6dc999c56278dc78893e"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/affine.rs",
+      "bytes": 44827,
+      "sha256": "b650da97ab6868853df4397de8d53c591a5ee44976371ad42ee1b38d86809f1d"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/boolean_guards.rs",
+      "bytes": 7480,
+      "sha256": "eb716cec59d45235b2d94865baf4f28b4af9259f69e0c405f6a2dc2650f5fad2"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/source_cse.rs",
+      "bytes": 19738,
+      "sha256": "9e573c5a8579a516f9cff092abdce06a7a04a49f212fccc14138b088b20f0be6"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/sha_lowering.rs",
+      "bytes": 11568,
+      "sha256": "f495c644d07929c3ebdc4b13e63650e6aa6d83c62309e6a6bc61601b947e7ad6"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/compact_sha256.rs",
+      "bytes": 20096,
+      "sha256": "3811261d5266a1da2e45d68e9fdb1d95c98c01e9e9507c7eb9c0e73fc4172ec0"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/compact_sha_certificate.rs",
+      "bytes": 8238,
+      "sha256": "96cb4055429de276776d6048c290f42ceaffd615cc8229015aec3c2080ca6b0e"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/compact_sha_lowering.rs",
+      "bytes": 11486,
+      "sha256": "4fce6db528ef66f683a34f0741ed29dd1682e8046e6e555d3a97856e743193c2"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_htlc/packed_poseidon_lowering.rs",
+      "bytes": 9436,
+      "sha256": "ec8312b4eff08d8e0e0b4f07420595fabc3b1a05abd0003ed7fb80b9620891d6"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend_packed_poseidon.rs",
+      "bytes": 9693,
+      "sha256": "17fe979a0f052cfb474ad71e12e04c0c41ac5a6d296a0798edab609371cbc833"
+    },
+    {
+      "path": "circuits/transaction/src/smallwood_poseidon2_v8_hash_constraints.rs",
+      "bytes": 50996,
+      "sha256": "05cb932d7ba46dcba1a0ad042490d3a815c3baa122f176b453eb46faf032ca54"
+    },
+    {
+      "path": "Cargo.lock",
+      "bytes": 112119,
+      "sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d"
+    }
+  ],
+  "new_network_lifecycle": false,
+  "production_authority": false
+}

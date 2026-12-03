@@ -8,8 +8,8 @@
       "command": "cargo test --quiet --manifest-path scripts/hegemon_formal_core/Cargo.toml governance_",
       "status": "passed",
       "exit_code": 0,
-      "executed_at": "2026-10-27T04:59:06Z",
-      "policy_inputs_blake3": "94109ea4905258a2156a7687be6c14bc5806f894048739326ff6e4acc39efb9b",
+      "executed_at": "2026-12-03T05:09:37Z",
+      "policy_inputs_blake3": "2c1119be5060da043a527680feb2d402b114530f46f1ebb2507188501e6ee63c",
       "report": {
         "passed": true,
         "test_filter": "governance_",
@@ -72,7 +72,7 @@
         "reviewer": "Codex (internal CI hygiene review)",
         "reviewed_at": "2026-10-02",
         "notes": "Pending independent review. Internal source review on 2026-10-02: unmaintained findings remain visible as nonblocking maintenance notices; vulnerabilities, unsoundness, and yanked findings still block unless covered by exact current waivers; unknown warning kinds and malformed warning shapes fail closed; unused waivers still reject. The focused gate regression suite passes. This is not an independent review or assurance of advisory database completeness. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. The current dependency lock has four security updates; current-source proof qualification remains separate from retained predecessor evidence.",
-        "content_blake3": "c931674c5c206d48a53ac341df8018afe5a04726a8caa2f9fd53268447de68a7"
+        "content_blake3": "4e72c1744450cede5788f29ad95b9caf4bdc46d1ecb020c36c426712f631ec2a"
       },
       "falsification_cases": [
         {
@@ -134,7 +134,7 @@
         "reviewer": "Codex (internal CI hygiene review)",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Internal source review on 2026-10-02: PR-only profile inspection accepts only the exact fail-closed unapproved-profile refusal and reports production_authority=false; tag release remains strict, and the historical native-backend posture does not authorize RP05. Focused profile and policy regressions pass. This is not an independent review, live binary attestation, or production authorization. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "c2279652c3230193635e457010a2d11de1e64ee42bd7b5bf9c03c608f3ed6c38"
+        "content_blake3": "4f95a2c45a710753d40f32a4f00356482f5b2423696e834221f75c5ffa4ca963"
       },
       "falsification_cases": [
         {
@@ -190,7 +190,7 @@
         "reviewer": "Codex (internal CI hygiene review)",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Internal source review on 2026-10-02: CI policy negative tests pin the dependency waiver gate, the PR-only unapproved-profile review flag, the zero-funds app review mode, and release-build dependencies; release workflow calls remain strict. CI no longer labels the historical native-backend package as current RP05 authority; tag release retains its package/posture checks. This does not establish live remote ruleset enforcement, runner integrity, production authority, or independent review. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal CI execution metadata refresh (2026-10-23): test optimization level 2 and two-job/Rayon concurrency bounds change execution cost; existing tests, overflow checks, debug assertions, strict release controls and timeout remain in force. This refresh adds no cryptographic assurance. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "a570068f2fb8835326c71357756d2ebccc3733bdc75c7a2fdf18b947e3a57e8e"
+        "content_blake3": "864ee47a425acfeddec36447f652bb3004687446b3adf974f55965dab08d868c"
       },
       "falsification_cases": [
         {
@@ -276,7 +276,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as the final closure/accounting certificate for internal theorem coverage plus explicit external assumptions. It is not an unconditional proof of cryptographic primitive hardness or remote infrastructure behavior. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "da81afd68cecbe707efd67e3a7940418b0515d17df20f8f5324270adf8e37bac"
+        "content_blake3": "af8dacded5be7b74f54eed71813f3764a52c6ebe2b667509631d569e7b9d1672"
       },
       "falsification_cases": [
         {
@@ -958,7 +958,7 @@
         "reviewer": "codex-security/adversarial-diff",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Generated table and semantic-program gates establish bounded exact-map conformance and internal production-family implications, but accepted-proof extraction and deployed AIR/row implementation-equivalence remain open while knowledge-soundness, canonical-semantic-refinement, and Poseidon2 constraint-digest-refinement evidence are premises. The executable Poseidon2 mirror and known-answer vectors do not discharge pair-local collision resistance. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "7f72ce7a76c06eda16a2db9958ecfb25eef3ad3c7eb530668ddaaaeeee6eb5e1"
+        "content_blake3": "b29a600b3d4521155d4d46c21c4297cfa04b1d6b474f61dacee26af890ebdc44"
       },
       "falsification_cases": [
         {
@@ -1057,7 +1057,7 @@
         "reviewer": "codex-security/adversarial-diff",
         "reviewed_at": "2026-10-27",
         "notes": "Pending final headless review. Internal review replaced a caller-populated row certificate with an executable exact-map decision, but accepted-proof extraction still requires `DeployedSmallWoodKnowledgeSoundnessEvidence`; canonical-semantic refinement, Poseidon2 output binding, universal Rust/AIR equivalence, primitive hash security, and proof-system soundness remain explicit. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "4b20eab818f94fc690fb7c93f2e7b5eb4d8b180c2f4f945b65102591ffc7200c"
+        "content_blake3": "a94bb9840db2c292c9230cb238948da33e307765d2d6492af5fd2552653c25ac"
       },
       "falsification_cases": [
         {
@@ -1156,7 +1156,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a non-production canonical verifier-boundary refinement. It packages the deployed relation, accepted-transaction, transcript, native tx-leaf, and split spend/balance proof-boundary facts for future AIR/refinement proof work, but does not certify deployed STARK, SmallWood, or native verifier soundness. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "3cc5745e7f2bc45bb4156247da0083c8f50db2aabfdb631e4bf98fb0ccfcb79f"
+        "content_blake3": "bc11798ed16b529ab16188abec563d8ae270a3c950695f367d28e183127c112b"
       },
       "falsification_cases": [
         {
@@ -1254,7 +1254,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a non-production transaction and accepted-transaction-chain asset-isolation boundary with a production-bound public stablecoin exception payload surface, explicit live-policy authorization predicate, wallet-side storage-backed policy/oracle/attestation payload-construction regression, native import-time protocol-manifest policy/oracle/attestation/lifecycle/freshness/bounds admission, and a theorem bridge from accepted native authorization to the live-policy predicate for exactly matching production/public payloads. It does not certify replayed dynamic stablecoin policy state or bridge mint authorization. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "65ed7fded366ebba4d17ea086f663e58d88a6be64948415717ab7e949fa8bf02"
+        "content_blake3": "f11822d1fe4f3fc1b817e3c536a897d7f14de9603312e28e9242adaedc7915b4"
       },
       "falsification_cases": [
         {
@@ -1557,7 +1557,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a non-production leakage-boundary model. It defines the observer projection used by future privacy games, composes native tx-leaf output-slot binding into that surface, and now proves combined private-witness/prover-randomness/local action/address/wallet-bookkeeping/network metadata exclusion for observer, public metadata, batch/timing, and valid-chain-surface projections. It does not prove cryptographic zero-knowledge or ciphertext confidentiality. The wallet ciphertext archive publication gate is now Lean/vector checked for contiguous indices and leaf-count bounds. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "627ffb7c0f8475bde61031c4f7a100cd1562590333982307a1bb7efc32633668"
+        "content_blake3": "10c7bf00cee7012d3e9b835ef0fbeb32c465710e55cc0f3d7e33505333589366"
       },
       "falsification_cases": [
         {
@@ -1659,7 +1659,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a research privacy-game boundary with explicit cryptographic, proof-system, wallet metadata, timing/batching, and network metadata assumptions plus production wallet randomness/bookkeeping/address-metadata regressions, PQ connection/relay metadata projection regression, and native mineable candidate-selection conformance. The secret-resampling and open-assumption package theorems strengthen deterministic unlinkability coverage, the seed-hardened PQ residual certificate removes KEM seed-source misuse from the residual by consuming the accepted KEM transcript/KDF certificate, and the materialized-sidecar PQ certificate carries those residuals through the accepted sidecar publication witness. This node still does not claim to mechanize ML-KEM, AEAD, RNG, global miner fairness, or simulator-based zero-knowledge security. The wallet ciphertext archive publication gate is now Lean/vector checked for contiguous indices and leaf-count bounds. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "8b0a2a2fdbe16163341a02cf9c7df3f010dd74416f972ffa8441f56fa5d4667e"
+        "content_blake3": "51e367222d78c0eff3115cb259c9c63702ebc2e8f09404febb5c19a6ac372c39"
       },
       "falsification_cases": [
         {
@@ -8692,7 +8692,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a research-only cross-boundary composition. It narrows the native tx-leaf/action to canonical statement/proof facts assumption-free and to the accepted-transaction relation under deployed verifier soundness; it does not certify the backend proof system. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "81babe452a82e0d993c38b4755af74a4d1f6344287cf6adf87b2c8e1c27a0068"
+        "content_blake3": "09808db3c9f2927875b8485331aae4e09efcb5f8f366f7623fdf42e28b0b875e"
       },
       "falsification_cases": [
         {
@@ -11583,7 +11583,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as Lean theorem evidence plus generated Rust conformance vectors for deterministic post-verifier bridge receipt output admission. Scope is the decoded output gate, not receipt cryptographic soundness. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "c8ad1483cbe21f13ba5aa03e193a9067ff6a2aa5bd4bb1c2c4a5c6dd96673c9d"
+        "content_blake3": "a8839525a9c99ea8dfc859b0452b501a0bb9c537990842e15095b0f804e895f6"
       },
       "falsification_cases": [
         {
@@ -13088,7 +13088,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a Lean composition slice over already production-bound DA, sidecar, artifact, semantic, wire projection, projected replay, and raw-decoded projected replay predicates. Scope excludes arbitrary raw byte parser equivalence, DA availability, hash security, recursive proof soundness, and complete native-node equivalence. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "d2b8fe3cafaa67bf158179b9619ff55b5db88ad2d32f4522c024a94486186d50"
+        "content_blake3": "3f381a350c6f767d13eac35e77c308b6a332daca15b38f404dce625843513b94"
       },
       "falsification_cases": [
         {
@@ -13154,7 +13154,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a Lean composition slice over already production-bound raw ingress, sidecar reload, transfer-state, DA binding, and projected replay predicates. Scope excludes full parser byte refinement, DA availability, hash security, proof soundness, and complete native-node equivalence. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "f9fa56b0e4ac61fb8bb2b86319f40e94749e06559eb0f5c25f24ccad0cd241df"
+        "content_blake3": "435cb1e3fe201a8f8d3f2331b77b2047ca21b83606578f1f7ff4a30d7cdeffae"
       },
       "falsification_cases": [
         {
@@ -13225,7 +13225,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean composition over already production-bound raw-ingress sidecar replay, pending-action byte publication, canonical publication, and native tx-leaf/canonical statement artifact predicates. Scope excludes arbitrary-byte parser internals, cryptographic soundness, DA availability, proof soundness, and complete native-node refinement. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "5a928068c5e84b39184b0db1c75c314559868444de069514d00252b8afd643dc"
+        "content_blake3": "fa809d0b0517443d518622588ffbcd3da394e35e43cf2446c41c85260db56448"
       },
       "falsification_cases": [
         {
@@ -13286,7 +13286,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean composition that names the pending-action parser/publication replay-row binding, validated-row boundary, and ordered field-row projection surface. Scope keeps arbitrary raw parser internals explicit. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "9ca06b528ba3f38ca5bf7714eb2398b1c08622fc9b2efe1cb11e0b308a6fbcaa"
+        "content_blake3": "cb276b98505b30f78a7e229f5b051afaf15efef90e1584a06a5fce4c7a03d3f6"
       },
       "falsification_cases": [
         {
@@ -13362,7 +13362,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean parser-shape/projection composition over the existing tx-leaf artifact parser, tx-leaf canonical surface, pending-action publication, raw-ingress publication, and explicit deployed verifier boundary predicates. Scope keeps the full parser-to-canonical vector projection, proof soundness, hash security, and complete native-node refinement explicit. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "69922f347d0039e0d80e4f2ddd667265c29e33d7c2a633426368816453aaefd5"
+        "content_blake3": "017819f6616dd027ccd0ca707d772af09744e1fa5f761070cfa82ce46dacd6e2"
       },
       "falsification_cases": [
         {
@@ -13445,7 +13445,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean composition over raw-ingress pending-action publication and existing transfer no-theft/input-slot authorization boundary predicates. Scope keeps deployed-verifier soundness explicit and excludes arbitrary-byte parser internals, cryptographic soundness, wallet custody, and complete native-node refinement. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "3a53aba7836ae6508be63aa767102f7c94d3043d6198bcac965e5aee3f52feee"
+        "content_blake3": "4e118e8c2dfd48dbaa697fd7e0155804942f53903ada7fe2e5031a1c6949debe"
       },
       "falsification_cases": [
         {
@@ -13526,7 +13526,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean composition over raw-ingress pending-action publication and existing bridge mint/replay safety predicates. The production review certificate co-witnesses abstract mint/replay policy acceptance with inbound receipt admission, native backend review preconditions, explicit external PQ receipt verifier soundness, authorized asset delta, final canonical replay membership, and final duplicate rejection. The release-disabled theorem family proves the current release RISC Zero verifier cannot feed accepted receipt-mint policy publication when the policy receipt bit reflects that gate. Scope excludes arbitrary-byte parser internals, external receipt soundness, cryptographic soundness, DA availability, and complete native-node refinement. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "033de01b3af9841149082d18a78c94c29b1141e38da1146a61365a47a69ecf9f"
+        "content_blake3": "feec3847d77b92381d51583a7897cd85b8f78da8f2de62ae118cf472c8a4ceff"
       },
       "falsification_cases": [
         {
@@ -14390,7 +14390,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a fail-closed residual-risk node; it is not production-eligible bridge receipt acceptance. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "b1f8b4f3f42d30d647df8e26ec2bdd8aef939cd74ab52c615f799df2beef3a20"
+        "content_blake3": "787dc5a12a50454a8c3b1ba393e618dfa9c7096d5dda06e463ae4f2f7b645472"
       },
       "falsification_cases": [
         {
@@ -14665,7 +14665,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean projection surface over existing raw-ingress pending-action tx-leaf publication facts. Parser, hash, statement-hash, and native tx-leaf proof-system soundness remain explicit assumptions. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "728e3abe0e429a5169d64ec87d2b23ec7850cf326bf457b3528820e8bcc864d9"
+        "content_blake3": "fa9f239381ded9d6069157a3175453f4f090b712264ff913a8c2ec0a57d46464"
       },
       "falsification_cases": [
         {
@@ -14717,7 +14717,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean composition over raw-ingress sidecar and canonical publication predicates. DA availability, parser internals, hash security/equivalence, storage durability, proof soundness, and complete native-node equivalence remain explicit assumptions. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "f0e644a87a22d1feea75db7a8319bb0ddbb48bf01b298fefefcff75c31cb167a"
+        "content_blake3": "06020f7e2ed06d40cd9537d318f7fa755bbac5487eb3b33e91b3262eac9a8cae"
       },
       "falsification_cases": [
         {
@@ -14784,7 +14784,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost top-level review surface over existing accepted parser/publication/projection predicates plus ordered field-row projection evidence, exact commitment/replay/ciphertext content binders, the accepted-block admission-safety certificate, and the canonical admission-safety certificate with explicit residuals. Parser internals, projection assumptions, hash security, proof soundness, DA availability, and complete native-node refinement remain explicit. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "cf4e7354ab7c31755e9163b9c7f3be6289283a6481429b06afcfc630c464cef6"
+        "content_blake3": "d4a8c37da5e7fce35c4b4b21437dd70c655ff9ac65b7776af411d15a7b76d877"
       },
       "falsification_cases": [
         {
@@ -14919,7 +14919,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean review surface over raw-ingress full-byte publication, production decoded/validated/materialized/wire projection facts, and tx-leaf ciphertext binding facts. The production replay path now also materializes committed sidecar ciphertexts from the canonical archive after staged DA cleanup while rechecking hash and size. The successor materialized consensus DA-blob refinement specializes row-to-Transaction::new and DA-blob equivalence into concrete relations for the transfer sidecar path; DA availability, DA-root hash/security, proof soundness, and complete native-node refinement remain explicit assumptions. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "df7fe48a7268d2ecb3158af7f9766aee842dc93a69027383bba918d0d84e9085"
+        "content_blake3": "63bf804a17b263ae7a8650ade9082d9c5b58aa14b5b58afc84b6a56029b90381"
       },
       "falsification_cases": [
         {
@@ -14992,7 +14992,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean refinement plus targeted Rust conformance test over the materialized sidecar transfer-to-consensus DA path. The concrete Transaction::new-to-DA-blob relation is proved for the production-shaped payload list, the projection variant derives the transfer-filtered transaction row package from the raw-ingress production projection facts, and the transfer-filtered bridge-replay separation theorem keeps projected bridge replay rows out of the consensus DA blob even in bridge-first mixed ordering. The integrated certificate ties that concrete DA package to SmallWood no-theft/conservation, native stablecoin policy authorization, accepted-block admission safety, and the open-assumption sidecar ciphertext privacy boundary on one materialized publication witness. The end-to-end theorem records all remaining residuals explicitly instead of hiding them in the publication certificate. DA availability, DA-root hash/security, proof soundness, parser internals, storage durability, and complete native-node refinement remain explicit. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. The shared formal-core wrapper now selects the existing validated feed-forward fixture test; that selector/CI wiring change is distinct from theorem content. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "6ec9fef724d7507eac053b1649e5ab1370f6564031eafe796291a70b8b2f4744"
+        "content_blake3": "2f5df5558ce3ae6a00f37aaa4e595b6fa690135169dc154b75e1b113df6a54cb"
       },
       "falsification_cases": [
         {
@@ -15074,7 +15074,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a zero-runtime-cost Lean review surface over materialized DA publication, transfer no-theft/input-slot authorization, per-asset authorized-delta, public stablecoin-exception facts, the stablecoin mint exception payload surface, explicit live-policy authorization predicate carrying, and output-slot statement/proof artifact facts. Deployed verifier soundness, DA availability/hash security, production live stablecoin policy validity, materialized-row-to-Transaction::new equivalence, and complete native-node refinement remain explicit assumptions. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "84d8fb8cd216feefe8138e5c27eb31c11a9ac880ee7e8bbdd70515b7130df9d0"
+        "content_blake3": "d8a738233e78f37b15835ddaabc7ccda2e392732badace4a11e8c8302a2272dc"
       },
       "falsification_cases": [
         {
@@ -15309,7 +15309,7 @@
         "reviewer": "formal-core-operator",
         "reviewed_at": "2026-10-27",
         "notes": "Pending independent review. Previous internal assessment: Accepted as a classification ratchet and roadmap. It does not discharge parser/native/proof/bridge residuals; it names them as mechanized work and prevents them from being hidden under broad cryptographic or infrastructure assumptions. Internal v0.11 metadata freshness reconciliation (2026-10-23): this record now binds the current integration/CI source bytes. This metadata refresh changes no theorem statement, claim class or assurance level and leaves independent review and existing conditional premises unresolved. It is not an independent security audit, proof qualification or production authorization. Internal v0.11.1 delta review (2026-10-27): reviewed startup reconstruction followed by mandatory forward canonical V8 verification, release-version metadata, and corresponding documentation changes in 54406f4b47; refreshed source-byte binding only. Existing needs_review status, theorem statements, conditional premises, and authority remain unchanged. This is not independent security review or production qualification.",
-        "content_blake3": "49586f3d47db33ebc8e285f1d18c2d0d7a6eb9262ca8e49697d9dd3f795c459f"
+        "content_blake3": "fd3608fe671d62d7300c1d4ccb34f806534acc4f38cfcecd3c1632c7fdc2c6f5"
       },
       "falsification_cases": [
         {

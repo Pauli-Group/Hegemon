@@ -9,6 +9,46 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
+      "after_checksum": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+      "after_version": "1.2.3",
+      "before_checksum": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+      "before_version": "1.2.2",
+      "name": "form_urlencoded",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "after_checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe",
+      "after_version": "0.2.19",
+      "before_checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd",
+      "before_version": "0.2.17",
+      "name": "pin-project-lite",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "after_checksum": "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe",
+      "after_version": "0.11.19",
+      "before_checksum": "a9746dbde176634f4f2f1faf2404e30a31b2bc1e9cafb5329c95d8177a18c9fc",
+      "before_version": "0.11.18",
+      "name": "quinn-proto",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "after_checksum": "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016",
+      "after_version": "0.5.16",
+      "before_checksum": "35a133f956daabe89a61a685c2649f13d82d5aa4bd5d12d1277e1072a21c0694",
+      "before_version": "0.5.15",
+      "name": "quinn-udp",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "after_checksum": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
+      "after_version": "1.1.6",
+      "before_checksum": "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190",
+      "before_version": "1.1.4",
+      "name": "rustix",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
       "after_checksum": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
       "after_version": "0.23.46",
       "before_checksum": "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634",
@@ -30,6 +70,14 @@
       "before_checksum": "8fc7f01b389ac15039e4dc9531aa973a135d7a4135281b12d7c1bc79fd57fffe",
       "before_version": "1.52.3",
       "name": "tokio",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
+      "after_checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+      "after_version": "2.5.9",
+      "before_checksum": "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed",
+      "before_version": "2.5.8",
+      "name": "url",
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
@@ -108,7 +156,7 @@
   "limitations": [
     "The five public proof fixtures use disposable synthetic chain/reference/root values; their verification is cryptographic backend evidence, not canonical state admission on the new network.",
     "The original G8 maturity, reorg, restart and P2P lifecycle ran predecessor binaries and identity; it is reused as historical evidence only.",
-    "The current network identity and five dependency updates are explicitly different. Unchanged PR205/source/compiler/F1/primitive/QRO assumptions remain conditional.",
+    "The candidate retains the current deployed PrivateSpend relation digest and network manifest while independently binding the changed relation source and exact dependency lockfile. Unchanged PR205/source/compiler/F1/primitive/QRO assumptions remain conditional.",
     "Fresh-network full lifecycle, current-network G8, production, public cutover and testnet shutdown are not authorized by this receipt."
   ],
   "new_version": "0.11.2",
@@ -171,8 +219,16 @@
   },
   "reviewed_runtime_deltas": {
     "Cargo.lock": {
-      "after_sha256": "1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719",
+      "after_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
       "before_sha256": "bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec"
+    },
+    "circuits/transaction/src/asset_policy_admin_v1.rs": {
+      "after_sha256": "6ce1f4722ec91db3c50edabb1abcc730a8d84b8773367817468682d69bf7d229",
+      "before_sha256": "a2175e1b8b5ee103fd06d35e86393e55da484500fda9f110857ecb19d30b8965"
+    },
+    "circuits/transaction/src/asset_recovery_admin_v1.rs": {
+      "after_sha256": "9e8e6d95611ca60cdc29e4ac05609c373cb8bc8fde27fecfe06d930bfa57f63d",
+      "before_sha256": "9da5ed49ae4aba77986d090251c0af803a194d0786334ed41d525eb072caad13"
     },
     "circuits/transaction/src/asset_recovery_chacha_v1.rs": {
       "after_sha256": "d9d051780a338cacf43fefb3ab3ba39d050fa921b4b0559094ed456d09d8f719",
@@ -181,6 +237,10 @@
     "circuits/transaction/src/asset_recovery_geometry_v1.rs": {
       "after_sha256": "03de9a894015dac1e594c8e632beb025cb593b7b26c036f91cadf5469ee14807",
       "before_sha256": "912d6469374a9a3c9e8805c3374e26dbdbda67b7534e6799f169aa30173c040a"
+    },
+    "circuits/transaction/src/asset_spend_v1.rs": {
+      "after_sha256": "f4a4320b6fbd6a5388053eccfc570449b2011013baf2015ddf91cd4682f75d42",
+      "before_sha256": "a520c0bd1562c3082d83e03f0e816670d2b12a0de1bfeebbfb0075166b59f75a"
     },
     "circuits/transaction/src/asset_spend_v1/tests.rs": {
       "after_sha256": "5b1b01c2ee7f91a9538096e7b5f592e1246d3cfe7505e717cef2a66603996124",
@@ -197,6 +257,14 @@
     "circuits/transaction/src/asset_spend_v1_wire.rs": {
       "after_sha256": "81d11e1a46de076d2501a90d1f91bfafa8ff14047c9d2e9292cf6047a52f22a2",
       "before_sha256": "f72252f8c8e3297c115b745bde7130a3af47c011b21b46b2d04344fcac042d3d"
+    },
+    "circuits/transaction/src/lib.rs": {
+      "after_sha256": "d6dbc8c96e4e8e3b3c656d5f085576989be1f9ac3ecc6dc999c56278dc78893e",
+      "before_sha256": "20ccee3de87ec7b9f9526f19ccd43d639a20d268cb069b3b0d88f6b79481fce7"
+    },
+    "circuits/transaction/src/private_spend.rs": {
+      "after_sha256": "a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df",
+      "before_sha256": "dc23fb178a9bda8327a140b1bb0ea0a2c68f886189da855fd8f68f7c29500e1d"
     },
     "circuits/transaction/src/smallwood_htlc/source_cse.rs": {
       "after_sha256": "9e573c5a8579a516f9cff092abdce06a7a04a49f212fccc14138b088b20f0be6",
@@ -336,6 +404,10 @@
     }
   },
   "reviewed_source_additions": {
+    "circuits/transaction/src/qualified_relation.rs": {
+      "bytes": 6407,
+      "sha256": "8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3"
+    },
     "node/src/native/asset_recovery_profile/geometry_catalog.rs": {
       "bytes": 41029,
       "sha256": "31175e46be0807ee25880070780417e0a6e26e6ba613a57ed5254449dec7ea6f"
@@ -347,6 +419,7 @@
   },
   "schema": "hegemon.release.exact-source-successor.v2",
   "scope": "Exact reviewed current source, final artifact cryptographic backend verification and isolated H0 only. The immutable predecessor G8 and PR205 evidence remain historical, conditional evidence. This is not current-network full lifecycle or deployment authority.",
+  "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
   "unchanged_cargo_manifests": [
     "node/Cargo.toml",
     "wallet/Cargo.toml",

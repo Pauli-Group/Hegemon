@@ -63,9 +63,12 @@ compact encoding of a nonzero target no easier than `0x207fffff`. The adapter
 rejects a sign bit, overflow, noncanonical encodings, and any disagreement
 between `nbits` and the node's expanded target.
 
-Each authorized connection gets a unique 24-byte extranonce1 and provides a
-4-byte extranonce2. The node provides a serialized Bitcoin-shaped synthetic
-coinbase wrapper. Its bytes are
+Each connection gets a unique 24-byte extranonce1 and uses a 4-byte
+extranonce2. The adapter acknowledges `mining.extranonce.subscribe`.
+Extranonce1 is fixed for the connection, so there are no
+`mining.set_extranonce` notifications. The configured share difficulty
+remains authoritative. The node provides a serialized Bitcoin-shaped
+synthetic coinbase wrapper. Its bytes are
 `coinbase_prefix || extranonce1 || extranonce2 || coinbase_suffix`.
 Double SHA-256 of those bytes is the sole merkle root, so `mining.notify` has
 an empty merkle branch list. The Stratum previous hash reverses the order of

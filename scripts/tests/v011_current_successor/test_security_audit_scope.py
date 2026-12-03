@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Execute only security-audit.sh's extracted pure Python scope predicate.
+"""Exercise the audit scope predicate, manifest arguments, and string filter.
 
-This never executes the audit shell, binaries, builds, RPCs, or proofs.
+The controls run extracted snippets without an audit build, RPC, or proof.
 """
 from __future__ import annotations
 
@@ -144,6 +144,21 @@ class SecurityAuditScopeControls(unittest.TestCase):
             for name in ('wallet.exe', 'walletd.exe', 'private-spend.exe')]
         self.assertEqual(self.manifest_specs(root, paths)[0],
             'hegemon-node:hegemon-node:../external/node.exe')
+
+    def test_binary_metadata_requires_textual_evidence_for_isolated_mixed_case_kzg(self):
+        start = AUDIT_TEXT.index('filter_forbidden_binary_metadata() {')
+        end = AUDIT_TEXT.index('\n}\n', start) + len('\n}\n')
+        findings = (
+            '=KZG', '=kzg', '=Kzg', 'proof-system=kZg', 'kZg commitment',
+            'c-kzg', 'ark_poly_commit::KzG10', 'blob_to_kzg_commitment',
+            'KzgCommitment', 'KZGProof', 'Example::Pallas', 'EVP_rsa_sign',
+        )
+        output = subprocess.run(
+            ['bash', '-c', AUDIT_TEXT[start:end] + 'filter_forbidden_binary_metadata'],
+            input='\n'.join(('=kZg', '|kzG?', 'walletd', *findings)) + '\n',
+            text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(output.stdout.splitlines(), list(findings))
 
 
 def main():

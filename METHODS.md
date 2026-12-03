@@ -637,6 +637,14 @@ as measured evidence. See [bounded policies](docs/BOUNDED_POLICIES.md) for the
 CLI contract and scope. The existing lifecycle below remains historical until
 new relation/transport-bound cases are actually run and retained.
 
+When a workspace lock update affects a relation's source fingerprint, compare
+the normal and build dependency closures before reusing its wire identity.
+Recompute the actual source fingerprints and both versions' effective relation
+identities. Demonstrate that an unlisted fingerprint keeps its own identity.
+Run the current binary proof checks and verify carrier admission in both
+directions with the published and updated wallet/node binaries on isolated
+copies of the same chain state.
+
 For the prepared source-authorized common PrivateSpend route, first compile
 and check the eight finite wallet/RPC changes against their exact source pins.
 Record natural reaped CLI0 command/output receipts and an independent F1

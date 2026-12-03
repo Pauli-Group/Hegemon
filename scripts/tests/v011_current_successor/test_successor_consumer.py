@@ -83,11 +83,16 @@ class FinalConsumerControls(unittest.TestCase):
                 value['actual_new_binary_proof_verification'] = replacement
                 self.reject(value)
 
+    def test_top_level_source_binding_cannot_be_replaced_by_the_wire_digest(self):
+        value = copy.deepcopy(RECEIPT)
+        value['source_relation_digest'] = value['identity']['relation_digest']
+        self.reject(value)
+
     def test_consumer_checks_the_embedded_proof_binding(self):
-        for field in ('node_sha256', 'artifact_manifest_sha256', 'relation_digest', 'fixture_manifest_sha256', 'cargo_lock_sha256', 'network_manifest_sha256', 'offline_cli_source_sha256'):
+        for field in ('node_sha256', 'artifact_manifest_sha256', 'relation_digest', 'source_relation_digest', 'fixture_manifest_sha256', 'cargo_lock_sha256', 'network_manifest_sha256', 'offline_cli_source_sha256'):
             with self.subTest(field=field):
                 value = copy.deepcopy(RECEIPT)
-                value['current_binary_proof_verification'][field] = '00' * (64 if field == 'relation_digest' else 32)
+                value['current_binary_proof_verification'][field] = '00' * (64 if field in ('relation_digest', 'source_relation_digest') else 32)
                 self.reject(value)
 
     def test_consumer_requires_all_five_cases_and_their_negative_controls(self):
