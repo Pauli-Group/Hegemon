@@ -3,8 +3,8 @@
 
 Legacy mode retains its exact version/platform changes and public-chain replay.
 Current-source mode compares all 598 authenticated predecessor runtime files and
-only exact reviewed additions/postimages, including the four lockfile updates
-and fresh identity arrays. Its distinct source-only receipt is not full-network
+only exact reviewed additions/postimages, including the lockfile and separate
+source and deployed relation digests. Its distinct source-only receipt is not full-network
 lifecycle authorization. Final current mode executes the actual rebuilt node's
 cryptographic backend against five frozen public proof/statement pairs, cleanly
 rejects six invalid-input controls per pair, and checks isolated height-zero
@@ -303,50 +303,53 @@ def validate_replay(replay, node_sha, artifact_sha):
 CURRENT_NEW_VERSION = '0.11.2'
 CURRENT_SCOPE = 'exact_current_source_current_binary_backend_and_h0'
 CURRENT_SOURCE_KIND = 'reviewed_source_successor_ci'
-CURRENT_CONFIG_SHA256 = '9c453136f2f52c3eaa76300df0931da42ba30126f61f5816df0ae46c3581bcda'
-CURRENT_RUNNER_SHA256 = 'd2f0fae819828482093676f831a5d6c621013c02368cdddafcdf491d294eb2f2'
-CURRENT_FIXTURE_SHA256 = '50a1c137b7d8d7d03181b7b9e1d353d98cfd26e708e178c75dd7925dff271a8c'
+CURRENT_CONFIG_SHA256 = '6f7fc540228364210ab5ffd4dd4b12b2648fe3f1b3f4ba283f5b19858fe30bf6'
+CURRENT_RUNNER_SHA256 = '42aac2ade5bd08983b05239fc3b82a8d69fc01be27d1a6e91784e0d74329e3a7'
+CURRENT_FIXTURE_SHA256 = '44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf'
+CURRENT_FIXTURE = 'release-evidence/v0.11-dependency-proof-fixture/manifest.json'
 CURRENT_NETWORK_MANIFEST_SHA256 = '386f21b8d9b474fce096c0691ec7d625f292e9aadf0cd5f06fb4088442ec6754'
 CURRENT_ARTIFACT_HELPER_SHA256 = '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb'
 CURRENT_LAUNCHER_POLICY_SHA256 = '51700e93ac457574f262bff05f48e5e55fa328e37da30f665721a312de9d826e'
-CURRENT_CARGO_LOCK_SHA256 = '1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719'
+CURRENT_CARGO_LOCK_SHA256 = 'fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d'
 CURRENT_PROOF_CASES = [{'name': 'ordinary',
   'proof': {'bytes': 171281,
             'path': 'ordinary.proof',
-            'sha256': 'cbe2dfd00a95c432eb43626d3acf7c31a442cd3db111e4b58db60a0fe4f412f3'},
+            'sha256': '791905db30518f4c9e1d78b8523d77b4cc516c64367bba3cb0c3b943f60017ac'},
   'statement': {'bytes': 688,
                 'path': 'ordinary.statement',
                 'sha256': '07bf3c7ae29cfa21b2654731835e34af244c370e069e6ef1896cde1c8094de80'}},
  {'name': 'policy_create',
   'proof': {'bytes': 171281,
             'path': 'policy_create.proof',
-            'sha256': 'd0bb5a49bdb14e252e1658e9cb03abf52f221ace394caf07080a543e939a735c'},
+            'sha256': 'abfcee21f2d7d611ee41bbc01a3fb14a0035739bf2ef0a9328ce96ff88b12bd4'},
   'statement': {'bytes': 688,
                 'path': 'policy_create.statement',
                 'sha256': 'cae926d92fc29f4308c9140e218b2e19f78757423cb73489f81a090074f9a3f5'}},
  {'name': 'absolute_height',
   'proof': {'bytes': 171281,
             'path': 'absolute_height.proof',
-            'sha256': 'd42fad512039ff1ed2683e52b41e767475d091bb0c70a4e747efef0809b1b992'},
+            'sha256': '060e06d238a74b2bc24e3b0f3cd6377c1d5cccd9629fe53f25ebb8281ec42a3c'},
   'statement': {'bytes': 688,
                 'path': 'absolute_height.statement',
                 'sha256': '66bbd965bf5c9a55c97cd9783dc327fa4c075484e2db22af7ab31cd2d5bc13b0'}},
  {'name': 'policy_hash_release',
   'proof': {'bytes': 171281,
             'path': 'policy_hash_release.proof',
-            'sha256': '1c2d063506eab8d528864858a070684318d0e7b096265d701b30ca75a1279687'},
+            'sha256': '2bfd05a97db73f51e457ee9fb2f255279a2dcae02b1c30b2495f74a7b64bc31e'},
   'statement': {'bytes': 688,
                 'path': 'policy_hash_release.statement',
                 'sha256': 'd28560ebe0a98fc6cd028bb8e630b4c5af3ba1aa79f814d744aa6a8beb57b06c'}},
  {'name': 'htlc_release',
   'proof': {'bytes': 171281,
             'path': 'htlc_release.proof',
-            'sha256': '1b25fc4e5897f43bd59bd91b506837bc90667bb2f7298d6ccb0c2a223a4dffb6'},
+            'sha256': 'fe0eaa25b1329bbc0d40896d4aae275e2a495b467befe697582cbdbde2457913'},
   'statement': {'bytes': 688,
                 'path': 'htlc_release.statement',
                 'sha256': 'c6267fdc99026543872cacf34f9ba52670c34c0523d95a60da49e4c8e1f6ba29'}}]
 CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec',
-                '1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719'],
+                'fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d'],
+ 'circuits/transaction/src/asset_policy_admin_v1.rs': ['a2175e1b8b5ee103fd06d35e86393e55da484500fda9f110857ecb19d30b8965',
+                                                        '6ce1f4722ec91db3c50edabb1abcc730a8d84b8773367817468682d69bf7d229'],
  'circuits/transaction/src/asset_recovery_chacha_v1.rs': ['523246cbd6a5440eddb5d62a09877bee29adac45fd7f01f8e996cfa9b386c284',
                                                           'd9d051780a338cacf43fefb3ab3ba39d050fa921b4b0559094ed456d09d8f719'],
  'circuits/transaction/src/asset_recovery_geometry_v1.rs': ['912d6469374a9a3c9e8805c3374e26dbdbda67b7534e6799f169aa30173c040a',
@@ -359,6 +362,14 @@ CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92
                                                       '27ff1a411a849d3f0b71b37422f9984facf447f48fe390c962da604c5bcb1b52'],
  'circuits/transaction/src/asset_spend_v1_wire.rs': ['f72252f8c8e3297c115b745bde7130a3af47c011b21b46b2d04344fcac042d3d',
                                                      '81d11e1a46de076d2501a90d1f91bfafa8ff14047c9d2e9292cf6047a52f22a2'],
+ 'circuits/transaction/src/asset_recovery_admin_v1.rs': ['9da5ed49ae4aba77986d090251c0af803a194d0786334ed41d525eb072caad13',
+                                                          '9e8e6d95611ca60cdc29e4ac05609c373cb8bc8fde27fecfe06d930bfa57f63d'],
+ 'circuits/transaction/src/asset_spend_v1.rs': ['a520c0bd1562c3082d83e03f0e816670d2b12a0de1bfeebbfb0075166b59f75a',
+                                                 'f4a4320b6fbd6a5388053eccfc570449b2011013baf2015ddf91cd4682f75d42'],
+ 'circuits/transaction/src/lib.rs': ['20ccee3de87ec7b9f9526f19ccd43d639a20d268cb069b3b0d88f6b79481fce7',
+                                      'd6dbc8c96e4e8e3b3c656d5f085576989be1f9ac3ecc6dc999c56278dc78893e'],
+ 'circuits/transaction/src/private_spend.rs': ['dc23fb178a9bda8327a140b1bb0ea0a2c68f886189da855fd8f68f7c29500e1d',
+                                                'a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df'],
  'circuits/transaction/src/smallwood_htlc/source_cse.rs': ['9401f9f6a8ea5ac6b1884af0c24c7fd910c3a1452664be5b504b5377dae3825d',
                                                            '9e573c5a8579a516f9cff092abdce06a7a04a49f212fccc14138b088b20f0be6'],
  'circuits/transaction/src/smallwood_htlc_transport.rs': ['4df08a64e1bc8e25c62bc479747730a0f585e6d0233eaac65618ce3bec1694be',
@@ -427,7 +438,8 @@ CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92
                                  'd01dc7029703d08a404b87fd297cae3813708737e6c8a9838ee17d94436f72e3'],
  'wallet/src/store.rs': ['9d80022194d56ef287732bb4839f07dbc56a742e533927bf8f30b0b048aa3ed3',
                          'cc8785a6f1eac90dff9139c215e6cd6963ea4b63922e3f2efd7b948e371f411f']}
-CURRENT_SOURCE_ADDITIONS = {'node/src/native/asset_recovery_profile/geometry_catalog.rs': {'bytes': 41029,
+CURRENT_SOURCE_ADDITIONS = {'circuits/transaction/src/qualified_relation.rs': {'bytes': 6407, 'sha256': '8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3'},
+ 'node/src/native/asset_recovery_profile/geometry_catalog.rs': {'bytes': 41029,
                                                                 'sha256': '31175e46be0807ee25880070780417e0a6e26e6ba613a57ed5254449dec7ea6f'},
  'wallet/src/private_spend_balance.rs': {'bytes': 10268,
                                          'sha256': '14f03f5237549e17795d04d9975e1b34e2e3677fb580b67b86ed6f6c83776b98'}}
@@ -503,13 +515,27 @@ def current_source_gate(root, predecessor):
     require(sorted(changed) == sorted(CURRENT_RUNTIME_DELTAS), 'exact current runtime delta set required')
     for p in config['unchanged_cargo_manifests']:
         require(safe_file(root,p).read_bytes() == safe_file(predecessor,p).read_bytes(), 'Cargo manifest changed: '+p)
-    require(digest_bytes(safe_file(root,'Cargo.lock').read_bytes()) == CURRENT_CARGO_LOCK_SHA256, 'exact four-update lockfile differs')
+    require(digest_bytes(safe_file(root,'Cargo.lock').read_bytes()) == CURRENT_CARGO_LOCK_SHA256, 'exact reviewed lockfile differs')
     manifest_raw = safe_file(root, config['current_network_manifest']).read_bytes()
     require(digest_bytes(manifest_raw) == config['current_network_manifest_sha256'], 'current immutable network manifest differs')
     identity = config['current_identity']
+    fixture_path = safe_file(root, CURRENT_FIXTURE)
+    require(digest_bytes(fixture_path.read_bytes()) == CURRENT_FIXTURE_SHA256, 'reviewed current proof fixture differs or is not frozen')
+    runner = safe_file(root, 'scripts/check_v011_current_binary_proofs.py')
+    require(digest_bytes(runner.read_bytes()) == CURRENT_RUNNER_SHA256, 'reviewed current proof runner differs or is not frozen')
+    proof_checker = import_checker(runner, '_v011_current_source_relation')
+    try:
+        fixture, _ = proof_checker.validate_fixture(fixture_path, root.resolve())
+    except proof_checker.CheckError as error:
+        raise SuccessorError('current proof fixture source binding failed: ' + str(error)) from error
+    require(fixture['source_relation_digest'] == config['source_relation_digest']
+            and fixture['relation_digest'] == identity['relation_digest']
+            and fixture['cargo_lock_sha256'] == CURRENT_CARGO_LOCK_SHA256,
+            'current fixture source, wire, or lock binding differs')
     receipt = {'schema':'hegemon.private-spend.release-authorization.v2',
         'authorization_kind':CURRENT_SOURCE_KIND, 'status':'PASS_EXACT_REVIEWED_SOURCE_SUCCESSOR_ONLY',
         'identity':identity, 'historical_qualified_identity':config['predecessor_identity'],
+        'source_relation_digest':fixture['source_relation_digest'],
         'source_successor_config_sha256':CURRENT_CONFIG_SHA256,
         'predecessor_checker_sha256':EXPECTED_CHECKER, 'predecessor_registry_sha256':EXPECTED_REGISTRY,
         'runtime_inventory_sha256':EXPECTED_RUNTIME, 'runtime_files_compared':598,
@@ -536,11 +562,12 @@ def source_gate(root, predecessor):
         return current_source_gate(root, predecessor)
     return legacy_source_gate(root, predecessor)
 
-def validate_current_binary_proofs(checks, node_sha, artifact_sha, relation_digest, fixture_manifest_sha):
-    expected = {'schema':'hegemon.v011.current-binary-proof-verification.v1',
+def validate_current_binary_proofs(checks, node_sha, artifact_sha, relation_digest, source_relation_digest, fixture_manifest_sha):
+    expected = {'schema':'hegemon.v011.current-binary-proof-verification.v2',
         'status':'PASS_CURRENT_BINARY_BACKEND_PROOFS', 'actual_proof_verification':True,
         'node_sha256':node_sha, 'artifact_manifest_sha256':artifact_sha,
         'cargo_lock_sha256':CURRENT_CARGO_LOCK_SHA256, 'relation_digest':relation_digest,
+        'source_relation_digest':source_relation_digest,
         'fixture_manifest_sha256':fixture_manifest_sha, 'cases_verified':5,
         'network_manifest_sha256':CURRENT_NETWORK_MANIFEST_SHA256,
         'offline_cli_source_sha256':CURRENT_RUNTIME_DELTAS['node/src/bin/native_node.rs'][1],
@@ -564,7 +591,7 @@ def final_replay(root, artifact, receipt, min_free_gib):
     if receipt.get('authorization_kind') != CURRENT_SOURCE_KIND:
         return legacy_final_replay(root, artifact, receipt, min_free_gib)
     runner = safe_file(root, 'scripts/check_v011_current_binary_proofs.py')
-    fixture = safe_file(root, 'release-evidence/v0.11-current-proof-fixture/manifest.json')
+    fixture = safe_file(root, CURRENT_FIXTURE)
     require(digest_bytes(runner.read_bytes()) == CURRENT_RUNNER_SHA256, 'reviewed current proof runner differs or is not frozen')
     require(digest_bytes(fixture.read_bytes()) == CURRENT_FIXTURE_SHA256, 'reviewed current proof fixture differs or is not frozen')
     node = next(r for r in load_json(artifact)['artifacts'] if r['binary'] == 'hegemon-node')
@@ -574,7 +601,7 @@ def final_replay(root, artifact, receipt, min_free_gib):
     require(result.returncode == 0 and not result.stderr, 'actual current-binary proof verification failed: '+result.stderr.decode(errors='replace')[-2000:])
     checks = json.loads(result.stdout)
     require(checks.get('target_triple') == load_json(artifact)['target_triple'], 'current proof runner target differs from final artifact manifest')
-    validate_current_binary_proofs(checks, receipt['artifact_sha256']['hegemon-node'], receipt['artifact_manifest_sha256'], receipt['identity']['relation_digest'], CURRENT_FIXTURE_SHA256)
+    validate_current_binary_proofs(checks, receipt['artifact_sha256']['hegemon-node'], receipt['artifact_manifest_sha256'], receipt['identity']['relation_digest'], receipt['source_relation_digest'], CURRENT_FIXTURE_SHA256)
     require(digest_bytes(artifact.read_bytes()) == receipt['artifact_manifest_sha256'], 'artifact manifest changed during current proof checks')
     require(digest_bytes(safe_file(root,node['path']).read_bytes()) == receipt['artifact_sha256']['hegemon-node'], 'node changed during current proof checks')
     receipt.update(status='PASS_EXACT_SOURCE_CURRENT_BINARY_BACKEND_AND_H0',

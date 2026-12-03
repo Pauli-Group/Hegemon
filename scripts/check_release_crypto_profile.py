@@ -279,16 +279,17 @@ PRIVATE_LAUNCH_SCOPE = "source-owned-current86-private-spend-launch"
 
 
 CURRENT_NEW_VERSION = '0.11.2'
-V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '9c453136f2f52c3eaa76300df0931da42ba30126f61f5816df0ae46c3581bcda',
+V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '6f7fc540228364210ab5ffd4dd4b12b2648fe3f1b3f4ba283f5b19858fe30bf6',
  'release-evidence/v0.11-current-proof-fixture/manifest.json': '50a1c137b7d8d7d03181b7b9e1d353d98cfd26e708e178c75dd7925dff271a8c',
+ 'release-evidence/v0.11-dependency-proof-fixture/manifest.json': '44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf',
  'release-evidence/v0.11-predecessor/manifest.json': 'dbec7e35d7402e687c3a3aa19f70c45425a127a915c74185eb0054ed57aa76fc',
  'release-evidence/v0.11-public-chain-fixture/manifest.json': '16ce37d08a3bcfecca0f8dbe4c323f1f319d1da565ea5473d695a5c13c4676c0',
  'release-evidence/v0.11-public-chain-fixture/native-chain.sled.tar.gz': '6ea33e96e3279d992475f7f1434b2d5c6ca161575c52ab4b675203ba3466f2c1',
  'scripts/check_private_spend_launch_authorization.py': '7f5265e5ddc8ec947bbc93df31df276c0fae787bfdcbc7b1e5a2547958ae60ab',
  'scripts/check_release_launcher_policy.py': '51700e93ac457574f262bff05f48e5e55fa328e37da30f665721a312de9d826e',
- 'scripts/check_v011_current_binary_proofs.py': 'd2f0fae819828482093676f831a5d6c621013c02368cdddafcdf491d294eb2f2',
+ 'scripts/check_v011_current_binary_proofs.py': '42aac2ade5bd08983b05239fc3b82a8d69fc01be27d1a6e91784e0d74329e3a7',
  'scripts/check_v011_public_chain_replay.py': '29c6655f1d8ced3ffa5a042e3c66f0567fc0ef465eda70de473e7a35054159dc',
- 'scripts/check_v011_release_successor.py': '390bd97ecedf8afc0e441aea7e77596fdaa48426065115a83014463bf7fa2406',
+ 'scripts/check_v011_release_successor.py': '57fc47600c605512b00e9ca7cc7413fa1ca2d8e43d95adb226b633d610f9e603',
  'scripts/materialize_v011_predecessor.py': '0dc2b129332bf1276e5790a2db2682946e54f5af6b6850eaca50ca9e17b4dee5',
  'scripts/release_artifact_manifest.py': '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb',
  'scripts/security-audit.sh': 'd2e5f5d954ef2de1b11399bd16549982a301fa988a38951c364cb6709e81fdc0'}
@@ -353,6 +354,7 @@ def validate_v011_current_successor_receipt(receipt, manifest, manifest_digest, 
         'runtime_files_compared':598, 'new_version':CURRENT_NEW_VERSION,
         'artifact_manifest_sha256':manifest_digest,
         'cargo_lock_sha256':config['reviewed_runtime_deltas']['Cargo.lock']['after_sha256'],
+        'source_relation_digest':config['source_relation_digest'],
         'network_manifest_sha256':config['current_network_manifest_sha256'],
         'current_binary_backend_artifacts_verified':True,
         'actual_new_binary_proof_verification':True,
@@ -411,7 +413,8 @@ def validate_v011_current_successor_receipt(receipt, manifest, manifest_digest, 
     spec.loader.exec_module(helper)
     try:
         helper.validate_current_binary_proofs(receipt.get('current_binary_proof_verification'),
-            artifacts['hegemon-node'], manifest_digest, identity['relation_digest'], helper.CURRENT_FIXTURE_SHA256)
+            artifacts['hegemon-node'], manifest_digest, identity['relation_digest'],
+            config['source_relation_digest'], helper.CURRENT_FIXTURE_SHA256)
     except (ValueError, KeyError, TypeError, helper.SuccessorError) as error:
         fail('current successor final-node proof checks rejected: '+str(error))
     return identity

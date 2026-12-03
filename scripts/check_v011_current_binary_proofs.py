@@ -24,8 +24,8 @@ CASES = ('ordinary', 'policy_create', 'absolute_height', 'policy_hash_release', 
 PROOF_CAP = 171848
 PUBLIC_BYTES = 688
 RELATION_ID = 'Hegemon.PrivateSpend.BoundedPolicy.CompFF01.Packed.v4'
-FIXTURE_SCHEMA = 'hegemon.v011.public-current-proof-fixture.v1'
-RECEIPT_SCHEMA = 'hegemon.v011.current-binary-proof-verification.v1'
+FIXTURE_SCHEMA = 'hegemon.v011.public-current-proof-fixture.v2'
+RECEIPT_SCHEMA = 'hegemon.v011.current-binary-proof-verification.v2'
 NEGATIVES = ('changed_statement', 'changed_proof', 'truncated_proof', 'oversize_proof', 'truncated_statement', 'oversize_statement')
 ARTIFACT_HELPER_SHA256 = '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb'
 LAUNCHER_POLICY_SHA256 = '51700e93ac457574f262bff05f48e5e55fa328e37da30f665721a312de9d826e'
@@ -86,8 +86,10 @@ def check_row(directory, row, expected_name, cap, exact_size=None):
 def validate_fixture(path, root=ROOT):
     path = regular(path, 128 * 1024)
     m = strict_json(path, 128 * 1024)
-    require(set(m) == {'schema', 'relation_id', 'relation_digest', 'cargo_lock_sha256', 'cases', 'generation_receipt', 'source_inputs', 'disclosure'}, 'fixture manifest keys differ')
-    require(m['schema'] == FIXTURE_SCHEMA and m['relation_id'] == RELATION_ID and hex_digest(m['relation_digest'], 128) and hex_digest(m['cargo_lock_sha256']), 'fixture identity invalid')
+    require(set(m) == {'schema', 'relation_id', 'relation_digest', 'source_relation_digest', 'cargo_lock_sha256', 'cases', 'generation_receipt', 'source_inputs', 'disclosure'}, 'fixture manifest keys differ')
+    require(m['schema'] == FIXTURE_SCHEMA and m['relation_id'] == RELATION_ID and hex_digest(m['relation_digest'], 128) and hex_digest(m['source_relation_digest'], 128)
+            and hex_digest(m['cargo_lock_sha256']), 'fixture identity invalid')
+    require(m['source_relation_digest'] != m['relation_digest'], 'wire and source relation digests must be distinct')
     require(m['disclosure'] == {'public_only': True, 'fixed_disposable_test_data': True, 'private_witnesses_included': False, 'wallets_or_keys_included': False, 'operator_wallet_opened': False}, 'fixture confidentiality boundary differs')
     rows = m['cases']
     require(isinstance(rows, list) and [r.get('name') for r in rows if isinstance(r, dict)] == list(CASES), 'exact five ordered cases required')
@@ -104,7 +106,18 @@ def validate_fixture(path, root=ROOT):
     files.append(generation)
     require({p.name for p in path.parent.iterdir()} == expected, 'unlisted fixture file or missing fixture')
     g = strict_json(generation, 128 * 1024)
-    require(g.get('status') == 'PASS' and g.get('relation_digest') == m['relation_digest'] and g.get('cargo_lock_sha256') == m['cargo_lock_sha256'] and g.get('new_network_lifecycle') is False and g.get('production_authority') is False, 'generation boundary differs')
+    require(g.get('schema') == 'hegemon.v011.dependency-policy-proof-generation.v1'
+            and g.get('scope') == 'disposable-case-proving-and-inner-proof-verification'
+            and g.get('status') == 'PASS' and type(g.get('exit_code')) is int and g['exit_code'] == 0
+            and hex_digest(g.get('source_revision'), 40)
+            and g.get('relation_digest') == m['relation_digest']
+            and g.get('source_relation_digest') == m['source_relation_digest']
+            and g.get('cargo_lock_sha256') == m['cargo_lock_sha256']
+            and g.get('new_network_lifecycle') is False and g.get('production_authority') is False,
+            'generation boundary differs')
+    generation_source = regular(root / 'circuits/transaction/src/private_spend/policy_tests.rs', 8 * 1024 * 1024)
+    require(sha(generation_source) == g.get('test_source_sha256'), 'generation test source changed')
+    files.append(generation_source)
     generated = g.get('retained_disposable_artifact_inventory', [])
     require(isinstance(generated, list) and len(generated) == 10, 'generation inventory incomplete')
     wanted = sorted((r[k]['path'], r[k]['bytes'], r[k]['sha256']) for r in rows for k in ('proof', 'statement'))
@@ -121,7 +134,7 @@ def validate_fixture(path, root=ROOT):
         data = f.read_bytes(); encoded = label.encode()
         relation.update(len(encoded).to_bytes(8, 'little') + encoded + len(data).to_bytes(8, 'little') + data)
         actual_inputs.append(file_row(f, f.relative_to(root).as_posix())); files.append(f)
-    require(actual_inputs == m['source_inputs'] and relation.hexdigest() == m['relation_digest'], 'current source relation/input hashes differ')
+    require(actual_inputs == m['source_inputs'] and relation.hexdigest() == m['source_relation_digest'], 'current source relation/input hashes differ')
     require(sha(root / 'Cargo.lock') == m['cargo_lock_sha256'], 'Cargo.lock differs from public proofs')
     return m, files
 
@@ -279,14 +292,14 @@ def execute(args):
             expected_output.update(Path(run[k]['path']).name for k in ('stdout','stderr'))
         for control in NEGATIVES: expected_output.add(case['name'] + '-' + control + '.bin')
     require({p.name for p in output.iterdir()} == expected_output - {'receipt.json'}, 'offline verifier created unexpected state/files')
-    receipt = {'schema':RECEIPT_SCHEMA, 'status':'PASS_CURRENT_BINARY_BACKEND_PROOFS', 'actual_proof_verification':True, 'node_sha256':sha(args.node_bin), 'artifact_manifest_sha256':sha(args.artifact_manifest), 'cargo_lock_sha256':fixture['cargo_lock_sha256'], 'relation_digest':fixture['relation_digest'], 'fixture_manifest_sha256':sha(fixture_path), 'network_manifest_sha256':sha(root / 'config/testnet/0.11/network-manifest.json'), 'offline_cli_source_sha256':sha(root / 'node/src/bin/native_node.rs'), 'target_triple':artifact['target_triple'], 'cases_verified':5, 'cases':cases, 'processes_reaped':True, 'cryptographic_verification_only':True, 'fresh_network_lifecycle_verified':False, 'state_admission_verified':False, 'production_authorized':False, 'public_cutover_authorized':False, 'inputs_before':before, 'inputs_after':after}
+    receipt = {'schema':RECEIPT_SCHEMA, 'status':'PASS_CURRENT_BINARY_BACKEND_PROOFS', 'actual_proof_verification':True, 'node_sha256':sha(args.node_bin), 'artifact_manifest_sha256':sha(args.artifact_manifest), 'cargo_lock_sha256':fixture['cargo_lock_sha256'], 'relation_digest':fixture['relation_digest'], 'source_relation_digest':fixture['source_relation_digest'], 'fixture_manifest_sha256':sha(fixture_path), 'network_manifest_sha256':sha(root / 'config/testnet/0.11/network-manifest.json'), 'offline_cli_source_sha256':sha(root / 'node/src/bin/native_node.rs'), 'target_triple':artifact['target_triple'], 'cases_verified':5, 'cases':cases, 'processes_reaped':True, 'cryptographic_verification_only':True, 'fresh_network_lifecycle_verified':False, 'state_admission_verified':False, 'production_authorized':False, 'public_cutover_authorized':False, 'inputs_before':before, 'inputs_after':after}
     (output / 'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     return receipt
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--node-bin', required=True, type=Path); p.add_argument('--artifact-manifest', required=True, type=Path); p.add_argument('--output', required=True, type=Path)
-    p.add_argument('--fixture-manifest', type=Path, default=ROOT / 'release-evidence/v0.11-current-proof-fixture/manifest.json')
+    p.add_argument('--fixture-manifest', type=Path, default=ROOT / 'release-evidence/v0.11-dependency-proof-fixture/manifest.json')
     p.add_argument('--timeout-seconds', type=int, default=180); p.add_argument('--min-free-gib', type=int, default=4)
     args = p.parse_args()
     try:
