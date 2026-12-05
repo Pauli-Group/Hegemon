@@ -785,10 +785,11 @@ fn print_notes(store: &WalletStore) -> Result<()> {
 fn print_attempts(store: &WalletStore) -> Result<()> {
     for a in store.private_spend_attempts()? {
         println!(
-            "{} {:?} mined={:?}",
+            "{} {:?} mined={:?} reserved={}",
             hex::encode(a.id),
             a.status,
-            a.mined_in
+            a.mined_in,
+            a.inputs_reserved
         )
     }
     Ok(())
