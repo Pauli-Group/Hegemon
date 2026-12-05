@@ -1502,6 +1502,12 @@ You can have multiple diversified addresses derived from the same underlying key
 
 ### 4.3 Wallet crate implementation
 
+The private-spend journal can release the inputs of an unmined retained action
+after its reference window expires. Abandonment preserves the action bytes and
+canonical receipt tracking. If a rollback takes the wallet back to or below
+the last eligible inclusion parent, the journal restores the input hold and
+checks it against newer attempts before authorizing another submission.
+
 The repository now contains a `wallet` crate that wires these ideas into code:
 
 * `wallet/src/keys.rs` defines `RootSecret`, `DerivedKeys`, and `AddressKeyMaterial`. A SHA-256-based counter expander (`wallet-hkdf`) produces `sk_spend`, `sk_view`, `sk_enc`, and `sk_derive`. The fresh-chain V3 profile derives the spend nullifier key, view nullifier key, and diversified recipient key through the centralized framed BLAKE2b-384 helper under three distinct registered domains, then explicitly takes 32 bytes for key material (a PQ128 preimage boundary, not a 384-bit collision-binding claim). Diversified addresses are computed deterministically from `(sk_view, sk_enc, sk_derive, index)`; the removed generic BLAKE3 helper is not a wallet or consensus API.

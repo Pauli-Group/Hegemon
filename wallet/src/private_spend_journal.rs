@@ -4,7 +4,10 @@ use super::*;
 use crate::poseidon2_v8_sync::LaunchWalletContext;
 use crate::private_spend_build::{PreparedPrivateSpend, TreasuryFinalTemplate};
 use protocol_shielded_pool::private_spend_transport as transport;
-use protocol_versioning::launch_candidate::{self, LaunchProofKind};
+use protocol_versioning::{
+    launch_candidate::{self, LaunchProofKind},
+    launch_reference_policy::LAUNCH_REFERENCE_WINDOW,
+};
 use transaction_circuit::private_spend as relation;
 use zeroize::Zeroize;
 type Digest = [u64; 7];
@@ -17,6 +20,8 @@ pub enum PrivateSpendAttemptStatus {
     Candidate,
     SubmissionUncertain,
     Submitted,
+    // Append to preserve the serialized discriminants of existing attempts.
+    Abandoned,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct StoredPrivateTemplate {
@@ -61,12 +66,25 @@ impl std::fmt::Debug for StoredPrivateAttempt {
         f.write_str("StoredPrivateAttempt { [REDACTED] }")
     }
 }
+impl StoredPrivateAttempt {
+    fn reference_expired_at(&self, tip_height: u64) -> bool {
+        tip_height.saturating_sub(self.parent_height) > LAUNCH_REFERENCE_WINDOW
+    }
+
+    fn reserves_inputs_at(&self, tip_height: Option<u64>) -> bool {
+        // A rollback to or below the admission window can revive the hold.
+        self.status != PrivateSpendAttemptStatus::Abandoned
+            || !tip_height.is_some_and(|height| self.reference_expired_at(height))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PrivateSpendAttemptView {
     pub id: [u8; 32],
     pub status: PrivateSpendAttemptStatus,
     pub mined_in: Option<(u64, [u8; 32])>,
     pub inputs_consumed: bool,
+    pub inputs_reserved: bool,
 }
 fn authority(
     context: LaunchWalletContext,
@@ -158,13 +176,15 @@ impl WalletState {
         Ok(())
     }
     pub(super) fn private_spend_reserved_nullifiers(&self) -> impl Iterator<Item = Digest> + '_ {
+        let tip_height = self.poseidon2_v8.tip().ok().map(|tip| tip.height);
         self.private_spend_attempts
             .iter()
+            .filter(move |r| r.reserves_inputs_at(tip_height))
             .flat_map(|r| r.inputs.iter().map(|i| i.nullifier))
     }
-    /// A rollback can revive another route's abandoned reservation after this
-    /// attempt was retained. Validation preserves both immutable bodies; every
-    /// new export/submission must instead recheck the active reservation union.
+    /// A rollback can revive another attempt's abandoned reservation after
+    /// this attempt was retained. Recheck the active reservation union before
+    /// each export or submission.
     pub(super) fn require_private_spend_inputs_exclusive(
         &self,
         id: [u8; 32],
@@ -174,6 +194,7 @@ impl WalletState {
             .iter()
             .find(|r| r.id == id)
             .ok_or(err("private reservation absent"))?;
+        let tip_height = self.poseidon2_v8.tip().ok().map(|tip| tip.height);
         let other_reserved: HashSet<_> = self
             .reserved_ordinary_poseidon2_v8_nullifiers()
             .into_iter()
@@ -184,17 +205,18 @@ impl WalletState {
                 &self.poseidon2_v8_treasuries,
                 &self.poseidon2_v8,
             ))
+            .chain(
+                self.private_spend_attempts
+                    .iter()
+                    .filter(|other| other.id != id && other.reserves_inputs_at(tip_height))
+                    .flat_map(|other| other.inputs.iter().map(|input| input.nullifier)),
+            )
             .collect();
-        if record.inputs.iter().any(|i| {
-            other_reserved.contains(&i.nullifier)
-                || self.private_spend_attempts.iter().any(|other| {
-                    other.id != id
-                        && other
-                            .inputs
-                            .iter()
-                            .any(|input| input.nullifier == i.nullifier)
-                })
-        }) {
+        if record
+            .inputs
+            .iter()
+            .any(|i| other_reserved.contains(&i.nullifier))
+        {
             return Err(err("private spend input reserved by another attempt"));
         }
         Ok(())
@@ -209,8 +231,8 @@ impl WalletState {
             .as_ref()
             .ok_or(err("private journal context absent"))?
             .current_context()?;
-        // Cross-route overlap is possible after rollback revives a tombstone.
-        // Keep retained bodies/reservations; exclusivity is checked on use.
+        // Reusing an abandoned input can leave overlapping journal records.
+        // Rollback may revive the hold, so check active exclusivity on use.
         let mut ids = HashSet::new();
         let mut nullifiers = HashSet::new();
         for t in &self.private_spend_templates {
@@ -248,9 +270,11 @@ impl WalletState {
                 || r.source != relation::relation_digest()
                 || r.inputs.is_empty()
                 || r.inputs.len() > 2
+                || (r.inputs.len() == 2 && r.inputs[0].nullifier == r.inputs[1].nullifier)
                 || r.public_binding.len() != relation::PUBLIC_WORDS * 8
                 || r.inputs.iter().any(|i| {
-                    !nullifiers.insert(i.nullifier)
+                    (r.status != PrivateSpendAttemptStatus::Abandoned
+                        && !nullifiers.insert(i.nullifier))
                         || i.nullifier == [0; 7]
                         || i.position > u32::MAX as u64
                         || i.commitment
@@ -276,6 +300,9 @@ impl WalletState {
                     let decoded = transport::decode_exact(expected(r.chain)?, &args)
                         .map_err(|_| err("invalid retained private carrier"))?;
                     if id.as_slice() != r.action_id
+                        || decoded.public.reference_parent_height != r.parent_height
+                        || decoded.public.reference_parent_hash != r.parent_hash
+                        || decoded.public.merkle_root != r.root
                         || public_from(&decoded.public).binding_bytes() != r.public_binding
                     {
                         return Err(err(
@@ -850,6 +877,39 @@ impl WalletStore {
             Ok(())
         })
     }
+    /// Release the inputs of an unmined retained attempt beyond its reference window.
+    /// Keep the exact action and restore its input hold if the chain rolls back.
+    pub fn abandon_private_spend(
+        &self,
+        context: LaunchWalletContext,
+        id: [u8; 32],
+    ) -> Result<(), WalletError> {
+        self.with_private_journal_mut(|s| {
+            pinned(s, context)?;
+            if s.poseidon2_v8.canonical_hash(0) != Some(context.genesis_hash()) {
+                return Err(err(
+                    "private abandonment requires the pinned canonical mirror",
+                ));
+            }
+            let tip_height = s.poseidon2_v8.tip()?.height;
+            let r = s
+                .private_spend_attempts
+                .iter_mut()
+                .find(|r| r.id == id)
+                .ok_or(err("private attempt absent"))?;
+            if r.status == PrivateSpendAttemptStatus::Prepared {
+                return Err(err("use cancel for an unretained private attempt"));
+            }
+            if r.mined_in.is_some() {
+                return Err(err("mined private attempt cannot be abandoned"));
+            }
+            if !r.reference_expired_at(tip_height) {
+                return Err(err("private reference remains within its inclusion window"));
+            }
+            r.status = PrivateSpendAttemptStatus::Abandoned;
+            Ok(())
+        })
+    }
     /// Retain exact complete action bytes. Proof acceptance and source authority
     /// are checked; no caller-supplied transaction hash is trusted.
     pub fn retain_private_spend_action(
@@ -989,8 +1049,10 @@ impl WalletStore {
                 .ok_or(err("private attempt absent"))?;
             s.require_private_spend_inputs_exclusive(id)?;
             let r = &s.private_spend_attempts[at];
-            if r.status == PrivateSpendAttemptStatus::Prepared
-                || r.mined_in.is_some()
+            if matches!(
+                r.status,
+                PrivateSpendAttemptStatus::Prepared | PrivateSpendAttemptStatus::Abandoned
+            ) || r.mined_in.is_some()
                 || r.inputs
                     .iter()
                     .any(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier))
@@ -1030,6 +1092,7 @@ impl WalletStore {
     }
     pub fn private_spend_attempts(&self) -> Result<Vec<PrivateSpendAttemptView>, WalletError> {
         self.with_state(|s| {
+            let tip_height = s.poseidon2_v8.tip().ok().map(|tip| tip.height);
             Ok(s.private_spend_attempts
                 .iter()
                 .map(|r| PrivateSpendAttemptView {
@@ -1040,6 +1103,7 @@ impl WalletStore {
                         .inputs
                         .iter()
                         .all(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier)),
+                    inputs_reserved: r.reserves_inputs_at(tip_height),
                 })
                 .collect())
         })
@@ -1049,6 +1113,8 @@ impl WalletStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poseidon2_v8_sync::Poseidon2V8CanonicalTip;
+
     fn context() -> LaunchWalletContext {
         LaunchWalletContext::new([1; 32], [9; 32], [7; 64], 1, 1_000).unwrap()
     }
@@ -1063,18 +1129,38 @@ mod tests {
         s.write_locked().unwrap();
         s
     }
-    // Framing-only fixture: never passed through the production retain API and
-    // deliberately not a proof-valid candidate. Tests exercise journal durability.
     fn attempt() -> StoredPrivateAttempt {
+        framing_attempt(
+            context(),
+            Poseidon2V8CanonicalTip {
+                height: 100,
+                block_hash: [2; 32],
+                anchor: [3; 7],
+                stablecoin_root: None,
+            },
+            PrivateReservedInput {
+                commitment: [4; 7],
+                nullifier: [5; 7],
+                position: 0,
+            },
+        )
+    }
+
+    // The fixture exercises journal and mirror state using carrier framing alone.
+    fn framing_attempt(
+        context: LaunchWalletContext,
+        reference: Poseidon2V8CanonicalTip,
+        input: PrivateReservedInput,
+    ) -> StoredPrivateAttempt {
         let ct = [0u8; transport::CIPHERTEXT_BYTES];
         let public = transport::PublicStatement {
             relation_digest: relation::relation_digest()[..48].try_into().unwrap(),
-            chain_id: context().chain_id(),
-            reference_parent_hash: [2; 32],
-            reference_parent_height: 100,
-            merkle_root: [3; 7],
+            chain_id: context.chain_id(),
+            reference_parent_hash: reference.block_hash,
+            reference_parent_height: reference.height,
+            merkle_root: reference.anchor,
             fee: 1,
-            nullifiers: [[5; 7], [6; 7]],
+            nullifiers: [input.nullifier, [6; 7]],
             commitments: [[7; 7], [8; 7]],
             ciphertext_commitments: [transaction_circuit::hashing_pq::ciphertext_hash_bytes(&ct);
                 2],
@@ -1088,17 +1174,13 @@ mod tests {
                 .unwrap();
         StoredPrivateAttempt {
             id: [11; 32],
-            chain: context().chain_id(),
-            genesis: context().genesis_hash(),
+            chain: context.chain_id(),
+            genesis: context.genesis_hash(),
             source: relation::relation_digest().to_vec(),
-            parent_height: 100,
-            parent_hash: [2; 32],
-            root: [3; 7],
-            inputs: vec![PrivateReservedInput {
-                commitment: [4; 7],
-                nullifier: [5; 7],
-                position: 0,
-            }],
+            parent_height: reference.height,
+            parent_hash: reference.block_hash,
+            root: reference.anchor,
+            inputs: vec![input],
             public_binding: public_from(&public).binding_bytes(),
             status: PrivateSpendAttemptStatus::SubmissionUncertain,
             action,
@@ -1334,6 +1416,190 @@ mod tests {
         );
         assert!(authority(context(), 101, 4).is_err());
     }
+    #[test]
+    fn private_spend_journal_abandonment_releases_inputs_and_survives_reorg() {
+        use crate::poseidon2_v8_sync::{
+            tests::seed_two_owned_coinbases, Poseidon2V8CanonicalBlock,
+        };
+        use crate::private_spend_build::{
+            prepare, OutputRequest, SpendInput, SpendOperation, SpendReference,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet");
+        let root = RootSecret::from_bytes([41; 32]);
+        let store = WalletStore::create_from_root(&path, "test", root.clone()).unwrap();
+        let funded = seed_two_owned_coinbases(&store, &root);
+        let genesis = store.poseidon2_v8_canonical_hash(0).unwrap().unwrap();
+        let context = LaunchWalletContext::new([1; 32], genesis, [7; 64], 1, 1_000).unwrap();
+        store
+            .apply_poseidon2_v8_launch_canonical_block_for_retained_test(
+                &Poseidon2V8CanonicalBlock {
+                    height: funded.height + 1,
+                    hash: [21; 32],
+                    parent_hash: funded.block_hash,
+                    action_bytes: vec![],
+                },
+                context,
+            )
+            .unwrap();
+        let reference = store.poseidon2_v8_tip().unwrap();
+        let initial_balance = store.private_spend_balance().unwrap();
+        let note = store.poseidon2_v8_owned_notes().unwrap().remove(0);
+        let row = framing_attempt(
+            context,
+            reference,
+            PrivateReservedInput {
+                commitment: note.commitment,
+                nullifier: note.nullifier,
+                position: note.position,
+            },
+        );
+        let id = row.id;
+        let exact_action = row.action.clone();
+        store
+            .with_private_journal_mut(|state| {
+                state.private_spend_attempts.push(row);
+                Ok(())
+            })
+            .unwrap();
+
+        let mut parent_hash = reference.block_hash;
+        let last_parent = reference.height + LAUNCH_REFERENCE_WINDOW;
+        for height in reference.height + 1..=last_parent + 1 {
+            let hash = [u8::try_from(height).unwrap(); 32];
+            store
+                .apply_poseidon2_v8_canonical_block(&Poseidon2V8CanonicalBlock {
+                    height,
+                    hash,
+                    parent_hash,
+                    action_bytes: vec![],
+                })
+                .unwrap();
+            parent_hash = hash;
+            if height == last_parent {
+                assert!(store.abandon_private_spend(context, id).is_err());
+                assert_eq!(
+                    store
+                        .private_spend_submission_bytes_with_authority(
+                            context,
+                            id,
+                            |_, _, _| Ok(())
+                        )
+                        .unwrap(),
+                    exact_action,
+                );
+            }
+        }
+        assert!(store.cancel_private_spend_preparation(id).is_err());
+        assert!(store
+            .private_spend_submission_bytes_with_authority(context, id, |_, _, _| {
+                panic!("expired reference reached authority")
+            })
+            .is_err());
+        assert_eq!(
+            store
+                .private_spend_balance()
+                .unwrap()
+                .ordinary_reserved
+                .atoms,
+            u128::from(note.opening.value),
+        );
+
+        store.abandon_private_spend(context, id).unwrap();
+        assert!(!store.private_spend_attempts().unwrap()[0].inputs_reserved);
+        assert_eq!(
+            store.private_spend_balance().unwrap().ordinary_available,
+            initial_balance.ordinary_available,
+        );
+        let tip = store.poseidon2_v8_tip().unwrap();
+        let keys = root.derive();
+        let recipient = keys.poseidon2_v8_address(0).unwrap().shielded_address();
+        let prepared = prepare(
+            SpendReference {
+                chain_id: context.chain_id(),
+                parent_hash: tip.block_hash,
+                parent_height: tip.height,
+                merkle_root: tip.anchor,
+            },
+            1,
+            [
+                SpendInput::legacy(
+                    note.opening,
+                    note.position.try_into().unwrap(),
+                    note.path,
+                    &keys,
+                    context.chain_id(),
+                )
+                .unwrap(),
+                SpendInput::dummy().unwrap(),
+            ],
+            [
+                OutputRequest {
+                    recipient: recipient.clone(),
+                    value: note.opening.value - 1,
+                },
+                OutputRequest {
+                    recipient,
+                    value: 0,
+                },
+            ],
+            SpendOperation::Ordinary,
+        )
+        .unwrap();
+        let replacement = store.reserve_private_spend(context, &prepared).unwrap();
+        drop(store);
+
+        let store = WalletStore::open(&path, "test").unwrap();
+        store
+            .with_state(|state| {
+                assert_eq!(state.private_spend_attempts[0].action, exact_action);
+                assert!(state
+                    .require_private_spend_inputs_exclusive(replacement)
+                    .is_ok());
+                Ok(())
+            })
+            .unwrap();
+        let last_hash = store
+            .poseidon2_v8_canonical_hash(last_parent)
+            .unwrap()
+            .unwrap();
+        store
+            .rollback_poseidon2_v8_to(last_parent, last_hash)
+            .unwrap();
+        let attempts = store.private_spend_attempts().unwrap();
+        assert_eq!(attempts[0].status, PrivateSpendAttemptStatus::Abandoned);
+        assert!(attempts[0].inputs_reserved);
+        store
+            .with_state(|state| {
+                assert!(state
+                    .require_private_spend_inputs_exclusive(replacement)
+                    .is_err());
+                Ok(())
+            })
+            .unwrap();
+        store.cancel_private_spend_preparation(replacement).unwrap();
+        assert!(store
+            .private_spend_submission_bytes_with_authority(context, id, |_, _, _| {
+                panic!("abandoned attempt reached authority")
+            })
+            .is_err());
+
+        let block = Poseidon2V8CanonicalBlock {
+            height: last_parent + 1,
+            hash: [22; 32],
+            parent_hash: last_hash,
+            action_bytes: vec![exact_action],
+        };
+        store
+            .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&block, context)
+            .unwrap();
+        let attempt = &store.private_spend_attempts().unwrap()[0];
+        assert_eq!(attempt.mined_in, Some((block.height, block.hash)));
+        assert!(attempt.inputs_consumed);
+        assert!(store.abandon_private_spend(context, id).is_err());
+    }
+
     #[test]
     fn private_spend_journal_overlap_rolls_back_and_readonly_cannot_mutate() {
         let dir = tempfile::tempdir().unwrap();

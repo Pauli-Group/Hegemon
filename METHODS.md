@@ -515,6 +515,18 @@ restart/reorg, reservations and exact balance formatting. This maintenance
 reuses unchanged proof/formal evidence; it does not change proof verification,
 wallet serialization, encryption/KDF parameters or consensus.
 
+#### Expired private-spend attempts
+
+Use `private-spend abandon <attempt>` to release the inputs of an unmined
+retained payment. The command syncs with the configured trusted node first.
+For a payment with reference parent H, the synced tip must reach at least H+13.
+H+12 is the last eligible inclusion parent.
+`private-spend attempts` shows the abandoned entry and whether it currently
+reserves inputs. If a reorg takes the wallet back into range, the hold returns
+and a previously broadcast action can still be recorded as mined. Use
+`private-spend cancel <attempt>` for a preparation whose action has yet to be
+retained.
+
 #### Ongoing native HGN correction (October22,2026)
 
 Use the explicit source-owned PrivateSpend mode with both expiry and accepted
