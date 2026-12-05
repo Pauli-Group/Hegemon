@@ -59,6 +59,23 @@ Wallet format V12 adds this reservation journal and explicitly migrates V11 and 
 
 Opt-in `WALLET_DEBUG_PENDING` output reports counts, not raw nullifiers or transaction identifiers. Other explicit status/export operations retain their documented output; the count-only debug setting is not a general-purpose log anonymizer.
 
+### Recovering expired private spends
+
+Use `private-spend abandon <attempt>` to release the inputs of an unmined retained
+payment. Use the same wallet and network options as for `private-spend attempts`.
+The command syncs with the trusted node before checking expiry. For a payment
+whose proof references block H, the synced tip must reach at least H+13. H+12 is
+the last eligible inclusion parent.
+
+The encrypted wallet keeps the original action bytes. `private-spend attempts`
+shows the abandoned entry and whether it currently reserves inputs. A rollback
+into the reference window restores the hold, and the wallet can still record the
+original action if it appears on-chain. Use `private-spend cancel <attempt>` to
+release a preparation before its action is retained.
+
+Wallet files with an abandoned attempt require a binary that supports the
+`Abandoned` status.
+
 ### Private multisig builders
 
 The wallet library exposes proof-backed private multisig setup, approval, and final-spend builders for the current SmallWood scope: one to six hidden signer tags and threshold `1..=signer_count`. Each signer tag is the five-limb spend authorization digest derived by the transaction circuit from that signer’s spend key. The encrypted account record stores the private signer count, threshold, sorted active tags, padded six-slot policy, policy root, and policy commitment randomness; public account records expose only opaque identifiers and commitments. Setup consumes a normal spendable native funding note, pays an explicit fee, creates the initial zero-value accumulator/control note, and returns native change when it fits the two-output shape. Approval proves the approving signer note’s spend-derived tag is one active hidden policy tag and flips that hidden approved-slot bit. The builders return the same `TransactionBundle` shape used by ordinary shielded payments, so the chain still sees only nullifiers, commitments, ciphertext hashes, balance tags, and proof artifacts. Public signer lists, thresholds, signer counts, signatures, policy roots, approval counts, approved slots, and authorization packages are not transaction fields.
