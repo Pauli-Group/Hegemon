@@ -210,12 +210,7 @@ enum Command {
     /// Print local positions and values, never private openings or policies.
     Notes,
     Attempts,
-    /// Release a preparation before the wallet retains its action.
     Cancel {
-        attempt: String,
-    },
-    /// Release inputs for an expired, unmined attempt and keep its action history.
-    Abandon {
         attempt: String,
     },
     Ordinary {
@@ -1134,10 +1129,6 @@ async fn main() -> Result<()> {
             print_attempts(&store)?;
         }
         Command::Cancel { attempt } => store.cancel_private_spend_preparation(unhex(&attempt)?)?,
-        Command::Abandon { attempt } => {
-            store.abandon_private_spend(token.context(), unhex(&attempt)?)?;
-            println!("abandoned {attempt}");
-        }
         Command::ExportRefundHandoff { attempt, path } => {
             let pw = Zeroizing::new(rpassword::prompt_password(
                 "Encrypted refund handoff passphrase: ",

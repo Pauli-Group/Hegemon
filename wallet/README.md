@@ -59,22 +59,22 @@ Wallet format V12 adds this reservation journal and explicitly migrates V11 and 
 
 Opt-in `WALLET_DEBUG_PENDING` output reports counts, not raw nullifiers or transaction identifiers. Other explicit status/export operations retain their documented output; the count-only debug setting is not a general-purpose log anonymizer.
 
-### Recovering expired private spends
+### Expired private spends
 
-Use `private-spend abandon <attempt>` to release the inputs of an unmined retained
-payment. Use the same wallet and network options as for `private-spend attempts`.
-The command syncs with the trusted node before checking expiry. For a payment
-whose proof references block H, the synced tip must reach at least H+13. H+12 is
-the last eligible inclusion parent.
+The wallet releases an unmined private-spend attempt's input hold automatically
+when it syncs past the attempt's reference window. For a proof referencing block
+H, the synced tip must reach at least H+13. H+12 is the last eligible inclusion
+parent.
 
-The encrypted wallet keeps the original action bytes. `private-spend attempts`
-shows the abandoned entry and whether it currently reserves inputs. A rollback
-into the reference window restores the hold, and the wallet can still record the
-original action if it appears on-chain. Use `private-spend cancel <attempt>` to
-release a preparation before its action is retained.
+`private-spend attempts` still lists the attempt and shows whether it reserves
+inputs. The encrypted wallet keeps the original action, restores its hold if a
+reorg reopens the reference window, and records the action if it appears
+on-chain. When a reorg revives overlapping holds, the wallet checks them before
+submitting a payment. Use `private-spend cancel <attempt>` to release a
+preparation before the wallet retains an action.
 
-Wallet files with an abandoned attempt require a binary that supports the
-`Abandoned` status.
+After reusing an expired input, open the wallet with a binary that supports
+overlapping journal entries.
 
 ### Private multisig builders
 
