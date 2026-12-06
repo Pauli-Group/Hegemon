@@ -8,6 +8,29 @@
 use crate::HEGEMON_CHAIN_ID_V1;
 use crate::{Hash32, LightClientError, HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC};
 
+pub const NIPOPOW_FIXED_CHAIN_ID: Hash32 = [
+    0x5c, 0x25, 0xe5, 0xad, 0x68, 0xa8, 0xa7, 0x94, 0x40, 0x73, 0xb1, 0xd1, 0x88, 0x1a, 0xd4, 0x95,
+    0x9b, 0x2e, 0x4e, 0x21, 0x0f, 0x4d, 0x3d, 0x55, 0xab, 0x14, 0xee, 0x74, 0xd5, 0x9d, 0xd6, 0xc0,
+];
+pub const NIPOPOW_ASERT_CHAIN_ID: Hash32 = [
+    0x68, 0xa7, 0x75, 0x8a, 0x15, 0xdb, 0x88, 0x2f, 0x1d, 0x54, 0x71, 0x95, 0xf6, 0x35, 0x38, 0xe2,
+    0x72, 0x16, 0x0f, 0xfb, 0x3d, 0x8a, 0xc3, 0xb4, 0x77, 0x5e, 0x78, 0x3c, 0xd6, 0x2c, 0x3a, 0x2b,
+];
+pub const NIPOPOW_FIXED_RULES_PREIMAGE: &[u8] = b"hegemon.native.nipopow.fixed-v1\nbase=a08fc9ec383eec2bff554c64085bed809160241b89cee84cf2c8f27170a7e41f\ndifficulty=constant-genesis-bits\nlevel=max-mu<=255:hash-be<=target>>mu\ninterlinks=most-recent-positive-height-ancestor-per-level;explicit-final-genesis-entry\nhistory=blake3(hegemon.nipopow.history.v1\\0||raw-mmr32||count-u16le||(height-u64le||hash32)*)\nmetadata=ordinary-body||count-u64le||(height-u64le||hash32)*";
+pub const NIPOPOW_FIXED_RULES: Hash32 = [
+    0xc5, 0xa8, 0x02, 0x95, 0x7a, 0x79, 0x59, 0x10, 0xdb, 0xb0, 0x9a, 0x49, 0x58, 0x62, 0x14, 0x59,
+    0xb9, 0x12, 0xf1, 0xc1, 0xac, 0x97, 0x1c, 0x81, 0x5c, 0x9d, 0xf7, 0xf5, 0xb4, 0x5b, 0x0a, 0x89,
+];
+pub const NIPOPOW_ASERT_RULES_PREIMAGE: &[u8] = b"hegemon.native.nipopow.asert-v1\nbase=992a6a04c320f65fb55dd0576f01d174981e56b959fa50294bad7fffc333c205\ndifficulty=asert-from-height-2\nlevel=max-mu<=255:hash-be<=target>>mu\ninterlinks=most-recent-positive-height-ancestor-per-level;explicit-final-genesis-entry\nhistory=blake3(hegemon.nipopow.history.v1\\0||raw-mmr32||count-u16le||(height-u64le||hash32)*)\nmetadata=ordinary-body||count-u64le||(height-u64le||hash32)*";
+pub const NIPOPOW_ASERT_RULES: Hash32 = [
+    0xcf, 0x15, 0xbb, 0x97, 0x00, 0xb3, 0x29, 0xf0, 0x36, 0xa3, 0xbe, 0xa4, 0x8d, 0x5d, 0xd5, 0x89,
+    0xf8, 0x77, 0xa0, 0x20, 0x95, 0xc0, 0xe1, 0xb9, 0x10, 0xa1, 0x60, 0x98, 0x15, 0x41, 0xda, 0xdd,
+];
+
+pub fn nipopow_active(chain_id: &Hash32, height: u64) -> bool {
+    height > 0 && (*chain_id == NIPOPOW_FIXED_CHAIN_ID || *chain_id == NIPOPOW_ASERT_CHAIN_ID)
+}
+
 pub const ASERT_TARGET_SPACING_MS: u64 = 60_000;
 pub const ASERT_HALF_LIFE_MS: u64 = 3_600_000;
 /// The v0.11.4 coordinated pre-mainnet activation is source-owned, never a
@@ -68,6 +91,7 @@ pub const HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASERT: Hash32 = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PowRulesSchedule {
+    nipopow: bool,
     asert_activation_height: Option<u64>,
     combined_upgrade: bool,
     time_rolling_activation_height: Option<u64>,
@@ -75,6 +99,7 @@ pub struct PowRulesSchedule {
 
 impl PowRulesSchedule {
     pub const LEGACY: Self = Self {
+        nipopow: false,
         asert_activation_height: None,
         combined_upgrade: false,
         time_rolling_activation_height: None,
@@ -87,6 +112,7 @@ impl PowRulesSchedule {
             Err(LightClientError::InvalidPowRulesSchedule)
         } else {
             Ok(Self {
+                nipopow: false,
                 asert_activation_height: Some(height),
                 combined_upgrade: false,
                 time_rolling_activation_height: None,
@@ -101,6 +127,7 @@ impl PowRulesSchedule {
             Err(LightClientError::InvalidPowRulesSchedule)
         } else {
             Ok(Self {
+                nipopow: false,
                 asert_activation_height: Some(height),
                 combined_upgrade: true,
                 time_rolling_activation_height: None,
@@ -118,6 +145,7 @@ impl PowRulesSchedule {
             Err(LightClientError::InvalidPowRulesSchedule)
         } else {
             Ok(Self {
+                nipopow: false,
                 asert_activation_height: Some(combined_height),
                 combined_upgrade: true,
                 time_rolling_activation_height: Some(time_height),
@@ -134,6 +162,12 @@ impl PowRulesSchedule {
     }
 
     pub const fn rules_hash(self, height: u64) -> Hash32 {
+        if self.nipopow && height > 0 {
+            return match self.asert_activation_height {
+                Some(activation) if height >= activation => NIPOPOW_ASERT_RULES,
+                _ => NIPOPOW_FIXED_RULES,
+            };
+        }
         if let Some(activation) = self.time_rolling_activation_height {
             if height >= activation {
                 return HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_TIME_ROLLING;
@@ -180,6 +214,13 @@ pub fn native_time_rolling_active(chain_id: &Hash32, height: u64) -> bool {
 }
 
 pub fn native_pow_rules(chain_id: &Hash32) -> PowRulesSchedule {
+    if nipopow_active(chain_id, 1) {
+        return PowRulesSchedule {
+            nipopow: true,
+            asert_activation_height: (*chain_id == NIPOPOW_ASERT_CHAIN_ID).then_some(2),
+            ..PowRulesSchedule::LEGACY
+        };
+    }
     if let Some(height) = native_combined_upgrade_activation_height(chain_id) {
         if let Some(time_height) = native_time_rolling_activation_height(chain_id) {
             return PowRulesSchedule::combined_with_time_rolling_at(height, time_height)
@@ -201,7 +242,9 @@ pub fn native_rules_hash(chain_id: &Hash32, height: u64) -> Hash32 {
 }
 
 pub fn is_asert_rules(rules: &Hash32) -> bool {
-    *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASERT || is_combined_rules(rules)
+    *rules == NIPOPOW_ASERT_RULES
+        || *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASERT
+        || is_combined_rules(rules)
 }
 
 pub fn is_time_rolling_rules(rules: &Hash32) -> bool {
@@ -228,7 +271,9 @@ pub fn bitcoin80_validate_timestamp_for_rules(
 }
 
 pub fn is_bitcoin80_rules(rules: &Hash32) -> bool {
-    *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC
+    *rules == NIPOPOW_FIXED_RULES
+        || *rules == NIPOPOW_ASERT_RULES
+        || *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC
         || *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASERT
         || is_combined_rules(rules)
 }

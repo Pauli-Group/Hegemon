@@ -1,0 +1,11 @@
+{
+  "schema": "hegemon.native.network-manifest.v1",
+  "profile": "development",
+  "genesis_timestamp_ms": 1796515201000,
+  "pow_bits": 545259519,
+  "rules_hash": "0xa08fc9ec383eec2bff554c64085bed809160241b89cee84cf2c8f27170a7e41f",
+  "launch_reference_rules_hash": "0x2aaa99eee7bafb643aadd083d7dac30660030473bc1ca95d561feee7f8003af4",
+  "funding_address": null,
+  "funding_subsidy_numerator": 0,
+  "funding_subsidy_denominator": 1
+}

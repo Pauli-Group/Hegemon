@@ -11,6 +11,7 @@ use core::cmp::Ordering;
 
 mod asert;
 mod bitcoin_pow;
+pub mod nipopow;
 mod pow_rules;
 pub use asert::{asert_next_bits, AsertAnchor};
 pub use pow_rules::*;

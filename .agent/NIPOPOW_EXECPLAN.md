@@ -8,17 +8,17 @@ On an isolated Development network, a full node can export a succinct proof of t
 ## Progress
 
 - [x] 2026-12-06. Created feature/nipopows from v0.11.6 and built the native release baseline.
-- [ ] Implement shared primitives, bounded proof construction and independent verification.
-- [ ] Integrate mining, import, storage, RPC and an offline client.
+- [x] 2026-12-06. Implemented target-relative interlinks, bounded proof construction, independent verification, optimistic fixed-target scoring and exact ASERT comparison.
+- [x] 2026-12-06. Integrated mining, import, hash-addressed storage, operator RPC and a keyless wallet CLI.
 - [ ] Exercise the development profiles, regressions and formal invariants.
 
 ## Surprises & Discoveries
 
-Native metadata has a historical binary format with fixed offsets used by storage projections. A network-selected trailer preserves these offsets. The genesis ID is synthetic and must be pinned independently of header hashing.
+Native metadata has a historical binary format with fixed offsets used by storage projections. A network-selected trailer preserves these offsets. The genesis ID is synthetic and must be pinned independently of header hashing. A negative test showed that an implicit fallback could substitute a different pinned genesis at a sparse edge. Every interlink table now commits an explicit terminal genesis entry. The same regression passes on both profiles.
 
 ## Decision Log
 
-Use source-owned, isolated Development identities for an ASERT network and a fixed-target reference network. A constant target makes the standard superblock comparison directly testable. On ASERT, a trusted tip permits succinct inclusion verification. Exact-work fork comparison requires validating the intervening headers. The public activation schedule is a separate release decision.
+Use source-owned, isolated Development identities for an ASERT network and a fixed-target reference network. A constant target makes the standard superblock comparison directly testable. On ASERT, a trusted tip permits succinct inclusion verification. Exact-work fork comparison requires validating the intervening headers. The fixed-target prefix selector implements KMZ Algorithm 3. Its stronger goodness-aware adversarial variant and a sparse ASERT security theorem require separate qualification. The public activation schedule is a separate release decision.
 
 ## Plan of Work
 
