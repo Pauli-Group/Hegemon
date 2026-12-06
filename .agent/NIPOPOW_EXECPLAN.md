@@ -1,0 +1,33 @@
+# Implement native NiPoPoW proofs
+
+
+## Purpose and context
+
+On an isolated Development network, a full node can export a succinct proof of the ancestry of a mined block. A light client can verify this evidence offline. An interlink at level μ identifies the most recent ancestor whose PoW digest meets its own target divided by 2^μ. The canonical block metadata holds these links. Mining and import bind the links alongside the existing header MMR. Maintain this plan according to .agent/PLANS.md.
+
+## Progress
+
+- [x] 2026-12-06. Created feature/nipopows from v0.11.6 and built the native release baseline.
+- [ ] Implement shared primitives, bounded proof construction and independent verification.
+- [ ] Integrate mining, import, storage, RPC and an offline client.
+- [ ] Exercise the development profiles, regressions and formal invariants.
+
+## Surprises & Discoveries
+
+Native metadata has a historical binary format with fixed offsets used by storage projections. A network-selected trailer preserves these offsets. The genesis ID is synthetic and must be pinned independently of header hashing.
+
+## Decision Log
+
+Use source-owned, isolated Development identities for an ASERT network and a fixed-target reference network. A constant target makes the standard superblock comparison directly testable. On ASERT, a trusted tip permits succinct inclusion verification. Exact-work fork comparison requires validating the intervening headers. The public activation schedule is a separate release decision.
+
+## Plan of Work
+
+Implement target-relative levels, interlink recurrence, bounded proof transport and a deterministic suffix and superchain selection in consensus-light-client. Store the openings by block hash through the ordinary native metadata path. An exporter follows these pointers from a pinned tip, including across forks. Expose the verifier independently of wallet secrets.
+
+## Validation and recovery
+
+From the repository root, run the consensus-light-client tests, native NiPoPoW integration tests and the release build. Compare branches, change a committed pointer, reopen the database and verify a proof offline. Run the corresponding Lean module for the recurrence. Development manifests can use separate temporary data directories. The branch can be tested repeatedly without touching deployed nodes.
+
+## Outcomes & Retrospective
+
+Implementation and validation in progress.
