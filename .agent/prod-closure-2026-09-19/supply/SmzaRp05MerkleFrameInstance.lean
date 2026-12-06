@@ -9,8 +9,8 @@ import SmzaRp05SupplyClosureCsrChunks
 
 This instantiates the finite source certificate against the generated
 `SmzaRp05Components.program`, whose source artifact is SHA-512 pinned in that
-module. The exact membership/realization checks below are intentionally
-kernel `decide` goals. This file is source-only until the serial Lean runner
+module. The exact membership and realization checks below use kernel reduction
+and indexed lookup certificates. This file is source-only until the serial Lean runner
 checks it and retains a receipt; it is not yet production evidence.
 -/
 
@@ -434,6 +434,47 @@ def certificate : FrameCertificate
   directionIdentity := by intro cell; exact ⟨rfl, rfl, rfl, rfl⟩
   directionExact := by intro cell; exact ⟨rfl, rfl⟩
 
+-- Isolate exact expression lookups from the realization proof.
+private theorem orientation_root_node (group : Fin 7) :
+    program.nonlinearExecutable.expressions[1207 + 4 * group.val]? = some (.sub (376 + 4 * group.val) (1206 + 4 * group.val)) := by
+  change exactNonlinearExpressions[1207 + 4 * group.val]? = some (.sub (376 + 4 * group.val) (1206 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_add_node (group : Fin 7) :
+    program.nonlinearExecutable.expressions[1206 + 4 * group.val]? = some (.add (377 + 4 * group.val) (1205 + 4 * group.val)) := by
+  change exactNonlinearExpressions[1206 + 4 * group.val]? = some (.add (377 + 4 * group.val) (1205 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_mul_node (group : Fin 7) :
+    program.nonlinearExecutable.expressions[1205 + 4 * group.val]? = some (.mul (379 + 4 * group.val) (1204 + 4 * group.val)) := by
+  change exactNonlinearExpressions[1205 + 4 * group.val]? = some (.mul (379 + 4 * group.val) (1204 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_delta_node (group : Fin 7) :
+    program.nonlinearExecutable.expressions[1204 + 4 * group.val]? = some (.sub (378 + 4 * group.val) (377 + 4 * group.val)) := by
+  change exactNonlinearExpressions[1204 + 4 * group.val]? = some (.sub (378 + 4 * group.val) (377 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_witness_0 (group : Fin 7) :
+    program.nonlinearExecutable.expressions[376 + 4 * group.val]? = some (.witnessRow (252 + 4 * group.val)) := by
+  change exactNonlinearExpressions[376 + 4 * group.val]? = some (.witnessRow (252 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_witness_1 (group : Fin 7) :
+    program.nonlinearExecutable.expressions[377 + 4 * group.val]? = some (.witnessRow (253 + 4 * group.val)) := by
+  change exactNonlinearExpressions[377 + 4 * group.val]? = some (.witnessRow (253 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_witness_2 (group : Fin 7) :
+    program.nonlinearExecutable.expressions[378 + 4 * group.val]? = some (.witnessRow (254 + 4 * group.val)) := by
+  change exactNonlinearExpressions[378 + 4 * group.val]? = some (.witnessRow (254 + 4 * group.val))
+  fin_cases group <;> rfl
+
+private theorem orientation_witness_3 (group : Fin 7) :
+    program.nonlinearExecutable.expressions[379 + 4 * group.val]? = some (.witnessRow (255 + 4 * group.val)) := by
+  change exactNonlinearExpressions[379 + 4 * group.val]? = some (.witnessRow (255 + 4 * group.val))
+  fin_cases group <;> rfl
+
 /-- Parsed roots 1207,1211,...,1231 remain source-live in RP05. -/
 private theorem orientation_realizes (group : Fin 7) :
     Realizes program.nonlinearExecutable.expressions (1207 + 4 * group.val)
@@ -444,29 +485,29 @@ private theorem orientation_realizes (group : Fin 7) :
               (.witness (253 + 4 * group.val)))))) := by
   apply Realizes.sub (leftNode := 376 + 4 * group.val)
     (rightNode := 1206 + 4 * group.val)
-  · fin_cases group <;> decide
+  · exact orientation_root_node group
   · omega
   · omega
-  · fin_cases group <;> exact Realizes.witness (by decide)
+  · exact Realizes.witness (orientation_witness_0 group)
   · apply Realizes.add (leftNode := 377 + 4 * group.val)
       (rightNode := 1205 + 4 * group.val)
-    · fin_cases group <;> decide
+    · exact orientation_add_node group
     · omega
     · omega
-    · fin_cases group <;> exact Realizes.witness (by decide)
+    · exact Realizes.witness (orientation_witness_1 group)
     · apply Realizes.mul (leftNode := 379 + 4 * group.val)
         (rightNode := 1204 + 4 * group.val)
-      · fin_cases group <;> decide
+      · exact orientation_mul_node group
       · omega
       · omega
-      · fin_cases group <;> exact Realizes.witness (by decide)
+      · exact Realizes.witness (orientation_witness_3 group)
       · apply Realizes.sub (leftNode := 378 + 4 * group.val)
           (rightNode := 377 + 4 * group.val)
-        · fin_cases group <;> decide
+        · exact orientation_delta_node group
         · omega
         · omega
-        · fin_cases group <;> exact Realizes.witness (by decide)
-        · fin_cases group <;> exact Realizes.witness (by decide)
+        · exact Realizes.witness (orientation_witness_2 group)
+        · exact Realizes.witness (orientation_witness_1 group)
 
 def orientationCertificate : OrientationCertificate
     HegemonCrypto.SmallWood.SmzaRp05Components.program where
@@ -512,6 +553,35 @@ theorem exact_public_root_member :
     omega
   · fin_cases input <;> fin_cases limb <;> rfl
 
+private theorem public_active_lookup (input : Fin 2) :
+    program.csrExpressions[4 + input.val]? = some (.publicWord input.val) := by
+  change exactCsrExpressions[4 + input.val]? = some (.publicWord input.val)
+  fin_cases input <;> rfl
+
+private theorem public_word_lookup (limb : Fin 7) :
+    program.csrExpressions[51 + limb.val]? = some (.publicWord (47 + limb.val)) := by
+  change exactCsrExpressions[51 + limb.val]? = some (.publicWord (47 + limb.val))
+  fin_cases limb <;> rfl
+
+private theorem public_target_lookup (input : Fin 2) (limb : Fin 7) :
+    program.csrExpressions[(if input.val = 0 then 196 + limb.val else 271 + limb.val)]? = some (.mul (4 + input.val) (51 + limb.val)) := by
+  change exactCsrExpressions[(if input.val = 0 then 196 + limb.val else 271 + limb.val)]? = some (.mul (4 + input.val) (51 + limb.val))
+  fin_cases input <;> fin_cases limb <;> rfl
+
+private theorem public_target_realizes (input : Fin 2) (limb : Fin 7) :
+    Realizes program.csrExpressions
+      (if input.val = 0 then 196 + limb.val else 271 + limb.val)
+      (.mul (.publicInput input.val) (.publicInput (47 + limb.val))) := by
+  apply Realizes.mul (leftNode := 4 + input.val)
+    (rightNode := 51 + limb.val)
+  · exact public_target_lookup input limb
+  · have limbBound := limb.isLt
+    fin_cases input <;> norm_num <;> omega
+  · have limbBound := limb.isLt
+    fin_cases input <;> norm_num
+  · exact Realizes.publicInput (public_active_lookup input)
+  · exact Realizes.publicInput (public_word_lookup limb)
+
 def publicRootCertificate : PublicRootCertificate
     HegemonCrypto.SmallWood.SmzaRp05Components.program where
   canonical := certificate.canonical
@@ -520,19 +590,8 @@ def publicRootCertificate : PublicRootCertificate
     else 271 + cell.2.val
   activeRealizes := by
     intro input
-    fin_cases input <;> exact Realizes.publicInput (by decide)
-  targetRealizes := by
-    intro cell
-    rcases cell with ⟨input, limb⟩
-    apply Realizes.mul (leftNode := 4 + input.val)
-      (rightNode := 51 + limb.val)
-    · fin_cases input <;> fin_cases limb <;> decide +revert
-    · have limbBound := limb.isLt
-      fin_cases input <;> norm_num <;> omega
-    · have limbBound := limb.isLt
-      fin_cases input <;> norm_num
-    · fin_cases input <;> exact Realizes.publicInput (by decide +revert)
-    · fin_cases limb <;> exact Realizes.publicInput (by decide +revert)
+    exact Realizes.publicInput (public_active_lookup input)
+  targetRealizes := fun cell => public_target_realizes cell.1 cell.2
   attempt := exactPublicRoot
   member := exact_public_root_member
   attemptTerms := by intro cell; rfl

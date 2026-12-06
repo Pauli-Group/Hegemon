@@ -6814,7 +6814,7 @@
     },
     {
       "module": "SmzaRp05MerkleFrameInstance",
-      "sha256": "f225e8f9411513715b8c26597facfd780d3c7fac4c0d233968624b4d21a32e2e",
+      "sha256": "251c048c5899f3b5698f73f95cf28b41b38661ace8271336de677c87eebb7c7f",
       "source": ".agent/prod-closure-2026-09-19/supply/SmzaRp05MerkleFrameInstance.lean",
       "staged": "generated/Sources/SmzaRp05MerkleFrameInstance.lean"
     },
