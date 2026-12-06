@@ -2997,3 +2997,10 @@ Wallet credentials and private witness/prover material stay outside that bundle.
 The producer reports source rehearsal scope separately from final artifact
 identity; no per-target runtime execution is inferred from external evidence.
 Missing runtime operations reject even when unrelated focused tests pass.
+
+
+## Verifying native NiPoPoWs
+
+The verifier starts with a local network, genesis hash, clock and proof parameters. It recomputes PoW and the history commitment for each selected header. It follows the superchain levels and a consecutive suffix, authenticates the immediate parent used for each difficulty calculation, and checks the path to the requested block. Fixed-target comparison uses the best superblock argument from the shared stable prefix. Exact comparison replays the MMR, interlink recurrence and cumulative work from genesis before applying the full node's work, height and hash ordering.
+
+The Lean model proves that an updated table returns the newest qualifying ancestor, level zero returns the parent, and the encoding holds at most 257 entries including genesis. It also proves the integer target inequality and suffix-depth arithmetic. Native tests exercise the manifest identities, metadata encoding, peer import, branch switching and restart. The probabilistic fork-selection claim and ASERT sparse scoring are outside these deterministic theorems. [Protocol, assumptions and verification commands](docs/nipopows.md)

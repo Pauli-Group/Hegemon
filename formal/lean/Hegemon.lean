@@ -12,6 +12,7 @@ import Hegemon.Bridge.Replay
 import Hegemon.Consensus.CommitmentTreeAppend
 import Hegemon.Consensus.DaRoot
 import Hegemon.Consensus.ForkChoice
+import Hegemon.Consensus.NiPoPoW
 import Hegemon.Consensus.Header
 import Hegemon.Consensus.MinerIdentity
 import Hegemon.Consensus.NativeTxLeafAdmission

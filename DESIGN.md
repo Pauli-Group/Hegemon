@@ -2003,3 +2003,10 @@ exercise the configured transition independently of that process rehearsal. Each
 executes final ordinary-binary proof verification and isolated H0 checks. A pinned
 external public rehearsal transcript can supply source behavior evidence across
 targets; it does not say its rehearsal executable ran on those targets.
+
+
+## Native NiPoPoW development networks
+
+The two manifests under `config/devnet/nipopow-*.json` select source-owned consensus rules from the first mined block. Each block stores the most recent qualifying ancestor at each observed level and a final genesis entry. Miners bind this table and the raw header MMR root in the Bitcoin80 job's native prehash. Import and replay derive the table from the actual parent on the submitted branch. The ordinary hash-addressed block store retains the openings for competing branches.
+
+The fixed-target profile supports the optimistic superblock comparison. The variable-target profile uses native ASERT starting at height two. A sparse proof authenticates a buried block under a caller-pinned tip on either profile. The unanchored ASERT fork comparator consumes exact histories. The public pre-mainnet chain follows its existing source-owned activation schedule. [Protocol and usage](docs/nipopows.md)
