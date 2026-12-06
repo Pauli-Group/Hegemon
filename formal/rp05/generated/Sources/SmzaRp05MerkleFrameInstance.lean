@@ -27,378 +27,6 @@ set_option autoImplicit false
 set_option maxRecDepth 1000000
 set_option maxHeartbeats 1000000
 
-private theorem lift496 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0496) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 496) (by decide)) member
-
-private theorem lift497 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0497) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 497) (by decide)) member
-
-private theorem lift498 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0498) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 498) (by decide)) member
-
-private theorem lift499 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0499) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 499) (by decide)) member
-
-private theorem lift500 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0500) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 500) (by decide)) member
-
-private theorem lift501 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0501) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 501) (by decide)) member
-
-private theorem lift502 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0502) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 502) (by decide)) member
-
-private theorem lift503 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0503) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 503) (by decide)) member
-
-private theorem lift504 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0504) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 504) (by decide)) member
-
-private theorem lift505 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0505) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 505) (by decide)) member
-
-private theorem lift506 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0506) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 506) (by decide)) member
-
-private theorem lift507 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0507) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 507) (by decide)) member
-
-private theorem lift508 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0508) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 508) (by decide)) member
-
-private theorem lift509 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0509) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 509) (by decide)) member
-
-private theorem lift510 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0510) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 510) (by decide)) member
-
-private theorem lift511 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0511) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 511) (by decide)) member
-
-private theorem lift512 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0512) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 512) (by decide)) member
-
-private theorem lift513 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0513) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 513) (by decide)) member
-
-private theorem lift514 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0514) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 514) (by decide)) member
-
-private theorem lift515 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0515) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 515) (by decide)) member
-
-private theorem lift516 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0516) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 516) (by decide)) member
-
-private theorem lift517 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0517) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 517) (by decide)) member
-
-private theorem lift518 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0518) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 518) (by decide)) member
-
-private theorem lift519 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0519) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 519) (by decide)) member
-
-private theorem lift520 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0520) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 520) (by decide)) member
-
-private theorem lift521 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0521) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 521) (by decide)) member
-
-private theorem lift522 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0522) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 522) (by decide)) member
-
-private theorem lift523 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0523) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 523) (by decide)) member
-
-private theorem lift524 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0524) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 524) (by decide)) member
-
-private theorem lift525 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0525) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 525) (by decide)) member
-
-private theorem lift526 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0526) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 526) (by decide)) member
-
-private theorem lift527 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0527) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 527) (by decide)) member
-
-private theorem lift528 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0528) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 528) (by decide)) member
-
-private theorem lift529 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0529) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 529) (by decide)) member
-
-private theorem lift530 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0530) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 530) (by decide)) member
-
-private theorem lift531 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0531) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 531) (by decide)) member
-
-private theorem lift532 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0532) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 532) (by decide)) member
-
-private theorem lift533 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0533) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 533) (by decide)) member
-
-private theorem lift534 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0534) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 534) (by decide)) member
-
-private theorem lift535 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0535) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 535) (by decide)) member
-
-private theorem lift536 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0536) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 536) (by decide)) member
-
-private theorem lift537 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0537) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 537) (by decide)) member
-
-private theorem lift538 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0538) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 538) (by decide)) member
-
-private theorem lift539 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0539) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 539) (by decide)) member
-
-private theorem lift540 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0540) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 540) (by decide)) member
-
-private theorem lift541 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0541) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 541) (by decide)) member
-
-private theorem lift542 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0542) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 542) (by decide)) member
-
-private theorem lift543 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0543) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 543) (by decide)) member
-
-private theorem lift544 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0544) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 544) (by decide)) member
-
-private theorem lift545 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0545) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 545) (by decide)) member
-
-private theorem lift546 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0546) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 546) (by decide)) member
-
-private theorem lift547 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0547) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 547) (by decide)) member
-
-private theorem lift548 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0548) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 548) (by decide)) member
-
-private theorem lift549 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0549) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 549) (by decide)) member
-
-private theorem lift550 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0550) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 550) (by decide)) member
-
-private theorem lift551 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0551) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 551) (by decide)) member
-
-private theorem lift552 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0552) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 552) (by decide)) member
-
-private theorem lift553 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0553) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 553) (by decide)) member
-
-private theorem lift554 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0554) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 554) (by decide)) member
-
-private theorem lift555 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0555) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 555) (by decide)) member
-
-private theorem lift556 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0556) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 556) (by decide)) member
-
-private theorem lift570 {a : CsrExecutableAttempt}
-    (member : a ∈ exactCsrAttemptsChunk0570) : a ∈ exactCsrAttempts := by
-  unfold exactCsrAttempts
-  exact List.mem_flatten_of_mem
-    (List.getElem_mem (n := 570) (by decide)) member
-
 def exactInitial (cell : InitialCell) : CsrExecutableAttempt where
   globalIndex := initialGlobal cell.1.val cell.2.val
   family := 16
@@ -423,917 +51,367 @@ def exactDirection (cell : CopyCell) : CsrExecutableAttempt where
   terms := directionTerms cell
   targetRoot := 0
 
-/-- These are exact selected-program data checks, not semantic assumptions.
-The accompanying parser audit independently checked all indexed families
-against the original 848231-byte artifact. -/
+/-- Look up the exact record by its global index, rather than scanning
+    whole CSR lists or trying several chunks in every proof branch. -/
+private def attemptAt (index : Nat) : Option CsrExecutableAttempt :=
+  ((SmzaRp05SupplyClosureCsrChunks.csrChunks.getD (index / 32) [])[index % 32]?)
+
+private theorem member_of_attemptAt (attempt : CsrExecutableAttempt)
+    (bound : attempt.globalIndex / 32 < 644)
+    (found : attemptAt attempt.globalIndex = some attempt) :
+    attempt ∈ program.csrAttempts := by
+  let index := attempt.globalIndex / 32
+  have h : index < SmzaRp05SupplyClosureCsrChunks.csrChunks.length := by
+    rw [SmzaRp05SupplyClosureCsrChunks.csr_chunks_length]
+    exact bound
+  apply SmzaRp05SupplyClosureCsrChunks.chunk_member (chunk := index) bound
+  apply List.mem_of_getElem? (i := attempt.globalIndex % 32)
+  unfold attemptAt at found
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h, Option.getD_some] at found
+  exact found
+
+private def blockStep (block : Fin 16) (within : Fin 4) : Fin 64 :=
+  ⟨4 * block.val + within.val, by omega⟩
+
+private theorem blockStep_reassemble (step : Fin 64) :
+    blockStep ⟨step.val / 4, by omega⟩ ⟨step.val % 4, by omega⟩ = step := by
+  apply Fin.ext
+  unfold blockStep
+  simp only
+  omega
+
+/-- Bounded exact lookup checks for the initial CSR family. -/
+private theorem initial_lookup_00 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 0 within, lane)).globalIndex =
+      some (exactInitial (blockStep 0 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_01 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 1 within, lane)).globalIndex =
+      some (exactInitial (blockStep 1 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_02 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 2 within, lane)).globalIndex =
+      some (exactInitial (blockStep 2 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_03 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 3 within, lane)).globalIndex =
+      some (exactInitial (blockStep 3 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_04 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 4 within, lane)).globalIndex =
+      some (exactInitial (blockStep 4 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_05 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 5 within, lane)).globalIndex =
+      some (exactInitial (blockStep 5 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_06 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 6 within, lane)).globalIndex =
+      some (exactInitial (blockStep 6 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_07 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 7 within, lane)).globalIndex =
+      some (exactInitial (blockStep 7 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_08 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 8 within, lane)).globalIndex =
+      some (exactInitial (blockStep 8 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_09 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 9 within, lane)).globalIndex =
+      some (exactInitial (blockStep 9 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_10 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 10 within, lane)).globalIndex =
+      some (exactInitial (blockStep 10 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_11 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 11 within, lane)).globalIndex =
+      some (exactInitial (blockStep 11 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_12 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 12 within, lane)).globalIndex =
+      some (exactInitial (blockStep 12 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_13 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 13 within, lane)).globalIndex =
+      some (exactInitial (blockStep 13 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_14 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 14 within, lane)).globalIndex =
+      some (exactInitial (blockStep 14 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem initial_lookup_15 (within : Fin 4) (lane : Fin 16) :
+    attemptAt (exactInitial (blockStep 15 within, lane)).globalIndex =
+      some (exactInitial (blockStep 15 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
 private theorem exact_initial_member :
     ∀ cell : InitialCell,
       exactInitial cell ∈
         HegemonCrypto.SmallWood.SmzaRp05Components.program.csrAttempts := by
-  intro cell
-  change exactInitial cell ∈ exactCsrAttempts
-  rcases cell with ⟨step, lane⟩
-  fin_cases step
-  · fin_cases lane <;>
-      first
-      | apply lift496
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift496
-        decide +revert
-      | apply lift497
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift497
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift497
-        decide +revert
-      | apply lift498
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift498
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift498
-        decide +revert
-      | apply lift499
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift499
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift499
-        decide +revert
-      | apply lift500
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift500
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift500
-        decide +revert
-      | apply lift501
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift501
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift501
-        decide +revert
-      | apply lift502
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift502
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift502
-        decide +revert
-      | apply lift503
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift503
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift503
-        decide +revert
-      | apply lift504
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift504
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift504
-        decide +revert
-      | apply lift505
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift505
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift505
-        decide +revert
-      | apply lift506
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift506
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift506
-        decide +revert
-      | apply lift507
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift507
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift507
-        decide +revert
-      | apply lift508
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift508
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift508
-        decide +revert
-      | apply lift509
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift509
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift509
-        decide +revert
-      | apply lift510
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift510
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift510
-        decide +revert
-      | apply lift511
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift511
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift511
-        decide +revert
-      | apply lift512
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift512
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift512
-        decide +revert
-      | apply lift513
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift513
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift513
-        decide +revert
-      | apply lift514
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift514
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift514
-        decide +revert
-      | apply lift515
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift515
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift515
-        decide +revert
-      | apply lift516
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift516
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift516
-        decide +revert
-      | apply lift517
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift517
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift517
-        decide +revert
-      | apply lift518
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift518
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift518
-        decide +revert
-      | apply lift519
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift519
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift519
-        decide +revert
-      | apply lift520
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift520
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift520
-        decide +revert
-      | apply lift521
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift521
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift521
-        decide +revert
-      | apply lift522
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift522
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift522
-        decide +revert
-      | apply lift523
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift523
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift523
-        decide +revert
-      | apply lift524
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift524
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift524
-        decide +revert
-      | apply lift525
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift525
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift525
-        decide +revert
-      | apply lift526
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift526
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift526
-        decide +revert
-      | apply lift527
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift527
-        decide +revert
-  · fin_cases lane <;>
-      first
-      | apply lift527
-        decide +revert
-      | apply lift528
-        decide +revert
+  rintro ⟨step, lane⟩
+  apply member_of_attemptAt
+  · have hs := step.isLt
+    have hl := lane.isLt
+    simp only [exactInitial, initialGlobal]
+    omega
+  · rw [← blockStep_reassemble step]
+    generalize hb : (⟨step.val / 4, by omega⟩ : Fin 16) = block
+    fin_cases block
+    · exact initial_lookup_00 _ lane
+    · exact initial_lookup_01 _ lane
+    · exact initial_lookup_02 _ lane
+    · exact initial_lookup_03 _ lane
+    · exact initial_lookup_04 _ lane
+    · exact initial_lookup_05 _ lane
+    · exact initial_lookup_06 _ lane
+    · exact initial_lookup_07 _ lane
+    · exact initial_lookup_08 _ lane
+    · exact initial_lookup_09 _ lane
+    · exact initial_lookup_10 _ lane
+    · exact initial_lookup_11 _ lane
+    · exact initial_lookup_12 _ lane
+    · exact initial_lookup_13 _ lane
+    · exact initial_lookup_14 _ lane
+    · exact initial_lookup_15 _ lane
+
+/-- Bounded exact lookup checks for the current CSR family. -/
+private theorem current_lookup_00 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 0 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 0 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_01 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 1 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 1 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_02 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 2 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 2 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_03 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 3 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 3 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_04 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 4 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 4 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_05 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 5 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 5 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_06 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 6 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 6 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_07 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 7 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 7 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_08 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 8 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 8 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_09 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 9 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 9 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_10 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 10 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 10 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_11 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 11 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 11 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_12 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 12 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 12 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_13 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 13 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 13 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_14 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 14 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 14 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem current_lookup_15 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactCurrent (blockStep 15 within, lane)).globalIndex =
+      some (exactCurrent (blockStep 15 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
 
 private theorem exact_current_member :
     ∀ cell : CopyCell,
       exactCurrent cell ∈
         HegemonCrypto.SmallWood.SmzaRp05Components.program.csrAttempts := by
-  intro cell
-  change exactCurrent cell ∈ exactCsrAttempts
-  rcases cell with ⟨step, limb⟩
-  fin_cases step
-  · fin_cases limb <;>
-      first
-      | apply lift528
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift528
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift528
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift528
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift528
-        decide +revert
-      | apply lift529
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift529
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift529
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift529
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift529
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift530
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift530
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift530
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift530
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift530
-        decide +revert
-      | apply lift531
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift531
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift531
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift531
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift531
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift531
-        decide +revert
-      | apply lift532
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift532
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift532
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift532
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift532
-        decide +revert
-      | apply lift533
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift533
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift533
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift533
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift533
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift533
-        decide +revert
-      | apply lift534
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift534
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift534
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift534
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift534
-        decide +revert
-      | apply lift535
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift535
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift535
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift535
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift535
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift535
-        decide +revert
-      | apply lift536
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift536
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift536
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift536
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift536
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift537
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift537
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift537
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift537
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift537
-        decide +revert
-      | apply lift538
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift538
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift538
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift538
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift538
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift538
-        decide +revert
-      | apply lift539
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift539
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift539
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift539
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift539
-        decide +revert
-      | apply lift540
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift540
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift540
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift540
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift540
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift540
-        decide +revert
-      | apply lift541
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift541
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift541
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift541
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift541
-        decide +revert
-      | apply lift542
-        decide +revert
+  rintro ⟨step, lane⟩
+  apply member_of_attemptAt
+  · have hs := step.isLt
+    have hl := lane.isLt
+    simp only [exactCurrent, currentGlobal]
+    omega
+  · rw [← blockStep_reassemble step]
+    generalize hb : (⟨step.val / 4, by omega⟩ : Fin 16) = block
+    fin_cases block
+    · exact current_lookup_00 _ lane
+    · exact current_lookup_01 _ lane
+    · exact current_lookup_02 _ lane
+    · exact current_lookup_03 _ lane
+    · exact current_lookup_04 _ lane
+    · exact current_lookup_05 _ lane
+    · exact current_lookup_06 _ lane
+    · exact current_lookup_07 _ lane
+    · exact current_lookup_08 _ lane
+    · exact current_lookup_09 _ lane
+    · exact current_lookup_10 _ lane
+    · exact current_lookup_11 _ lane
+    · exact current_lookup_12 _ lane
+    · exact current_lookup_13 _ lane
+    · exact current_lookup_14 _ lane
+    · exact current_lookup_15 _ lane
+
+/-- Bounded exact lookup checks for the direction CSR family. -/
+private theorem direction_lookup_00 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 0 within, lane)).globalIndex =
+      some (exactDirection (blockStep 0 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_01 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 1 within, lane)).globalIndex =
+      some (exactDirection (blockStep 1 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_02 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 2 within, lane)).globalIndex =
+      some (exactDirection (blockStep 2 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_03 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 3 within, lane)).globalIndex =
+      some (exactDirection (blockStep 3 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_04 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 4 within, lane)).globalIndex =
+      some (exactDirection (blockStep 4 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_05 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 5 within, lane)).globalIndex =
+      some (exactDirection (blockStep 5 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_06 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 6 within, lane)).globalIndex =
+      some (exactDirection (blockStep 6 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_07 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 7 within, lane)).globalIndex =
+      some (exactDirection (blockStep 7 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_08 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 8 within, lane)).globalIndex =
+      some (exactDirection (blockStep 8 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_09 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 9 within, lane)).globalIndex =
+      some (exactDirection (blockStep 9 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_10 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 10 within, lane)).globalIndex =
+      some (exactDirection (blockStep 10 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_11 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 11 within, lane)).globalIndex =
+      some (exactDirection (blockStep 11 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_12 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 12 within, lane)).globalIndex =
+      some (exactDirection (blockStep 12 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_13 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 13 within, lane)).globalIndex =
+      some (exactDirection (blockStep 13 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_14 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 14 within, lane)).globalIndex =
+      some (exactDirection (blockStep 14 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
+
+private theorem direction_lookup_15 (within : Fin 4) (lane : Fin 7) :
+    attemptAt (exactDirection (blockStep 15 within, lane)).globalIndex =
+      some (exactDirection (blockStep 15 within, lane)) := by
+  fin_cases within <;> fin_cases lane <;> rfl
 
 private theorem exact_direction_member :
     ∀ cell : CopyCell,
       exactDirection cell ∈
         HegemonCrypto.SmallWood.SmzaRp05Components.program.csrAttempts := by
-  intro cell
-  change exactDirection cell ∈ exactCsrAttempts
-  rcases cell with ⟨step, limb⟩
-  fin_cases step
-  · fin_cases limb <;>
-      first
-      | apply lift542
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift542
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift542
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift542
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift542
-        decide +revert
-      | apply lift543
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift543
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift543
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift543
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift543
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift544
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift544
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift544
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift544
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift544
-        decide +revert
-      | apply lift545
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift545
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift545
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift545
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift545
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift545
-        decide +revert
-      | apply lift546
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift546
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift546
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift546
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift546
-        decide +revert
-      | apply lift547
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift547
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift547
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift547
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift547
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift547
-        decide +revert
-      | apply lift548
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift548
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift548
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift548
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift548
-        decide +revert
-      | apply lift549
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift549
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift549
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift549
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift549
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift549
-        decide +revert
-      | apply lift550
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift550
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift550
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift550
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift550
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift551
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift551
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift551
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift551
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift551
-        decide +revert
-      | apply lift552
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift552
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift552
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift552
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift552
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift552
-        decide +revert
-      | apply lift553
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift553
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift553
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift553
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift553
-        decide +revert
-      | apply lift554
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift554
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift554
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift554
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift554
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift554
-        decide +revert
-      | apply lift555
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift555
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift555
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift555
-        decide +revert
-  · fin_cases limb <;>
-      first
-      | apply lift555
-        decide +revert
-      | apply lift556
-        decide +revert
-
-
+  rintro ⟨step, lane⟩
+  apply member_of_attemptAt
+  · have hs := step.isLt
+    have hl := lane.isLt
+    simp only [exactDirection, directionGlobal]
+    omega
+  · rw [← blockStep_reassemble step]
+    generalize hb : (⟨step.val / 4, by omega⟩ : Fin 16) = block
+    fin_cases block
+    · exact direction_lookup_00 _ lane
+    · exact direction_lookup_01 _ lane
+    · exact direction_lookup_02 _ lane
+    · exact direction_lookup_03 _ lane
+    · exact direction_lookup_04 _ lane
+    · exact direction_lookup_05 _ lane
+    · exact direction_lookup_06 _ lane
+    · exact direction_lookup_07 _ lane
+    · exact direction_lookup_08 _ lane
+    · exact direction_lookup_09 _ lane
+    · exact direction_lookup_10 _ lane
+    · exact direction_lookup_11 _ lane
+    · exact direction_lookup_12 _ lane
+    · exact direction_lookup_13 _ lane
+    · exact direction_lookup_14 _ lane
+    · exact direction_lookup_15 _ lane
 
 def certificate : FrameCertificate
     HegemonCrypto.SmallWood.SmzaRp05Components.program where
@@ -1394,7 +472,17 @@ def orientationCertificate : OrientationCertificate
     HegemonCrypto.SmallWood.SmzaRp05Components.program where
   canonical := SmzaRp05LocalCertificate.certificate.canonical
   root := fun group => 1207 + 4 * group.val
-  member := by decide
+  member := by
+    intro group
+    have bound : 121 + group.val < exactNonlinearRoots.length := by
+      have lengthBound : 128 ≤ exactNonlinearRoots.length := by decide
+      have groupBound := group.isLt
+      omega
+    change 1207 + 4 * group.val ∈ exactNonlinearRoots
+    have found : exactNonlinearRoots[121 + group.val] = 1207 + 4 * group.val := by
+      fin_cases group <;> rfl
+    rw [← found]
+    exact List.getElem_mem bound
   realizes := orientation_realizes
 
 /-- The fourteen family20 rows bind the active final call (35 or 72) to
@@ -1416,11 +504,13 @@ theorem exact_public_root_member :
     ∀ cell : PublicRootCell,
       exactPublicRoot cell ∈
         HegemonCrypto.SmallWood.SmzaRp05Components.program.csrAttempts := by
-  intro cell
-  change exactPublicRoot cell ∈ exactCsrAttempts
-  rcases cell with ⟨input, limb⟩
-  fin_cases input <;> fin_cases limb <;>
-    apply lift570 <;> decide
+  rintro ⟨input, limb⟩
+  apply member_of_attemptAt
+  · have hi := input.isLt
+    have hl := limb.isLt
+    simp only [exactPublicRoot]
+    omega
+  · fin_cases input <;> fin_cases limb <;> rfl
 
 def publicRootCertificate : PublicRootCertificate
     HegemonCrypto.SmallWood.SmzaRp05Components.program where
