@@ -15825,6 +15825,7 @@ fn native_fork_choice_meta(
 ) -> NativeBlockMeta {
     let da = test_native_da_metadata(&[]);
     NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -37272,6 +37273,7 @@ fn announced_block_rejects_inactive_v3_bridge_before_payload_or_persistence() {
     };
     let seal = mine_native_round(work, 0).expect("malformed announced bridge seal");
     let meta = active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -37786,6 +37788,7 @@ fn bridge_witness_latest_backscan_rejects_malformed_outbound_payload() {
     };
     let seal = mine_native_round(work, 0).expect("malformed bridge child seal");
     let malformed_meta = active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -38176,6 +38179,7 @@ fn empty_child_work_for_chain(chain: &[NativeBlockMeta], genesis_pow_bits: u32) 
 
 fn signed_empty_child_meta_from_work(work: &NativeWork, seal: NativeSeal) -> NativeBlockMeta {
     active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -38285,6 +38289,7 @@ fn mined_empty_child_at(
     };
     let seal = mine_native_round(work, round).expect("side seal");
     active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -38411,6 +38416,7 @@ fn mined_empty_child_with_commitment_mutation(
     };
     let seal = mine_native_round(work, round).expect("mutated seal");
     active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -38521,6 +38527,7 @@ fn mined_child_with_actions(
     };
     let seal = mine_native_round(work, round).expect("action child seal");
     active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
@@ -38628,6 +38635,7 @@ fn mined_child_with_actions_for_chain(
     };
     let seal = mine_native_round(work, round).expect("action-chain seal");
     active_test_block_meta(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,

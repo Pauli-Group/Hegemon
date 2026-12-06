@@ -74,6 +74,7 @@ fn empty_child(chain: &[NativeBlockMeta], timestamp_ms: u64) -> NativeBlockMeta 
     let da = consensus::encode_da_blob(&[], params).unwrap();
     let history = chain.iter().map(|meta| meta.hash).collect::<Vec<_>>();
     let mut child = NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: parent.chain_id,
         rules_hash: native_rules_hash(&parent.chain_id, height),

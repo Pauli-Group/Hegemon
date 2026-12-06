@@ -2153,6 +2153,30 @@ fn inspect_native_pow_metadata_bincode_exact(
     let da_sample_count = required_bincode_u32(bytes, &mut cursor, label, "DA sample count")?;
     let da_blob_len = required_bincode_u64(bytes, &mut cursor, label, "DA blob length")?;
     let da_chunk_count = required_bincode_u32(bytes, &mut cursor, label, "DA chunk count")?;
+    if consensus_light_client::nipopow_active(&prefix.chain_id, prefix.height) {
+        if mining_version.is_some() {
+            return Err(anyhow!("{label} unexpected NiPoPoW mining version"));
+        }
+        let n = required_bincode_len(bytes, &mut cursor, label, "interlink count")?;
+        if n > consensus_light_client::nipopow::MAX_LINKS {
+            return Err(anyhow!("{label} too many interlinks"));
+        }
+        if let Some(meta) = expected {
+            exact_match &= meta.interlinks.len() == n;
+        }
+        for index in 0..n {
+            let height = required_bincode_u64(bytes, &mut cursor, label, "interlink height")?;
+            let hash = required_bincode_bytes(bytes, &mut cursor, 32, label, "interlink hash")?;
+            if let Some(meta) = expected {
+                exact_match &= meta
+                    .interlinks
+                    .get(index)
+                    .is_some_and(|p| p.0 == height && p.1.as_slice() == hash);
+            }
+        }
+    } else if let Some(meta) = expected {
+        exact_match &= meta.interlinks.is_empty();
+    }
     if cursor != bytes.len() {
         return Err(anyhow!(
             "{label} has {} trailing bytes after native metadata",
@@ -7152,6 +7176,12 @@ impl NativeNode {
             &pre_header.rules_hash,
             consensus_light_client::BITCOIN80_VERSION,
         );
+        if consensus_light_client::nipopow_active(&pre_header.chain_id, height) {
+            pre_header.header_mmr_root = consensus_light_client::nipopow::history_root(
+                &header_mmr_root,
+                &native_child_interlinks(&best)?,
+            );
+        }
         let pre_hash = pre_header.pre_hash();
         {
             let state = self.state.read();
@@ -7483,6 +7513,7 @@ impl NativeNode {
             ),
         )?;
         let meta = NativeBlockMeta {
+            interlinks: native_child_interlinks(&snapshot.best)?,
             mining_version: native_mining_version_rolling_active(
                 &self.config.chain_id(),
                 work.height,
@@ -9388,6 +9419,9 @@ impl NativeNode {
             .height
             .checked_add(1)
             .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
+        if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
+            return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
+        }
         if native_asert_activation_height(&parent.chain_id, new_height).is_some() {
             let (anchor, anchor_parent) = self.asert_anchor_from_parent(parent, &[])?;
             return native_asert_expected_pow_bits(
@@ -9436,6 +9470,9 @@ impl NativeNode {
             .height
             .checked_add(1)
             .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
+        if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
+            return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
+        }
         if native_asert_activation_height(&parent.chain_id, new_height).is_some() {
             let (anchor, anchor_parent) = self.asert_anchor_from_parent(parent, &[])?;
             for row in [anchor, anchor_parent] {
@@ -9504,6 +9541,9 @@ impl NativeNode {
             .height
             .checked_add(1)
             .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
+        if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
+            return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
+        }
         if native_asert_activation_height(&parent.chain_id, new_height).is_some() {
             let (anchor, anchor_parent) =
                 self.asert_anchor_from_parent(parent, validated_batch_prefix)?;
@@ -9734,6 +9774,9 @@ impl NativeNode {
             .height
             .checked_add(1)
             .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
+        if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
+            return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
+        }
         if let Some(activation) = native_asert_activation_height(&parent.chain_id, new_height) {
             let steps = usize::try_from(parent.height - (activation - 1))
                 .map_err(|_| anyhow!("native ASERT projection anchor offset overflow"))?;

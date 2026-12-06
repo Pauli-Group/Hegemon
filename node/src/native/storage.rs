@@ -1158,6 +1158,7 @@ pub(crate) fn genesis_meta_for_network(
     ]);
 
     Ok(NativeBlockMeta {
+        interlinks: Vec::new(),
         mining_version: None,
         chain_id: network.chain_id(),
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,

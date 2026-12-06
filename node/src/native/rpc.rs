@@ -564,6 +564,9 @@ fn require_rpc_method_available(node: &NativeNode, method: &str) -> Result<()> {
 }
 
 fn rpc_method_capability_available(node: &NativeNode, method: &str) -> bool {
+    if method == "hegemon_exportNiPoPoW" {
+        return consensus_light_client::nipopow_active(&node.config.chain_id(), 1);
+    }
     if compatibility_rpc_refusal(method).is_some() {
         return false;
     }
@@ -784,6 +787,7 @@ fn dispatch_rpc_method_admitted(
                 .transpose()?;
             node.asset_rpc_readback(asset_id, false)
         }
+        "hegemon_exportNiPoPoW" => super::nipopow::export(node, params),
         "hegemon_exportBridgeWitness" => export_bridge_witness(node, params),
         "hegemon_telemetry" => Ok(node.telemetry_snapshot()),
         "hegemon_storageFootprint" => Ok(node.storage_footprint()),

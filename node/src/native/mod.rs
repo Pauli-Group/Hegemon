@@ -691,6 +691,7 @@ mod development_candidate_cli_tests {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NativeBlockMeta {
+    interlinks: Vec<consensus_light_client::nipopow::Link>,
     chain_id: [u8; 32],
     rules_hash: [u8; 32],
     height: u64,
@@ -4733,6 +4734,9 @@ pub struct NativeNode {
 mod admission;
 mod asic_mining;
 mod mining_payload;
+mod nipopow;
+#[cfg(test)]
+mod nipopow_tests;
 use mining_payload::*;
 mod asset_native;
 mod asset_recovery_native;

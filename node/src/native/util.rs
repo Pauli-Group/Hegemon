@@ -218,6 +218,7 @@ pub(crate) fn is_unsafe_rpc_method(method: &str) -> bool {
             | "hegemon_submitAction"
             | "hegemon_peerGraph"
             | "hegemon_peerList"
+            | "hegemon_exportNiPoPoW"
             | "hegemon_exportBridgeWitness"
             | "system_peers"
             | "da_submitCiphertexts"
@@ -792,6 +793,7 @@ const NATIVE_REGISTERED_RPC_METHODS: &[&str] = &[
     "hegemon_blockTimestamps",
     "hegemon_compactJob",
     "hegemon_consensusStatus",
+    "hegemon_exportNiPoPoW",
     "hegemon_exportBridgeWitness",
     "hegemon_generateProof",
     "hegemon_isValidAnchor",

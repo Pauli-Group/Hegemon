@@ -21,6 +21,12 @@ pub(crate) fn native_mining_meta_payload_offset(bytes: &[u8]) -> usize {
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "NativeBlockMeta")]
 struct HumanReadableMeta {
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_interlinks"
+    )]
+    interlinks: Vec<consensus_light_client::nipopow::Link>,
     chain_id: [u8; 32],
     rules_hash: [u8; 32],
     height: u64,
@@ -97,8 +103,53 @@ struct MiningMetaRef<'a> {
     da_chunk_count: &'a u32,
 }
 
+#[derive(Deserialize)]
+struct LinkTrailer(
+    #[serde(deserialize_with = "deserialize_interlinks")]
+    Vec<consensus_light_client::nipopow::Link>,
+);
+
+fn deserialize_interlinks<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<consensus_light_client::nipopow::Link>, D::Error> {
+    struct Links;
+    impl<'de> Visitor<'de> for Links {
+        type Value = Vec<consensus_light_client::nipopow::Link>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("at most 256 superblock levels and one genesis interlink")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> std::result::Result<Self::Value, A::Error> {
+            let max = consensus_light_client::nipopow::MAX_LINKS;
+            if seq.size_hint().is_some_and(|n| n > max) {
+                return Err(A::Error::custom("too many interlinks"));
+            }
+            let mut links = Vec::new();
+            while let Some(link) = seq.next_element()? {
+                if links.len() == max {
+                    return Err(A::Error::custom("too many interlinks"));
+                }
+                links.push(link);
+            }
+            Ok(links)
+        }
+    }
+    deserializer.deserialize_seq(Links)
+}
+
 impl Serialize for NativeBlockMeta {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let active = consensus_light_client::nipopow_active(&self.chain_id, self.height);
+        if (active && self.mining_version.is_some())
+            || self.interlinks.len() > consensus_light_client::nipopow::MAX_LINKS
+            || (!active && !self.interlinks.is_empty())
+        {
+            return Err(serde::ser::Error::custom(
+                "unexpected interlinks for native header",
+            ));
+        }
         if serializer.is_human_readable() {
             return HumanReadableMeta::serialize(self, serializer);
         }
@@ -135,6 +186,12 @@ impl Serialize for NativeBlockMeta {
             da_blob_len: &self.da_blob_len,
             da_chunk_count: &self.da_chunk_count,
         };
+        if active {
+            let mut envelope = serializer.serialize_tuple(2)?;
+            envelope.serialize_element(&body)?;
+            envelope.serialize_element(&self.interlinks)?;
+            return envelope.end();
+        }
         if let Some(version) = self.mining_version {
             let mut envelope = serializer.serialize_tuple(3)?;
             envelope.serialize_element(NATIVE_MINING_META_MARKER)?;
@@ -180,11 +237,19 @@ impl<'de> Deserialize<'de> for NativeBlockMeta {
                         "reserved mining metadata marker cannot be a chain identity",
                     ));
                 }
+                let rules_hash = next!([u8; 32]);
+                let height = next!(u64);
+                let active = consensus_light_client::nipopow_active(&chain_id, height);
+                if active && mining_version.is_some() {
+                    return Err(A::Error::custom(
+                        "unexpected mining version on NiPoPoW network",
+                    ));
+                }
                 Ok(NativeBlockMeta {
                     chain_id,
                     mining_version,
-                    rules_hash: next!([u8; 32]),
-                    height: next!(u64),
+                    rules_hash,
+                    height,
                     hash: next!([u8; 32]),
                     parent_hash: next!([u8; 32]),
                     state_root: {
@@ -244,6 +309,11 @@ impl<'de> Deserialize<'de> for NativeBlockMeta {
                     da_sample_count: next!(u32),
                     da_blob_len: next!(u64),
                     da_chunk_count: next!(u32),
+                    interlinks: if active {
+                        next!(LinkTrailer).0
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
         }

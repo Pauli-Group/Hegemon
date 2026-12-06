@@ -224,6 +224,28 @@ pub(crate) fn native_pow_header_from_parts(
     }
 }
 
+pub(crate) fn native_child_interlinks(
+    parent: &NativeBlockMeta,
+) -> Result<Vec<consensus_light_client::nipopow::Link>> {
+    if !consensus_light_client::nipopow_active(&parent.chain_id, 1) {
+        return Ok(Vec::new());
+    }
+    consensus_light_client::nipopow::child_links(
+        (parent.height, parent.hash),
+        parent.pow_bits,
+        &parent.interlinks,
+    )
+    .map_err(|e| anyhow!("invalid parent superblock interlinks: {e:?}"))
+}
+
+fn native_pow_history_root(meta: &NativeBlockMeta) -> Hash32 {
+    if consensus_light_client::nipopow_active(&meta.chain_id, meta.height) {
+        consensus_light_client::nipopow::history_root(&meta.header_mmr_root, &meta.interlinks)
+    } else {
+        meta.header_mmr_root
+    }
+}
+
 pub(crate) fn pow_header_from_meta(meta: &NativeBlockMeta) -> PowHeaderV2 {
     PowHeaderV2 {
         chain_id: meta.chain_id,
@@ -248,7 +270,7 @@ pub(crate) fn pow_header_from_meta(meta: &NativeBlockMeta) -> PowHeaderV2 {
         tx_count: meta.tx_count,
         message_root: meta.message_root,
         message_count: meta.message_count,
-        header_mmr_root: meta.header_mmr_root,
+        header_mmr_root: native_pow_history_root(meta),
         header_mmr_len: meta.header_mmr_len,
         pow_bits: meta.pow_bits,
         nonce: meta.nonce,
@@ -334,7 +356,7 @@ pub(crate) fn checkpoint_from_meta(meta: &NativeBlockMeta) -> TrustedCheckpointV
         timestamp_ms: meta.timestamp_ms,
         pow_bits: meta.pow_bits,
         cumulative_work: meta.cumulative_work,
-        header_mmr_root: meta.header_mmr_root,
+        header_mmr_root: native_pow_history_root(meta),
         header_mmr_len: meta.header_mmr_len,
     }
 }
@@ -355,6 +377,12 @@ pub(crate) fn native_mining_version_rolling_active(chain_id: &[u8; 32], height: 
 }
 
 pub(crate) fn validate_native_mining_payload(meta: &NativeBlockMeta) -> Result<()> {
+    if meta.interlinks.len() > consensus_light_client::nipopow::MAX_LINKS
+        || (!consensus_light_client::nipopow_active(&meta.chain_id, meta.height)
+            && !meta.interlinks.is_empty())
+    {
+        return Err(anyhow!("interlinks outside the active native profile"));
+    }
     let active = native_mining_version_rolling_active(&meta.chain_id, meta.height);
     if active != meta.mining_version.is_some() {
         return Err(anyhow!(
@@ -376,6 +404,11 @@ pub(crate) fn verify_native_pow_meta(
     expected_pow_bits: u32,
 ) -> Result<()> {
     validate_native_mining_payload(meta)?;
+    if meta.interlinks != native_child_interlinks(parent)? {
+        return Err(anyhow!(
+            "native superblock interlinks disagree with parent branch"
+        ));
+    }
     if consensus_light_client::is_bitcoin80_rules(&meta.rules_hash) {
         consensus_light_client::bitcoin80_validate_compact(meta.pow_bits)
             .map_err(|err| anyhow!("native Bitcoin80 PoW bits invalid: {err:?}"))?;
@@ -524,6 +557,9 @@ pub(crate) fn native_expected_child_pow_bits_from_chain(
         .height
         .checked_add(1)
         .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
+    if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
+        return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
+    }
     if let Some(activation) = native_asert_activation_height(&parent.chain_id, new_height) {
         let anchor_height = activation - 1;
         let steps = usize::try_from(parent.height - anchor_height)
