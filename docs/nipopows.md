@@ -47,7 +47,7 @@ Fetch two independent candidates with the same local genesis, `m` and `k`. Pass 
 target/release/hegemon-nipopow --m 3 --k 4 compare --network asert --genesis "$genesis" left.proof right.proof
 ```
 
-On the fixed-target reference network, succinct comparison uses the optimistic Kiayias–Miller–Zindros prover and best-argument score. Only the superblock prefix contributes to the score. Extra evidence for the requested subject contributes no votes. If both divergent tails are contiguous, their verified fixed-target work permits exact comparison. Equal scores leave the preference unresolved. As with other SPV clients, peer selection matters. An isolated client can receive a stale fork from every peer. This implementation does not establish the paper's stronger adversarial goodness-aware guarantee. [Published protocol, Algorithms 3, 4 and 8](https://fc20.ifca.ai/preproceedings/74.pdf)
+On the fixed-target reference network, succinct comparison uses the optimistic Kiayias–Miller–Zindros prover and best-argument score. Only the superblock prefix contributes to the score. Extra evidence for the requested subject contributes no votes. If both divergent tails are contiguous, their verified fixed-target work permits exact comparison. Equal scores leave the preference unresolved. Fork comparison assumes at least one honest up-to-date proof source and the mining and network assumptions of the protocol. An isolated client can receive a stale fork from every peer. This implementation does not establish the paper's stronger adversarial goodness-aware guarantee. [Published protocol, Algorithms 3, 4 and 8](https://fc20.ifca.ai/preproceedings/74.pdf)
 
 ASERT changes the work represented by a superblock. The succinct verifier checks the parent timestamp and expected target for each sampled header. These local checks cannot establish the total work of a skipped interval. A trusted tip supports succinct membership on ASERT. Comparing untrusted ASERT forks uses the linear exact mode within the proof size budget. Header verification also leaves transaction execution and data availability to full nodes.
 
@@ -70,4 +70,3 @@ cargo test --release --locked -p hegemon-node --lib nipopow
 ```
 
 The executable tests mine Bitcoin80 headers and exercise both real node profiles, including branch changes and restart. Lean proves properties of the finite interlink update, target inequality and burial depth. Linking those deterministic properties to a probabilistic ASERT fork-choice theorem remains separate research.
-
