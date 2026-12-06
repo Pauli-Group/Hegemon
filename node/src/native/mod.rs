@@ -4648,6 +4648,7 @@ pub struct NativeNode {
     pending_proof_admission_semaphore: Arc<Semaphore>,
     peer_pending_proof_admission_semaphore: Arc<Semaphore>,
     local_pending_proof_admission_semaphore: Arc<Semaphore>,
+    nipopow_export_lock: Mutex<()>,
     work_template_proof_semaphore: Arc<Semaphore>,
     block_import_semaphore: Arc<Semaphore>,
     /// Serializes canonical-chain commits while allowing all expensive proof,

@@ -1215,28 +1215,29 @@ pub(crate) fn load_block_meta_by_hash(
     block_tree: &sled::Tree,
     hash: &[u8; 32],
 ) -> Result<Option<NativeBlockMeta>> {
-    match block_tree.get(hash)? {
-        Some(bytes) => {
-            let meta =
-                bincode_deserialize_native_block_meta_exact(&bytes, "native block metadata")?;
-            if meta.hash != *hash {
-                return Err(anyhow!(
-                    "stored native block hash mismatch: key={} embedded={}",
-                    hex32(hash),
-                    hex32(&meta.hash)
-                ));
-            }
-            if meta.hash != meta.work_hash {
-                return Err(anyhow!(
-                    "stored native block work-hash mismatch: hash={} work_hash={}",
-                    hex32(&meta.hash),
-                    hex32(&meta.work_hash)
-                ));
-            }
-            Ok(Some(meta))
-        }
-        None => Ok(None),
+    block_tree
+        .get(hash)?
+        .map(|bytes| decode_block_meta_by_hash(&bytes, hash))
+        .transpose()
+}
+
+pub(crate) fn decode_block_meta_by_hash(bytes: &[u8], hash: &Hash32) -> Result<NativeBlockMeta> {
+    let meta = bincode_deserialize_native_block_meta_exact(bytes, "native block metadata")?;
+    if meta.hash != *hash {
+        return Err(anyhow!(
+            "stored native block hash mismatch: key={} embedded={}",
+            hex32(hash),
+            hex32(&meta.hash)
+        ));
     }
+    if meta.hash != meta.work_hash {
+        return Err(anyhow!(
+            "stored native block work-hash mismatch: hash={} work_hash={}",
+            hex32(&meta.hash),
+            hex32(&meta.work_hash)
+        ));
+    }
+    Ok(meta)
 }
 
 #[derive(Debug, thiserror::Error)]

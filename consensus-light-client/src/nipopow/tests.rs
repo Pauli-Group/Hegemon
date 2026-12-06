@@ -118,7 +118,10 @@ fn succinct_membership_is_smaller_and_bound_to_parameters_tip_and_subject() {
         let c = verify(&g, PARAMS, u64::MAX, &p).unwrap();
         let pinned = chain[511].header.pow_hash();
         let subject = (101, chain[100].header.pow_hash());
-        assert_eq!(c.verify_membership(pinned, subject), Ok(()));
+        assert_eq!(
+            c.verify_membership(pinned, subject),
+            Ok(Some(&chain[100].header))
+        );
         assert_eq!(c.verify_membership([0; 32], subject), Err(Error::WrongTip));
         assert_eq!(
             c.verify_membership(pinned, (102, subject.1)),
@@ -256,7 +259,7 @@ fn interlinks_and_prefix_match_an_independent_forward_scan() {
             .map(|&(id, _)| id)
             .collect();
         expected.extend(layer.iter().copied());
-        if layer.len() > usize::from(PARAMS.m) {
+        if layer.len() + usize::from(pivot == 0) > usize::from(PARAMS.m) {
             pivot = layer[layer.len() - usize::from(PARAMS.m)].0;
         }
     }

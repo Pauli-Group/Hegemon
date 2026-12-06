@@ -2375,6 +2375,7 @@ impl NativeNode {
             local_pending_proof_admission_semaphore: Arc::new(Semaphore::new(
                 MAX_NATIVE_LOCAL_PENDING_PROOF_ADMISSIONS_IN_FLIGHT,
             )),
+            nipopow_export_lock: Mutex::new(()),
             work_template_proof_semaphore: Arc::new(Semaphore::new(
                 MAX_NATIVE_WORK_TEMPLATE_PROOFS_IN_FLIGHT,
             )),

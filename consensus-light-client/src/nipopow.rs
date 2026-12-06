@@ -232,11 +232,10 @@ impl ProofBlock {
         {
             return Err(Error::WrongBlock);
         }
-        if self.links.last() != Some(&genesis.link())
+        let (anchor, ancestors) = self.links.split_last().ok_or(Error::InvalidLinks)?;
+        if *anchor != genesis.link()
             || self.links.len() > MAX_LINKS
-            || self.links[..self.links.len() - 1]
-                .iter()
-                .any(|p| p.0 == 0 || p.0 >= h.height)
+            || ancestors.iter().any(|p| p.0 == 0 || p.0 >= h.height)
             || self
                 .links
                 .windows(2)
@@ -496,6 +495,7 @@ pub struct Candidate {
     params: Parameters,
     tip: TrustedCheckpointV2,
     subject: Link,
+    subject_header: Option<PowHeaderV2>,
     exact: bool,
     // Includes the ordinary suffix for finding a common block, never extra subject witnesses.
     argument: BTreeMap<u64, (Hash32, u8)>,
@@ -507,18 +507,20 @@ impl Candidate {
     pub fn subject(&self) -> Link {
         self.subject
     }
+    /// Return the authenticated header for further state or message inclusion
+    /// checks. Synthetic genesis has an ID but no mined header.
     pub fn verify_membership(
         &self,
         trusted_tip: Hash32,
         expected_subject: Link,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<&PowHeaderV2>, Error> {
         if self.tip.header_hash != trusted_tip {
             return Err(Error::WrongTip);
         }
         if self.subject != expected_subject {
             return Err(Error::WrongSubject);
         }
-        Ok(())
+        Ok(self.subject_header.as_ref())
     }
 }
 
@@ -633,6 +635,9 @@ pub fn verify(
         params,
         tip: last.header.checkpoint(),
         subject: selection.subject,
+        subject_header: records
+            .get(&selection.subject.0)
+            .map(|(_, b, _)| b.header.clone()),
         exact: proof.mode == Mode::Exact,
         argument,
     })

@@ -23,7 +23,8 @@ fn mine(node: &NativeNode, round: u64) -> NativeBlockMeta {
 fn lifecycle(manifest: &str, id: Hash32) {
     let dir = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
-    let cfg = config(dir.path(), manifest);
+    let mut cfg = config(dir.path(), manifest);
+    cfg.rpc_methods = "safe".into();
     assert_eq!(cfg.chain_id(), id);
     let a = NativeNode::open(cfg.clone()).unwrap();
     let b = NativeNode::open(config(other.path(), manifest)).unwrap();
@@ -83,6 +84,15 @@ fn lifecycle(manifest: &str, id: Hash32) {
     let export = |node: &Arc<NativeNode>| {
         dispatch_rpc_method(node, "hegemon_exportNiPoPoW", request.clone()).unwrap()
     };
+    {
+        let _slot = a.nipopow_export_lock.lock();
+        assert!(
+            dispatch_rpc_method(&a, "hegemon_exportNiPoPoW", request.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("busy")
+        );
+    }
     let result = export(&a);
     let proof_bytes = hex::decode(
         result["proof"]

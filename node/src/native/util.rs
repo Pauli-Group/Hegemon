@@ -218,7 +218,6 @@ pub(crate) fn is_unsafe_rpc_method(method: &str) -> bool {
             | "hegemon_submitAction"
             | "hegemon_peerGraph"
             | "hegemon_peerList"
-            | "hegemon_exportNiPoPoW"
             | "hegemon_exportBridgeWitness"
             | "system_peers"
             | "da_submitCiphertexts"
