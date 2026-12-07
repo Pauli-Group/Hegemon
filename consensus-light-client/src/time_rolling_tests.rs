@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn header(rules_hash: Hash32, timestamp_ms: u64) -> PowHeaderV2 {
+pub(super) fn header(rules_hash: Hash32, timestamp_ms: u64) -> PowHeaderV2 {
     PowHeaderV2 {
         chain_id: [1; 32],
         rules_hash,
@@ -47,7 +47,7 @@ fn exact80(header: &PowHeaderV2) -> [u8; 80] {
     .unwrap()
 }
 
-fn solve(header: &mut PowHeaderV2) {
+pub(super) fn solve(header: &mut PowHeaderV2) {
     for nonce in 0u32..1_000 {
         header.nonce[..4].copy_from_slice(&nonce.to_le_bytes());
         if hash_meets_target(&header.pow_hash(), header.pow_bits).unwrap() {

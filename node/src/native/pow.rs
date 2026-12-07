@@ -224,23 +224,61 @@ pub(crate) fn native_pow_header_from_parts(
     }
 }
 
-pub(crate) fn native_child_interlinks(
-    parent: &NativeBlockMeta,
-) -> Result<Vec<consensus_light_client::nipopow::Link>> {
-    if !consensus_light_client::nipopow_active(&parent.chain_id, 1) {
+pub(crate) fn native_child_flyclient_peaks(parent: &NativeBlockMeta) -> Result<Vec<u8>> {
+    use consensus_light_client::flyclient::history::{Frontier, Network, Point};
+    if !consensus_light_client::flyclient_active(&parent.chain_id, 1) {
         return Ok(Vec::new());
     }
-    consensus_light_client::nipopow::child_links(
-        (parent.height, parent.hash),
-        parent.pow_bits,
-        &parent.interlinks,
+    let network = &Network::DEVELOPMENT;
+    if parent.height == 0 {
+        if parent.hash != network.genesis_hash
+            || parent.timestamp_ms != u64::from(network.genesis_second) * 1000
+            || parent.pow_bits != network.initial_bits
+            || !parent.flyclient_peaks.is_empty()
+        {
+            return Err(anyhow!("unexpected FlyClient genesis"));
+        }
+        return Ok(Vec::new());
+    }
+    let prefix = Frontier::from_bytes(network, parent.height - 1, &parent.flyclient_peaks)
+        .map_err(|e| anyhow!("invalid FlyClient parent frontier: {e:?}"))?;
+    let second = consensus_light_client::bitcoin80_validate_timestamp_for_rules(
+        &parent.rules_hash,
+        parent.timestamp_ms,
     )
-    .map_err(|e| anyhow!("invalid parent superblock interlinks: {e:?}"))
+    .map_err(|e| anyhow!("invalid FlyClient parent time: {e:?}"))?;
+    let point = Point {
+        height: parent.height,
+        second,
+        hash: parent.hash,
+    };
+    let after = prefix
+        .append(
+            network,
+            point,
+            parent.parent_hash,
+            parent.pow_bits,
+            |_, _, _| {},
+        )
+        .map_err(|e| anyhow!("invalid FlyClient append: {e:?}"))?;
+    if after
+        .total_work()
+        .map_err(|e| anyhow!("invalid FlyClient work: {e:?}"))?
+        != parent.cumulative_work
+    {
+        return Err(anyhow!(
+            "FlyClient tree differs from native cumulative work"
+        ));
+    }
+    Ok(after.to_bytes())
 }
 
-fn native_pow_history_root(meta: &NativeBlockMeta) -> Hash32 {
-    if consensus_light_client::nipopow_active(&meta.chain_id, meta.height) {
-        consensus_light_client::nipopow::history_root(&meta.header_mmr_root, &meta.interlinks)
+pub(crate) fn native_pow_history_root(meta: &NativeBlockMeta) -> Hash32 {
+    if consensus_light_client::flyclient_active(&meta.chain_id, meta.height) {
+        consensus_light_client::flyclient::history::raw_root(
+            &consensus_light_client::flyclient::history::Network::DEVELOPMENT,
+            &meta.flyclient_peaks,
+        )
     } else {
         meta.header_mmr_root
     }
@@ -372,16 +410,15 @@ pub(crate) fn native_mining_version_commitment(rules_hash: &[u8; 32], version: u
 }
 
 pub(crate) fn native_mining_version_rolling_active(chain_id: &[u8; 32], height: u64) -> bool {
-    consensus_light_client::native_combined_upgrade_activation_height(chain_id)
-        .is_some_and(|activation| height >= activation && height > 0)
+    consensus_light_client::is_combined_rules(&consensus_light_client::native_rules_hash(chain_id, height))
 }
 
 pub(crate) fn validate_native_mining_payload(meta: &NativeBlockMeta) -> Result<()> {
-    if meta.interlinks.len() > consensus_light_client::nipopow::MAX_LINKS
-        || (!consensus_light_client::nipopow_active(&meta.chain_id, meta.height)
-            && !meta.interlinks.is_empty())
+    if meta.flyclient_peaks.len() > consensus_light_client::flyclient::history::MAX_PEAK_BYTES
+        || (!consensus_light_client::flyclient_active(&meta.chain_id, meta.height)
+            && !meta.flyclient_peaks.is_empty())
     {
-        return Err(anyhow!("interlinks outside the active native profile"));
+        return Err(anyhow!("FlyClient peaks outside active profile"));
     }
     let active = native_mining_version_rolling_active(&meta.chain_id, meta.height);
     if active != meta.mining_version.is_some() {
@@ -404,9 +441,9 @@ pub(crate) fn verify_native_pow_meta(
     expected_pow_bits: u32,
 ) -> Result<()> {
     validate_native_mining_payload(meta)?;
-    if meta.interlinks != native_child_interlinks(parent)? {
+    if meta.flyclient_peaks != native_child_flyclient_peaks(parent)? {
         return Err(anyhow!(
-            "native superblock interlinks disagree with parent branch"
+            "FlyClient frontier disagrees with parent branch"
         ));
     }
     if consensus_light_client::is_bitcoin80_rules(&meta.rules_hash) {
@@ -557,9 +594,6 @@ pub(crate) fn native_expected_child_pow_bits_from_chain(
         .height
         .checked_add(1)
         .ok_or_else(|| anyhow!("native PoW child height overflow"))?;
-    if parent.chain_id == consensus_light_client::NIPOPOW_FIXED_CHAIN_ID {
-        return Ok(consensus_light_client::BITCOIN80_POW_LIMIT_BITS);
-    }
     if let Some(activation) = native_asert_activation_height(&parent.chain_id, new_height) {
         let anchor_height = activation - 1;
         let steps = usize::try_from(parent.height - anchor_height)

@@ -407,7 +407,7 @@ Operators follow [runbooks/security_testing.md](runbooks/security_testing.md) wh
 
 ---
 
-Two isolated Development networks support native NiPoPoWs. A verifier can authenticate a buried block against an independently trusted tip without downloading every intervening header. Shielded note discovery still requires scanning the relevant ciphertexts. [Development networks and verifier usage](docs/nipopows.md)
+On the FlyClient Development network, a wallet can authenticate a buried header against an independently known tip using a logarithmic opening of the chain’s accumulated proof of work. A wallet starting with only genesis still needs an authenticated chain tip. Shielded note discovery still requires scanning the relevant ciphertexts. [Protocol and verifier usage](docs/nipopows.md)
 
 ## Monorepo layout
 

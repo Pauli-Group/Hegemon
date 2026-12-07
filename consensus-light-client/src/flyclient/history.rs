@@ -23,6 +23,13 @@ pub struct Network {
 }
 
 impl Network {
+    pub const DEVELOPMENT: Self = Self {
+        chain_id: crate::FLYCLIENT_DEV_CHAIN_ID,
+        genesis_hash: crate::FLYCLIENT_DEV_GENESIS,
+        genesis_second: 1_796_601_600,
+        initial_bits: crate::BITCOIN80_POW_LIMIT_BITS,
+    };
+
     pub fn genesis(&self) -> Point {
         Point {
             height: 0,
@@ -31,7 +38,7 @@ impl Network {
         }
     }
 
-    fn expected_bits(&self, parent: Point) -> Result<u32, HistoryError> {
+    pub(crate) fn expected_bits(&self, parent: Point) -> Result<u32, HistoryError> {
         if parent.height == 0 {
             if parent != self.genesis() {
                 return Err(HistoryError::Chain);
@@ -162,6 +169,22 @@ impl Summary {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Frontier(Vec<Summary>);
 
+pub const SUMMARY_BYTES: usize = 2 * (8 + 4 + 32) + 3 * 4 + 48 + 32;
+pub const MAX_PEAK_BYTES: usize = u64::BITS as usize * SUMMARY_BYTES;
+
+/// Hash the exact native trailer. Shape, arithmetic and parent-derived peaks
+/// are checked independently during block validation.
+pub fn raw_root(network: &Network, bytes: &[u8]) -> Hash32 {
+    hash(b"hegemon.flyclient.root.v1\0", |h| {
+        h.update(&network.chain_id);
+        h.update(&network.genesis_hash);
+        h.update(&network.genesis_second.to_le_bytes());
+        h.update(&network.initial_bits.to_le_bytes());
+        h.update(&((bytes.len() / SUMMARY_BYTES) as u8).to_le_bytes());
+        h.update(bytes);
+    })
+}
+
 impl Frontier {
     pub fn peaks(&self) -> &[Summary] {
         &self.0
@@ -192,16 +215,32 @@ impl Frontier {
     }
 
     pub fn root(&self, network: &Network) -> Hash32 {
-        hash(b"hegemon.flyclient.root.v1\0", |h| {
-            h.update(&network.chain_id);
-            h.update(&network.genesis_hash);
-            h.update(&network.genesis_second.to_le_bytes());
-            h.update(&network.initial_bits.to_le_bytes());
-            h.update(&(self.0.len() as u8).to_le_bytes());
-            for peak in &self.0 {
-                h.update(&peak.encode());
-            }
-        })
+        raw_root(network, &self.to_bytes())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(self.0.len() * SUMMARY_BYTES);
+        for peak in &self.0 {
+            peak.encode_to(&mut bytes);
+        }
+        bytes
+    }
+
+    pub fn from_bytes(network: &Network, height: u64, bytes: &[u8]) -> Result<Self, HistoryError> {
+        let count = height.count_ones() as usize;
+        if bytes.len() != count * SUMMARY_BYTES {
+            return Err(HistoryError::Shape);
+        }
+        let mut input = bytes;
+        let mut peaks = Vec::with_capacity(count);
+        for _ in 0..count {
+            peaks.push(Summary::decode(&mut input).map_err(|_| HistoryError::Shape)?);
+        }
+        let frontier = Self::from_peaks(network, peaks)?;
+        if !input.is_empty() || frontier.tip(network).height != height {
+            return Err(HistoryError::Shape);
+        }
+        Ok(frontier)
     }
 
     pub fn tip(&self, network: &Network) -> Point {
@@ -284,7 +323,7 @@ impl Frontier {
         &self,
         height: u64,
         mut children: impl FnMut(&Summary) -> Option<(Summary, Summary)>,
-    ) -> Result<Vec<Summary>, HistoryError> {
+    ) -> Result<(Summary, Vec<Summary>), HistoryError> {
         let mut node = self.0[self.peak_at(height)?];
         let mut siblings = Vec::new();
         while node.width()? > 1 {
@@ -301,7 +340,7 @@ impl Frontier {
             }
         }
         siblings.reverse();
-        Ok(siblings)
+        Ok((node, siblings))
     }
 }
 

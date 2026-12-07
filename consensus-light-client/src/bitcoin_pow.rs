@@ -67,6 +67,8 @@ pub fn bitcoin80_mining_version_from_payload(
     Ok(version)
 }
 pub const BITCOIN80_HEADER_LEN: usize = 80;
+/// Inclusive clock tolerance at fresh native header admission.
+pub const BITCOIN80_MAX_FUTURE_SKEW_MS: u64 = 90_000;
 /// Largest admissible target in the new ASIC profile. The leading sign bit is
 /// clear, and this is the largest target representable by the old 32-byte
 /// unsigned compact decoder while also being positive in Bitcoin's format.

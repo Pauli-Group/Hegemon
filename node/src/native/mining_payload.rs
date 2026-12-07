@@ -24,9 +24,9 @@ struct HumanReadableMeta {
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "deserialize_interlinks"
+        deserialize_with = "deserialize_flyclient_peaks"
     )]
-    interlinks: Vec<consensus_light_client::nipopow::Link>,
+    flyclient_peaks: Vec<u8>,
     chain_id: [u8; 32],
     rules_hash: [u8; 32],
     height: u64,
@@ -104,50 +104,50 @@ struct MiningMetaRef<'a> {
 }
 
 #[derive(Deserialize)]
-struct LinkTrailer(
-    #[serde(deserialize_with = "deserialize_interlinks")]
-    Vec<consensus_light_client::nipopow::Link>,
+struct PeakTrailer(
+    #[serde(deserialize_with = "deserialize_flyclient_peaks")]
+    Vec<u8>,
 );
 
-fn deserialize_interlinks<'de, D: Deserializer<'de>>(
+fn deserialize_flyclient_peaks<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> std::result::Result<Vec<consensus_light_client::nipopow::Link>, D::Error> {
-    struct Links;
-    impl<'de> Visitor<'de> for Links {
-        type Value = Vec<consensus_light_client::nipopow::Link>;
+) -> std::result::Result<Vec<u8>, D::Error> {
+    struct Peaks;
+    impl<'de> Visitor<'de> for Peaks {
+        type Value = Vec<u8>;
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("at most 256 superblock levels and one genesis interlink")
+            f.write_str("bounded FlyClient frontier bytes")
         }
         fn visit_seq<A: SeqAccess<'de>>(
             self,
             mut seq: A,
         ) -> std::result::Result<Self::Value, A::Error> {
-            let max = consensus_light_client::nipopow::MAX_LINKS;
+            let max = consensus_light_client::flyclient::history::MAX_PEAK_BYTES;
             if seq.size_hint().is_some_and(|n| n > max) {
-                return Err(A::Error::custom("too many interlinks"));
+                return Err(A::Error::custom("oversized FlyClient frontier"));
             }
-            let mut links = Vec::new();
-            while let Some(link) = seq.next_element()? {
-                if links.len() == max {
-                    return Err(A::Error::custom("too many interlinks"));
+            let mut bytes = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(max));
+            while let Some(byte) = seq.next_element()? {
+                if bytes.len() == max {
+                    return Err(A::Error::custom("oversized FlyClient frontier"));
                 }
-                links.push(link);
+                bytes.push(byte);
             }
-            Ok(links)
+            Ok(bytes)
         }
     }
-    deserializer.deserialize_seq(Links)
+    deserializer.deserialize_seq(Peaks)
 }
 
 impl Serialize for NativeBlockMeta {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        let active = consensus_light_client::nipopow_active(&self.chain_id, self.height);
-        if (active && self.mining_version.is_some())
-            || self.interlinks.len() > consensus_light_client::nipopow::MAX_LINKS
-            || (!active && !self.interlinks.is_empty())
+        let active = consensus_light_client::flyclient_active(&self.chain_id, self.height);
+        if (active && self.mining_version.is_none())
+            || self.flyclient_peaks.len() > consensus_light_client::flyclient::history::MAX_PEAK_BYTES
+            || (!active && !self.flyclient_peaks.is_empty())
         {
             return Err(serde::ser::Error::custom(
-                "unexpected interlinks for native header",
+                "unexpected FlyClient frontier or mining version",
             ));
         }
         if serializer.is_human_readable() {
@@ -187,9 +187,11 @@ impl Serialize for NativeBlockMeta {
             da_chunk_count: &self.da_chunk_count,
         };
         if active {
-            let mut envelope = serializer.serialize_tuple(2)?;
+            let mut envelope = serializer.serialize_tuple(4)?;
+            envelope.serialize_element(NATIVE_MINING_META_MARKER)?;
+            envelope.serialize_element(&self.mining_version.ok_or_else(|| serde::ser::Error::custom("missing FlyClient mining version"))?)?;
             envelope.serialize_element(&body)?;
-            envelope.serialize_element(&self.interlinks)?;
+            envelope.serialize_element(&self.flyclient_peaks)?;
             return envelope.end();
         }
         if let Some(version) = self.mining_version {
@@ -239,10 +241,10 @@ impl<'de> Deserialize<'de> for NativeBlockMeta {
                 }
                 let rules_hash = next!([u8; 32]);
                 let height = next!(u64);
-                let active = consensus_light_client::nipopow_active(&chain_id, height);
-                if active && mining_version.is_some() {
+                let active = consensus_light_client::flyclient_active(&chain_id, height);
+                if active && mining_version.is_none() {
                     return Err(A::Error::custom(
-                        "unexpected mining version on NiPoPoW network",
+                        "missing mining version on FlyClient network",
                     ));
                 }
                 Ok(NativeBlockMeta {
@@ -309,8 +311,8 @@ impl<'de> Deserialize<'de> for NativeBlockMeta {
                     da_sample_count: next!(u32),
                     da_blob_len: next!(u64),
                     da_chunk_count: next!(u32),
-                    interlinks: if active {
-                        next!(LinkTrailer).0
+                    flyclient_peaks: if active {
+                        next!(PeakTrailer).0
                     } else {
                         Vec::new()
                     },

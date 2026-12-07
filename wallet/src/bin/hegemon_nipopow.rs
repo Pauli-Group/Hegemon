@@ -1,80 +1,62 @@
-//! Fetch native proofs and verify them without opening a wallet or using a viewing key.
-use anyhow::{Context, Result};
-use clap::{Parser, Subcommand, ValueEnum};
+//! Offline verification and bounded RPC and peer retrieval of FlyClient membership proofs.
+use anyhow::{anyhow, Context, Result};
+use clap::{Parser, Subcommand};
 use consensus_light_client::{
-    nipopow::{self, Candidate, Genesis, Parameters, Proof, MAX_PROOF_BYTES},
-    Hash32, NIPOPOW_ASERT_CHAIN_ID, NIPOPOW_FIXED_CHAIN_ID,
+    flyclient::{
+        history::Network,
+        proof::{Membership, Request, MAX_PROOF_BYTES, PEER_PROTOCOL, UNAVAILABLE},
+    },
+    Hash32,
 };
 use jsonrpsee_core::{client::ClientT, rpc_params};
 use jsonrpsee_http_client::HttpClientBuilder;
+use network::{
+    p2p::{Connection, WireMessage},
+    PeerIdentity, ProtocolMessage,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    cmp::Ordering,
     fs::File,
     io::{Read, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Clone, Copy, ValueEnum)]
-enum Network {
-    Fixed,
-    Asert,
-}
 #[derive(Parser)]
-#[command(about = "Fetch and verify Hegemon development-network NiPoPoWs")]
+#[command(about = "Fetch and verify FlyClient membership on the ASERT Development rehearsal")]
 struct Cli {
-    /// Security parameter for the superblock argument.
-    #[arg(long, default_value_t = 24, global = true)]
-    m: u16,
-    /// Number of consecutive headers after the stable prefix.
-    #[arg(long, default_value_t = 12, global = true)]
-    k: u16,
     #[command(subcommand)]
     command: Command,
 }
-#[derive(clap::Args)]
-struct Trust {
-    #[arg(long, value_enum)]
-    network: Network,
-    /// Synthetic genesis block hash obtained independently from your chain spec or node.
-    #[arg(long,value_parser=parse_hash)]
-    genesis: Hash32,
-}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Request a proof for a buried block and save it in binary format.
+    /// Fetch an opening under one retained tip. The response identifies its source's candidate.
     Fetch {
-        #[arg(long, default_value = "http://127.0.0.1:9944")]
-        rpc: String,
+        #[arg(long, conflicts_with = "peer")]
+        rpc: Option<String>,
+        /// Use the native encrypted transport to a peer serving the given tip.
+        #[arg(long, requires = "tip")]
+        peer: Option<SocketAddr>,
         #[arg(long)]
         subject_height: u64,
         #[arg(long,value_parser=parse_hash)]
         tip: Option<Hash32>,
-        /// Include every intervening header for exact fork comparison.
-        #[arg(long)]
-        exact: bool,
         output: PathBuf,
     },
-    /// Prove the specified block belongs to an independently authenticated tip.
+    /// Verify membership offline against a tip obtained independently.
     Verify {
-        #[command(flatten)]
-        trust: Trust,
         #[arg(long,value_parser=parse_hash)]
         trusted_tip: Hash32,
         #[arg(long)]
         subject_height: u64,
         #[arg(long,value_parser=parse_hash)]
         subject: Hash32,
+        #[arg(long, default_value_t = 1)]
+        depth: u64,
         proof: PathBuf,
-    },
-    /// Compare two independent proofs under one local genesis and m/k policy.
-    Compare {
-        #[command(flatten)]
-        trust: Trust,
-        left: PathBuf,
-        right: PathBuf,
     },
 }
 fn parse_hash(raw: &str) -> Result<Hash32, String> {
@@ -83,23 +65,7 @@ fn parse_hash(raw: &str) -> Result<Hash32, String> {
         .map_err(|_| "expected a 32-byte hexadecimal hash".to_owned())?;
     Ok(out)
 }
-fn verified(path: &Path, trust: &Trust, params: Parameters) -> Result<Candidate> {
-    let chain = match trust.network {
-        Network::Fixed => NIPOPOW_FIXED_CHAIN_ID,
-        Network::Asert => NIPOPOW_ASERT_CHAIN_ID,
-    };
-    let genesis = Genesis::new(chain, trust.genesis)?;
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_PROOF_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    let proof = Proof::from_bytes(&bytes).context("decode proof file")?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)?
-        .as_millis()
-        .try_into()?;
-    nipopow::verify(&genesis, params, now, &proof).context("verify proof")
-}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Exported {
@@ -107,41 +73,125 @@ struct Exported {
     tip_hash: String,
     subject_hash: String,
 }
+
+fn now_ms() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+async fn peer_fetch(peer: SocketAddr, request: Request) -> Result<Vec<u8>> {
+    let mut conn = Connection::new(tokio::net::TcpStream::connect(peer).await?);
+    let identity = PeerIdentity::generate_for_network(
+        &rand::random::<[u8; 32]>(),
+        Network::DEVELOPMENT.chain_id,
+    );
+    conn.handshake_initiator(&identity).await?;
+    conn.send(WireMessage::Proto(ProtocolMessage {
+        protocol: PEER_PROTOCOL,
+        payload: request.encode().to_vec(),
+    }))
+    .await?;
+    while let Some(message) = conn.recv().await? {
+        match message {
+            WireMessage::Ping => conn.send(WireMessage::Pong).await?,
+            WireMessage::Proto(msg) if msg.protocol == PEER_PROTOCOL => {
+                anyhow::ensure!(
+                    msg.payload != UNAVAILABLE,
+                    "peer cannot serve this height and tip"
+                );
+                anyhow::ensure!(
+                    msg.payload.len() <= MAX_PROOF_BYTES,
+                    "oversized FlyClient proof"
+                );
+                return Ok(msg.payload);
+            }
+            _ => {}
+        }
+    }
+    Err(anyhow!("peer closed before returning a proof"))
+}
+
+async fn rpc_fetch(
+    rpc: &str,
+    height: u64,
+    tip: Option<Hash32>,
+) -> Result<(Vec<u8>, Hash32, Hash32)> {
+    let http = HttpClientBuilder::default()
+        .max_response_size((2 * MAX_PROOF_BYTES + 4096) as u32)
+        .build(rpc)?;
+    let result: Exported = http
+        .request(
+            "hegemon_exportNiPoPoW",
+            rpc_params![json!({"subjectHeight":height,"tipHash":tip.map(hex::encode)})],
+        )
+        .await?;
+    let bytes = hex::decode(
+        result
+            .proof
+            .strip_prefix("0x")
+            .context("expected hexadecimal proof")?,
+    )?;
+    let peer_tip = parse_hash(&result.tip_hash).map_err(anyhow::Error::msg)?;
+    if tip.is_some_and(|t| t != peer_tip) {
+        return Err(anyhow!("RPC served a different tip"));
+    }
+    let subject = parse_hash(&result.subject_hash).map_err(anyhow::Error::msg)?;
+    Ok((bytes, peer_tip, subject))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let params = Parameters { m: cli.m, k: cli.k };
-    match cli.command {
+    let network = Network::DEVELOPMENT;
+    match Cli::parse().command {
         Command::Fetch {
             rpc,
+            peer,
             subject_height,
             tip,
-            exact,
             output,
         } => {
-            let http = HttpClientBuilder::default()
-                .max_response_size((2 * MAX_PROOF_BYTES + 4096) as u32)
-                .build(rpc)?;
-            let request = json!({
-                "subjectHeight": subject_height,
-                "tipHash": tip.map(hex::encode),
-                "exact": exact,
-                "m": params.m,
-                "k": params.k,
-            });
-            let result: Exported = http
-                .request("hegemon_exportNiPoPoW", rpc_params![request])
-                .await?;
-            let bytes = hex::decode(
-                result
-                    .proof
-                    .strip_prefix("0x")
-                    .context("expected hexadecimal proof")?,
-            )?;
-            Proof::from_bytes(&bytes).context("decode exported proof")?;
+            let (bytes, expected_tip, subject) = if let Some(peer) = peer {
+                let tip = tip.context("peer requests need a tip hash")?;
+                let bytes = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    peer_fetch(
+                        peer,
+                        Request {
+                            tip,
+                            height: subject_height,
+                        },
+                    ),
+                )
+                .await
+                .context("FlyClient peer request timed out")??;
+                let proof = Membership::decode(&network, &bytes)
+                    .map_err(|e| anyhow!("decode peer proof: {e:?}"))?;
+                (bytes, tip, proof.subject.pow_hash())
+            } else {
+                rpc_fetch(
+                    rpc.as_deref().unwrap_or("http://127.0.0.1:9944"),
+                    subject_height,
+                    tip,
+                )
+                .await?
+            };
+            let proof = Membership::decode(&network, &bytes)
+                .map_err(|e| anyhow!("decode exported opening: {e:?}"))?;
+            proof
+                .verify(
+                    &network,
+                    expected_tip,
+                    subject_height,
+                    subject,
+                    1,
+                    now_ms()?,
+                )
+                .map_err(|e| anyhow!("invalid exported opening: {e:?}"))?;
             let directory = output
                 .parent()
-                .filter(|dir| !dir.as_os_str().is_empty())
+                .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             let mut file = tempfile::NamedTempFile::new_in(directory)?;
             file.write_all(&bytes)?;
@@ -150,45 +200,33 @@ async fn main() -> Result<()> {
             println!(
                 "Fetched {} bytes. Peer reports tip {} and subject {}.",
                 bytes.len(),
-                result.tip_hash,
-                result.subject_hash
+                hex::encode(expected_tip),
+                hex::encode(subject)
             );
         }
         Command::Verify {
-            trust,
             trusted_tip,
             subject_height,
             subject,
+            depth,
             proof,
         } => {
-            let candidate = verified(&proof, &trust, params)?;
-            candidate.verify_membership(trusted_tip, (subject_height, subject))?;
+            let mut bytes = Vec::new();
+            File::open(proof)?
+                .take(MAX_PROOF_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            let proof =
+                Membership::decode(&network, &bytes).map_err(|e| anyhow!("decode proof: {e:?}"))?;
+            let now = now_ms()?;
+            proof
+                .verify(&network, trusted_tip, subject_height, subject, depth, now)
+                .map_err(|e| anyhow!("verify membership: {e:?}"))?;
             println!(
                 "Verified block {} at height {} under tip {}.",
                 hex::encode(subject),
                 subject_height,
                 hex::encode(trusted_tip)
             );
-        }
-        Command::Compare { trust, left, right } => {
-            let a = verified(&left, &trust, params)?;
-            let b = verified(&right, &trust, params)?;
-            match nipopow::compare(&a, &b).context("compare forks")? {
-                Ordering::Equal => println!("Tie"),
-                order => {
-                    let (file, c) = if order == Ordering::Greater {
-                        (left, a)
-                    } else {
-                        (right, b)
-                    };
-                    println!(
-                        "Preferred {} at height {} with tip {}.",
-                        file.display(),
-                        c.tip().0,
-                        hex::encode(c.tip().1)
-                    );
-                }
-            }
         }
     }
     Ok(())

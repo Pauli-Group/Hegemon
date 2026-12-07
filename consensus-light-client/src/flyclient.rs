@@ -9,6 +9,8 @@ use crate::{
 use alloc::{collections::BTreeMap, vec::Vec};
 
 pub mod history;
+pub mod proof;
+pub mod sampling;
 
 const SPACING_SECONDS: u64 = ASERT_TARGET_SPACING_MS / 1000;
 const _: () = assert!(ASERT_TARGET_SPACING_MS % 1000 == 0);

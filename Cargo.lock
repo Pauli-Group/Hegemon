@@ -4234,6 +4234,7 @@ dependencies = [
  "jsonrpsee-core",
  "jsonrpsee-http-client",
  "jsonrpsee-ws-client",
+ "network",
  "parity-scale-codec",
  "predicates",
  "proptest",

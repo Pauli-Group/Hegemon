@@ -2010,8 +2010,8 @@ external public rehearsal transcript can supply source behavior evidence across
 targets; it does not say its rehearsal executable ran on those targets.
 
 
-## Native NiPoPoW development networks
+## FlyClient work commitments on Development
 
-The two manifests under `config/devnet/nipopow-*.json` select source-owned consensus rules from the first mined block. Each block stores the most recent qualifying ancestor at each observed level and a final genesis entry. Miners bind this table and the raw header MMR root in the Bitcoin80 job's native prehash. Import and replay derive the table from the actual parent on the submitted branch. The ordinary hash-addressed block store retains the openings for competing branches.
+The ASERT Development manifest selects a work-weighted Merkle mountain range from the first mined block. The synthetic genesis pins the initial target and clock. A mined header commits to the work, parent and ending block of each peak preceding it. The full node reproduces the peaks from the submitted parent during mining, import and replay. Two blocks at the same height on different forks have independent commitments. The 80-byte mining interface carries the new root through its native prehash.
 
-The fixed-target profile supports the optimistic superblock comparison. The variable-target profile uses native ASERT starting at height two. A sparse proof authenticates a buried block under a caller-pinned tip on either profile. The unanchored ASERT fork comparator consumes exact histories. The public pre-mainnet chain follows its existing source-owned activation schedule. [Protocol and usage](docs/nipopows.md)
+An opening authenticates a subject header, its own preceding root, and its half-open interval of native work under the caller’s tip. Independent tip selection from public genesis needs a proof for variable difficulty and competing histories. Public activation awaits that result. [Protocol and verifier usage](docs/nipopows.md)

@@ -4,13 +4,15 @@ Maintain this living plan under `.agent/PLANS.md`. Work on `feature/nipopows`. T
 
 ## Purpose and context
 
-A wallet which knows the public genesis should be able to compare candidates from independent nodes and authenticate a buried header. FlyClient samples positions in the accumulated proof of work. It needs one history commitment on which both fork selection and membership operate. Shielded wallets still fetch and trial-decrypt note ciphertexts. The current Development protocols described in `docs/nipopows.md` require an independent tip or linear history on ASERT. They are not the public launch profile.
+A wallet which knows the public genesis should be able to compare candidates from independent nodes and authenticate a buried header. FlyClient samples positions in the accumulated proof of work. It needs one history commitment on which both fork selection and membership operate. Shielded wallets still fetch and trial-decrypt note ciphertexts. The Development membership verifier described in `docs/nipopows.md` requires an independently authenticated tip. The intended public launch includes genesis-only verification.
 
 ## Progress
 
 - [x] 2026-12-07. Confirmed the existing feature tip `9f654ab9`, released ASERT/ASIC baseline `36e4ded8` and remote `main` at `cbbfc27e`.
-- [ ] Reconcile `main` into the feature branch and verify both sets of release and mining regressions.
-- [ ] Implement a work-committing history tree and prove what its openings say about native work and position.
+- [x] Reconciled `origin/main` into the feature branch. The 60 Stratum and 15 launcher tests passed. Twenty-six release-authority controls passed against their reviewed v0.11.2 postimages.
+- [x] Implemented hash-bound subtree summaries, native-work openings and offline header verification. Lean proves work conservation and position in the mathematical tree. The 16,384-header test verifies a 4,201-byte opening against real SHA256d headers.
+- [x] Integrated the weighted commitment in a fresh, isolated Development profile with native ASERT, mining, peer admission, hash-pinned safe RPC and wallet verification. Reorganization and reopen tests pass.
+- [x] Proved the endpoint feasibility counterexample, exact run-work equivalence, conditional sampling bound and finite-attempt accounting. The independent formal check audits 15 theorem roots.
 - [ ] Establish the skipped-interval retarget and sampling theorems for the deployed integer ASERT rules, including repeated candidate tips, and machine-check correspondence to the shipping verifier.
 - [ ] Qualify public mining, import, replay, branch storage, bounded P2P/RPC export and genesis-only wallet synchronization on the same profile.
 - [ ] Rehearse the release with independent nodes and wallet clients, then open the PR.
@@ -31,8 +33,12 @@ Run the pinned Lean toolchain in `formal/asert`, `cargo test --release --locked 
 
 ## Surprises & Discoveries
 
-The existing branch includes released ASERT and timestamp-rolling changes absent from the current `main`. The feature branch must reconcile release qualification scripts as well as consensus code.
+The existing branch included released ASERT and timestamp-rolling changes absent from `main`. Historical release checkers bind specific source bytes, so their positive controls use the historical postimages. The released config and predecessor artifacts continue to have their original meaning.
+
+A boundary check admits 4,034,118 work units across four blocks even though the native integer recurrence makes that sum impossible. Explicit timestamp runs prove exact work feasibility. Distinct drift of one second per height requires one run for each of 8,192 heights using this witness. Weighted membership has separate, logarithmic size.
+
+Conditional accounting charges each passing coordinate to a distinct paid header and its own native work interval in a hash-binding model. Extending the honest-work premise from valid ASERT forks to paid headers on impossible histories would strengthen the security assumption. No such extension is authorized. A reduction relating these cases, bounds under adaptive challenge selection and implementation correspondence remain necessary for public bootstrap.
 
 ## Outcomes & Retrospective
 
-Public activation and the pull request depend on the formal and end-to-end results above.
+Public activation and the ready pull request depend on the formal and end-to-end results above. During qualification the `flyclient_active` predicate selects only the pinned Development manifest. The wallet requires a trusted tip to report successful membership. The feature branch grants no deployment or merge authority.

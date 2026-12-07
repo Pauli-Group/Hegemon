@@ -37,6 +37,7 @@ hegemon-field = { workspace = true }
 superneo-hegemon = { path = "../circuits/superneo-hegemon" }
 synthetic-crypto = { path = "../crypto" }
 protocol-versioning = { path = "../protocol/versioning" }
+network = { path = "../network", optional = true }
 consensus-light-client = { path = "../consensus-light-client", optional = true }
 protocol-kernel = { path = "../protocol/kernel" }
 protocol-shielded-pool = { path = "../protocol/shielded-pool" }
@@ -54,7 +55,7 @@ proptest = "1"
 
 [features]
 default = ["rpc-client"]
-rpc-client = ["dep:consensus-light-client", "dep:tempfile", "dep:jsonrpsee-core", "dep:jsonrpsee-http-client", "dep:jsonrpsee-ws-client"]
+rpc-client = ["dep:network", "dep:consensus-light-client", "dep:tempfile", "dep:jsonrpsee-core", "dep:jsonrpsee-http-client", "dep:jsonrpsee-ws-client"]
 # Exposes only the pure retained-lifecycle JSON request projection used by the
 # node's ignored integration test. It does not install proof authority or alter
 # the wallet's production submission path.

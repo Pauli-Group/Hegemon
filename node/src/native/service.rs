@@ -198,6 +198,10 @@ pub(crate) fn start_native_p2p(node: Arc<NativeNode>, config: &NativeConfig) -> 
         NatTraversalConfig::disabled(listen_addr),
     );
     let sync_handle = service.register_protocol(NATIVE_SYNC_PROTOCOL_ID);
+    if consensus_light_client::flyclient_active(&config.chain_id(), 1) {
+        let handle = service.register_protocol(consensus_light_client::flyclient::proof::PEER_PROTOCOL);
+        tokio::spawn(super::nipopow::serve(Arc::clone(&node), handle));
+    }
     service.set_peer_count_observer(Arc::clone(&node.network_peer_count));
     service.set_peer_snapshot_observer(Arc::clone(&node.network_peer_snapshot));
     node.set_sync_sender(sync_handle.sender());

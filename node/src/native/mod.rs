@@ -691,7 +691,7 @@ mod development_candidate_cli_tests {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NativeBlockMeta {
-    interlinks: Vec<consensus_light_client::nipopow::Link>,
+    flyclient_peaks: Vec<u8>,
     chain_id: [u8; 32],
     rules_hash: [u8; 32],
     height: u64,

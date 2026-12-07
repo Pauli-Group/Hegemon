@@ -7,7 +7,7 @@ mkdir -p "$out/Hegemon/Consensus"
 cd "$root/formal/asert"
 export LEAN_PATH="$out"
 lean -o "$out/Hegemon/Consensus/Asert.olean" Hegemon/Consensus/Asert.lean
-for module in FlyClient FlyClientHistory; do
+for module in FlyClient FlyClientHistory FlyClientAccounting; do
   lean -o "$out/Hegemon/Consensus/$module.olean" "Hegemon/Consensus/$module.lean"
   lean --run "$root/scripts/lean_axiom_audit.lean" "Hegemon/Consensus/$module.roots" \
     "Hegemon.Consensus.$module" > "$out/$module.json"

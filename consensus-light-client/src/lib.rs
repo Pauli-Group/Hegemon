@@ -12,7 +12,6 @@ use core::cmp::Ordering;
 mod asert;
 mod bitcoin_pow;
 pub mod flyclient;
-pub mod nipopow;
 mod pow_rules;
 pub use asert::{asert_next_bits, AsertAnchor};
 pub use pow_rules::*;
@@ -25,8 +24,9 @@ pub use bitcoin_pow::{
     bitcoin80_mining_version_payload, bitcoin80_validate_compact,
     bitcoin80_validate_mining_version, bitcoin80_work_hash, bitcoin80_work_hash_with_version,
     normalize_legacy_compact_for_bitcoin, BITCOIN80_COINBASE_DOMAIN, BITCOIN80_COINBASE_SUFFIX,
-    BITCOIN80_EXTRANONCE_LEN, BITCOIN80_HEADER_LEN, BITCOIN80_MINING_VERSION_TAG,
-    BITCOIN80_POW_LIMIT_BITS, BITCOIN80_VERSION, BITCOIN80_VERSION_ROLLING_MASK,
+    BITCOIN80_EXTRANONCE_LEN, BITCOIN80_HEADER_LEN, BITCOIN80_MAX_FUTURE_SKEW_MS,
+    BITCOIN80_MINING_VERSION_TAG, BITCOIN80_POW_LIMIT_BITS, BITCOIN80_VERSION,
+    BITCOIN80_VERSION_ROLLING_MASK,
 };
 pub use v3::*;
 

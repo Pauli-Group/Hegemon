@@ -565,7 +565,7 @@ fn require_rpc_method_available(node: &NativeNode, method: &str) -> Result<()> {
 
 fn rpc_method_capability_available(node: &NativeNode, method: &str) -> bool {
     if method == "hegemon_exportNiPoPoW" {
-        return consensus_light_client::nipopow_active(&node.config.chain_id(), 1);
+        return consensus_light_client::flyclient_active(&node.config.chain_id(), 1);
     }
     if compatibility_rpc_refusal(method).is_some() {
         return false;
@@ -1830,7 +1830,7 @@ pub(crate) fn header_json(meta: &NativeBlockMeta) -> Value {
         "daChunkCount": meta.da_chunk_count,
         "messageRoot": hex48(&meta.message_root),
         "messageCount": meta.message_count,
-        "headerMmrRoot": hex32(&meta.header_mmr_root),
+        "headerMmrRoot": hex32(&native_pow_history_root(meta)),
         "headerMmrLen": meta.header_mmr_len,
         "cumulativeWork": format!("0x{}", hex::encode(meta.cumulative_work)),
         "powBits": meta.pow_bits,

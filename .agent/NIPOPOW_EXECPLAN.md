@@ -1,5 +1,8 @@
 # Implement native NiPoPoW proofs
 
+Historical superblock experiment. The current branch replaces it with the ASERT FlyClient development profile. See [the active implementation plan](FLYCLIENT_EXECPLAN.md).
+
+
 
 ## Purpose and context
 
