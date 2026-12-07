@@ -75,8 +75,9 @@ between `nbits` and the node's expanded target.
 
 Each connection gets a unique extranonce1 and provides the extranonce2 size
 returned by `mining.subscribe` (20+8 by default, 24+4 with the compatibility
-option). The node provides a serialized Bitcoin-shaped synthetic
-coinbase wrapper. Its bytes are
+option). The adapter acknowledges `mining.extranonce.subscribe`. The extranonce1
+is fixed for the connection and the configured share difficulty stays authoritative.
+The node provides a serialized Bitcoin-shaped synthetic coinbase wrapper. Its bytes are
 `coinbase_prefix || extranonce1 || extranonce2 || coinbase_suffix`.
 Double SHA-256 of those bytes is the sole merkle root, so `mining.notify` has
 an empty merkle branch list. The Stratum previous hash reverses the order of

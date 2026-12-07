@@ -480,8 +480,12 @@ pub fn verify_candidate(
 }
 
 /// Actual graph, core row semantics, field/hash, compression, transcript and
-/// dependency-lock provenance. This is not a Rust/Lean equivalence certificate.
+/// dependency-lock provenance.
 pub fn relation_digest() -> [u8; 64] {
+    crate::qualified_relation::wire_digest(source_relation_digest())
+}
+
+pub fn source_relation_digest() -> [u8; 64] {
     use sha2::{Digest as _, Sha512};
     static DIGEST: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
     *DIGEST.get_or_init(|| {

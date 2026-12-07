@@ -223,6 +223,12 @@
       "qualified_sha256": "ae74b57b66c3fb1a0968767197eda87f4ebb23fbfcd3e3a1a74552e0ed85f838",
       "postimage_sha256": "eb65fc931e8623dc48751c54df47f096589aa65906889a59b4f4ec4bcdbc942c",
       "scope": "reviewed-node-ci-regression-delta-only"
+    },
+    {
+      "path": "circuits/transaction/src/private_spend.rs",
+      "qualified_sha256": "dc23fb178a9bda8327a140b1bb0ea0a2c68f886189da855fd8f68f7c29500e1d",
+      "postimage_sha256": "a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df",
+      "scope": "private-spend-wire-identity"
     }
   ]
 }

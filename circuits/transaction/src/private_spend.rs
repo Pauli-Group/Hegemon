@@ -29,9 +29,13 @@ mod policy_tests;
 #[path = "private_spend/tests.rs"]
 mod tests;
 
-/// Source identity for the new candidate, including inherited arithmetic and hash code.
-/// This is not production authorization or a proof of implementation refinement.
+/// Relation identity used by the wire format and launch capability.
 pub fn relation_digest() -> [u8; 64] {
+    crate::qualified_relation::wire_digest(source_relation_digest())
+}
+
+/// Fingerprint of the actual arithmetic, hash code and dependency lock inputs.
+pub fn source_relation_digest() -> [u8; 64] {
     use sha2::{Digest as _, Sha512};
     static DIGEST: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
     *DIGEST.get_or_init(|| {

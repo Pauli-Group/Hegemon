@@ -17,14 +17,31 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = 'config/qualified-formatting-baseline.json'
-BASELINE_SHA256 = '76a60a213994ee887c854cdd33031667a18472611efc7cf16cb8aa802206ec02'
+BASELINE_SHA256 = '627c2d469caf63bd9f19d1ba6a8313f70f146250a03d8961a0be80d1a99eeed9'
 RUSTFMT_VERSION = 'rustfmt 1.8.0-stable (ed61e7d7e2 2025-11-07)'
 # Exact product-version labels only; no proof or protocol source waiver.
 VERSION_DISPLAY_MIGRATION = {'path': 'node/src/native/rpc.rs', 'qualified_sha256': '0250f8b5548f9e718d1f2b3fb60c39dc0c171fe31615442628c1af274cb8cd8c', 'postimage_sha256': '74a599d7234621925bddbc9709ecdab37927b9d7e428eaa38590c428b7a435b0', 'old': 'env!("CARGO_PKG_VERSION")', 'new': 'protocol_versioning::RELEASE_VERSION', 'replacement_count': 2}
 # Exact reviewed postimages; predecessor debt hashes below are never replaced.
 # The node_impl successor retains its inherited formatting-debt hunks;
 # only its reviewed hotfix postimage changes, with no additional exempt path.
-REVIEWED_SOURCE_MIGRATIONS = [{'path': 'node/src/native/asset_state.rs', 'qualified_sha256': 'ac98af4f5f6c13a65a4d2d90a7183121fc5f99d018d9e1a57d24c080f9fd59c9', 'postimage_sha256': 'aae89923687a2bd8e296f0bc2aaf4014e98895f2cfea0d9cf61eb34c8db9db56', 'scope': 'reviewed-node-ci-regression-delta-only'}, {'path': 'node/src/native/node_impl.rs', 'qualified_sha256': '05f84c22738c43c937201470a27649a3d73e4b8ce9dfbc87c7d6e95abd462e3c', 'postimage_sha256': 'd1b451214cec69435049cce237e8863a84e62f0522038424091034bd30691fe6', 'scope': 'reviewed-node-ci-regression-delta-only'}, {'path': 'node/src/native/poseidon2_v8_state.rs', 'qualified_sha256': 'ae74b57b66c3fb1a0968767197eda87f4ebb23fbfcd3e3a1a74552e0ed85f838', 'postimage_sha256': 'eb65fc931e8623dc48751c54df47f096589aa65906889a59b4f4ec4bcdbc942c', 'scope': 'reviewed-node-ci-regression-delta-only'}]
+# The PrivateSpend wire-identity change retains the one identical predecessor
+# rustfmt hunk under Rust 1.91.1. Its exact postimage is pinned here.
+REVIEWED_SOURCE_MIGRATIONS = [{'path': 'node/src/native/asset_state.rs',
+  'qualified_sha256': 'ac98af4f5f6c13a65a4d2d90a7183121fc5f99d018d9e1a57d24c080f9fd59c9',
+  'postimage_sha256': 'aae89923687a2bd8e296f0bc2aaf4014e98895f2cfea0d9cf61eb34c8db9db56',
+  'scope': 'reviewed-node-ci-regression-delta-only'},
+ {'path': 'node/src/native/node_impl.rs',
+  'qualified_sha256': '05f84c22738c43c937201470a27649a3d73e4b8ce9dfbc87c7d6e95abd462e3c',
+  'postimage_sha256': 'd1b451214cec69435049cce237e8863a84e62f0522038424091034bd30691fe6',
+  'scope': 'reviewed-node-ci-regression-delta-only'},
+ {'path': 'node/src/native/poseidon2_v8_state.rs',
+  'qualified_sha256': 'ae74b57b66c3fb1a0968767197eda87f4ebb23fbfcd3e3a1a74552e0ed85f838',
+  'postimage_sha256': 'eb65fc931e8623dc48751c54df47f096589aa65906889a59b4f4ec4bcdbc942c',
+  'scope': 'reviewed-node-ci-regression-delta-only'},
+ {'path': 'circuits/transaction/src/private_spend.rs',
+  'qualified_sha256': 'dc23fb178a9bda8327a140b1bb0ea0a2c68f886189da855fd8f68f7c29500e1d',
+  'postimage_sha256': 'a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df',
+  'scope': 'private-spend-wire-identity'}]
 MANIFESTS = {'workspace': None, 'htlc': 'experimental/htlc-prototype/Cargo.toml',
              'proof-backend': 'experimental/htlc-prototype/proof-backend/Cargo.toml'}
 

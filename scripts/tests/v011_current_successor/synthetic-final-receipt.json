@@ -1,6 +1,7 @@
 {
   "actual_new_binary_proof_verification": true,
   "added_source_paths": [
+    "circuits/transaction/src/qualified_relation.rs",
     "node/src/native/asset_recovery_profile/geometry_catalog.rs",
     "node/src/native/fork_recovery_qualification_tests.rs",
     "node/src/native/mining_recovery_qualification_tests.rs",
@@ -17,16 +18,21 @@
     "walletd": "3333333333333333333333333333333333333333333333333333333333333333"
   },
   "authorization_kind": "reviewed_source_successor_ci",
-  "cargo_lock_sha256": "1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719",
+  "cargo_lock_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
   "cargo_metadata_unchanged": false,
   "changed_paths": [
     "Cargo.lock",
+    "circuits/transaction/src/asset_policy_admin_v1.rs",
+    "circuits/transaction/src/asset_recovery_admin_v1.rs",
     "circuits/transaction/src/asset_recovery_chacha_v1.rs",
     "circuits/transaction/src/asset_recovery_geometry_v1.rs",
+    "circuits/transaction/src/asset_spend_v1.rs",
     "circuits/transaction/src/asset_spend_v1/tests.rs",
     "circuits/transaction/src/asset_spend_v1_admission.rs",
     "circuits/transaction/src/asset_spend_v1_state.rs",
     "circuits/transaction/src/asset_spend_v1_wire.rs",
+    "circuits/transaction/src/lib.rs",
+    "circuits/transaction/src/private_spend.rs",
     "circuits/transaction/src/smallwood_htlc/source_cse.rs",
     "circuits/transaction/src/smallwood_htlc_transport.rs",
     "config/poseidon2-width16-v1.json",
@@ -71,7 +77,7 @@
   "current_binary_proof_verification": {
     "actual_proof_verification": true,
     "artifact_manifest_sha256": "d38b9c71675139ae547d69242f94d18d39fdb204064e8181df20e1e6a21ca380",
-    "cargo_lock_sha256": "1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719",
+    "cargo_lock_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
     "cases": [
       {
         "exit_code": 0,
@@ -112,7 +118,7 @@
         "proof": {
           "bytes": 171281,
           "path": "ordinary.proof",
-          "sha256": "cbe2dfd00a95c432eb43626d3acf7c31a442cd3db111e4b58db60a0fe4f412f3"
+          "sha256": "791905db30518f4c9e1d78b8523d77b4cc516c64367bba3cb0c3b943f60017ac"
         },
         "statement": {
           "bytes": 688,
@@ -160,7 +166,7 @@
         "proof": {
           "bytes": 171281,
           "path": "policy_create.proof",
-          "sha256": "d0bb5a49bdb14e252e1658e9cb03abf52f221ace394caf07080a543e939a735c"
+          "sha256": "abfcee21f2d7d611ee41bbc01a3fb14a0035739bf2ef0a9328ce96ff88b12bd4"
         },
         "statement": {
           "bytes": 688,
@@ -208,7 +214,7 @@
         "proof": {
           "bytes": 171281,
           "path": "absolute_height.proof",
-          "sha256": "d42fad512039ff1ed2683e52b41e767475d091bb0c70a4e747efef0809b1b992"
+          "sha256": "060e06d238a74b2bc24e3b0f3cd6377c1d5cccd9629fe53f25ebb8281ec42a3c"
         },
         "statement": {
           "bytes": 688,
@@ -256,7 +262,7 @@
         "proof": {
           "bytes": 171281,
           "path": "policy_hash_release.proof",
-          "sha256": "1c2d063506eab8d528864858a070684318d0e7b096265d701b30ca75a1279687"
+          "sha256": "2bfd05a97db73f51e457ee9fb2f255279a2dcae02b1c30b2495f74a7b64bc31e"
         },
         "statement": {
           "bytes": 688,
@@ -304,7 +310,7 @@
         "proof": {
           "bytes": 171281,
           "path": "htlc_release.proof",
-          "sha256": "1b25fc4e5897f43bd59bd91b506837bc90667bb2f7298d6ccb0c2a223a4dffb6"
+          "sha256": "fe0eaa25b1329bbc0d40896d4aae275e2a495b467befe697582cbdbde2457913"
         },
         "statement": {
           "bytes": 688,
@@ -316,7 +322,7 @@
     ],
     "cases_verified": 5,
     "cryptographic_verification_only": true,
-    "fixture_manifest_sha256": "50a1c137b7d8d7d03181b7b9e1d353d98cfd26e708e178c75dd7925dff271a8c",
+    "fixture_manifest_sha256": "44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf",
     "fresh_network_lifecycle_verified": false,
     "inputs_after": {
       "TEST_ONLY_SYNTHETIC_INPUT": {
@@ -337,7 +343,8 @@
     "production_authorized": false,
     "public_cutover_authorized": false,
     "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
-    "schema": "hegemon.v011.current-binary-proof-verification.v1",
+    "schema": "hegemon.v011.current-binary-proof-verification.v2",
+    "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
     "state_admission_verified": false,
     "status": "PASS_CURRENT_BINARY_BACKEND_PROOFS",
     "target_triple": "synthetic-unit-test",
@@ -490,8 +497,16 @@
   "public_cutover_authorized": false,
   "reviewed_runtime_deltas": {
     "Cargo.lock": {
-      "after_sha256": "1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719",
+      "after_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
       "before_sha256": "bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec"
+    },
+    "circuits/transaction/src/asset_policy_admin_v1.rs": {
+      "after_sha256": "6ce1f4722ec91db3c50edabb1abcc730a8d84b8773367817468682d69bf7d229",
+      "before_sha256": "a2175e1b8b5ee103fd06d35e86393e55da484500fda9f110857ecb19d30b8965"
+    },
+    "circuits/transaction/src/asset_recovery_admin_v1.rs": {
+      "after_sha256": "9e8e6d95611ca60cdc29e4ac05609c373cb8bc8fde27fecfe06d930bfa57f63d",
+      "before_sha256": "9da5ed49ae4aba77986d090251c0af803a194d0786334ed41d525eb072caad13"
     },
     "circuits/transaction/src/asset_recovery_chacha_v1.rs": {
       "after_sha256": "d9d051780a338cacf43fefb3ab3ba39d050fa921b4b0559094ed456d09d8f719",
@@ -500,6 +515,10 @@
     "circuits/transaction/src/asset_recovery_geometry_v1.rs": {
       "after_sha256": "03de9a894015dac1e594c8e632beb025cb593b7b26c036f91cadf5469ee14807",
       "before_sha256": "912d6469374a9a3c9e8805c3374e26dbdbda67b7534e6799f169aa30173c040a"
+    },
+    "circuits/transaction/src/asset_spend_v1.rs": {
+      "after_sha256": "f4a4320b6fbd6a5388053eccfc570449b2011013baf2015ddf91cd4682f75d42",
+      "before_sha256": "a520c0bd1562c3082d83e03f0e816670d2b12a0de1bfeebbfb0075166b59f75a"
     },
     "circuits/transaction/src/asset_spend_v1/tests.rs": {
       "after_sha256": "5b1b01c2ee7f91a9538096e7b5f592e1246d3cfe7505e717cef2a66603996124",
@@ -516,6 +535,14 @@
     "circuits/transaction/src/asset_spend_v1_wire.rs": {
       "after_sha256": "81d11e1a46de076d2501a90d1f91bfafa8ff14047c9d2e9292cf6047a52f22a2",
       "before_sha256": "f72252f8c8e3297c115b745bde7130a3af47c011b21b46b2d04344fcac042d3d"
+    },
+    "circuits/transaction/src/lib.rs": {
+      "after_sha256": "d6dbc8c96e4e8e3b3c656d5f085576989be1f9ac3ecc6dc999c56278dc78893e",
+      "before_sha256": "20ccee3de87ec7b9f9526f19ccd43d639a20d268cb069b3b0d88f6b79481fce7"
+    },
+    "circuits/transaction/src/private_spend.rs": {
+      "after_sha256": "a96bc4d7c32a9c17681e77de6a61632c7ac7b45bb87ead96611848f7e848e3df",
+      "before_sha256": "dc23fb178a9bda8327a140b1bb0ea0a2c68f886189da855fd8f68f7c29500e1d"
     },
     "circuits/transaction/src/smallwood_htlc/source_cse.rs": {
       "after_sha256": "9e573c5a8579a516f9cff092abdce06a7a04a49f212fccc14138b088b20f0be6",
@@ -675,6 +702,10 @@
     }
   },
   "reviewed_source_additions": {
+    "circuits/transaction/src/qualified_relation.rs": {
+      "bytes": 6407,
+      "sha256": "8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3"
+    },
     "node/src/native/asset_recovery_profile/geometry_catalog.rs": {
       "bytes": 41029,
       "sha256": "31175e46be0807ee25880070780417e0a6e26e6ba613a57ed5254449dec7ea6f"
@@ -703,7 +734,8 @@
   "runtime_files_compared": 598,
   "runtime_inventory_sha256": "dfd71b6a265e954261ed209c2ad3c34c97285016557f0f003f7f17f39ff541d0",
   "schema": "hegemon.private-spend.release-authorization.v2",
-  "source_successor_config_sha256": "94bd9591a8232292d1928198b3d4778a27f7cc4c8fc560c0ff87ac3bfa22fadb",
+  "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
+  "source_successor_config_sha256": "13a3e7ea7ff61d3806956ecbe483279ebf563b830e7532080545be66ec0bd02f",
   "state_admission_verified": false,
   "status": "PASS_EXACT_SOURCE_CURRENT_BINARY_BACKEND_AND_H0",
   "target_triple": "synthetic-unit-test",

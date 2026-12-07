@@ -52,6 +52,7 @@ pub use transaction_core::{asset_registry_v1, stablecoin_poseidon2_v8};
 pub mod proof;
 pub mod proof_options;
 pub mod public_inputs;
+mod qualified_relation;
 pub mod smallwood_blake2b384;
 pub mod smallwood_blake2b384_lowering;
 pub mod smallwood_blake2b384_semantics;

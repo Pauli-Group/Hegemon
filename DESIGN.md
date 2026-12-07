@@ -1215,6 +1215,11 @@ orphaned; release alone does not prove cross-chain swap safety. No HTLC claim
 upper deadline is added, so the existing claim/refund race after timeout remains.
 
 Source capability and registry checks require the exact qualified tuple.
+The wire digest identifies the relation accepted by nodes. The source digest
+records the actual proof sources and workspace lockfile. A dependency update
+can retain an existing wire identity only through an exact source fingerprint
+in the compatibility table, after verifying the dependency closure and
+qualifying the updated build. An unlisted fingerprint retains its own identity.
 Historical 77-word and v3/q58 descriptions, measured predecessor proof bytes
 and retained PR205/G1–G8 receipts keep their original identities. The compact
 v4 proof measurements above do not replace its changed mathematical/source

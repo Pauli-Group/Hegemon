@@ -26,7 +26,7 @@ NODE_SHA = '11' * 32
 ARTIFACT_SHA = '22' * 32
 RELATION_DIGEST = '33' * 64
 FIXTURE_SHA = '44' * 32
-LOCK_SHA = '1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719'
+SOURCE_RELATION_DIGEST = '55' * 64
 
 
 def load_module(path: Path, name: str):
@@ -48,15 +48,16 @@ def proof_checks():
     synthetic_inputs = {'TEST_ONLY_SYNTHETIC_INPUT': {
         'bytes': 0, 'sha256': hashlib.sha256(b'').hexdigest()}}
     return {
-        'schema': 'hegemon.v011.current-binary-proof-verification.v1',
+        'schema': 'hegemon.v011.current-binary-proof-verification.v2',
         'status': 'PASS_CURRENT_BINARY_BACKEND_PROOFS',
         'actual_proof_verification': True,
         'node_sha256': NODE_SHA,
         'artifact_manifest_sha256': ARTIFACT_SHA,
-        'cargo_lock_sha256': LOCK_SHA,
+        'cargo_lock_sha256': SOURCE_CONFIG_DATA['reviewed_runtime_deltas']['Cargo.lock']['after_sha256'],
         'network_manifest_sha256': SOURCE_CONFIG_DATA['current_network_manifest_sha256'],
         'offline_cli_source_sha256': SOURCE_CONFIG_DATA['reviewed_runtime_deltas']['node/src/bin/native_node.rs']['after_sha256'],
         'relation_digest': RELATION_DIGEST,
+        'source_relation_digest': SOURCE_RELATION_DIGEST,
         'fixture_manifest_sha256': FIXTURE_SHA,
         'cases_verified': 5,
         'cases': [{
@@ -83,10 +84,10 @@ class CurrentBinaryProofChecks(unittest.TestCase):
     def setUpClass(cls):
         cls.validator = staticmethod(CHECKER.validate_current_binary_proofs)
         # Validate the base before any negative test can pass for the wrong reason.
-        cls.validator(proof_checks(), NODE_SHA, ARTIFACT_SHA, RELATION_DIGEST, FIXTURE_SHA)
+        cls.validator(proof_checks(), NODE_SHA, ARTIFACT_SHA, RELATION_DIGEST, SOURCE_RELATION_DIGEST, FIXTURE_SHA)
 
     def validate(self, payload):
-        return self.validator(payload, NODE_SHA, ARTIFACT_SHA, RELATION_DIGEST, FIXTURE_SHA)
+        return self.validator(payload, NODE_SHA, ARTIFACT_SHA, RELATION_DIGEST, SOURCE_RELATION_DIGEST, FIXTURE_SHA)
 
     def reject(self, payload):
         with self.assertRaises(CHECKER.SuccessorError):
@@ -116,10 +117,10 @@ class CurrentBinaryProofChecks(unittest.TestCase):
                 self.reject(payload)
 
     def test_each_external_identity_binding_is_required(self):
-        for field in ('node_sha256', 'artifact_manifest_sha256', 'relation_digest', 'fixture_manifest_sha256', 'cargo_lock_sha256', 'network_manifest_sha256', 'offline_cli_source_sha256'):
+        for field in ('node_sha256', 'artifact_manifest_sha256', 'relation_digest', 'source_relation_digest', 'fixture_manifest_sha256', 'cargo_lock_sha256', 'network_manifest_sha256', 'offline_cli_source_sha256'):
             with self.subTest(field=field):
                 payload = proof_checks()
-                payload[field] = ('00' * 64) if field == 'relation_digest' else ('00' * 32)
+                payload[field] = ('00' * 64) if field in ('relation_digest', 'source_relation_digest') else ('00' * 32)
                 self.reject(payload)
 
     def test_source_and_h0_statuses_cannot_claim_proof_execution(self):
@@ -252,7 +253,26 @@ class RuntimePostimageChecks(unittest.TestCase):
         self.assertTrue(network_paths.issubset(CHECKER.CURRENT_RUNTIME_DELTAS))
 
     def test_a_reviewed_path_does_not_allow_an_arbitrary_postimage(self):
-        for relative in ('network/src/p2p.rs', 'network/src/peer_manager.rs', 'network/src/service.rs', 'protocol/versioning/src/lib.rs', 'node/src/native/node_impl.rs', 'node/src/native/mining.rs', 'node/src/native/mod.rs', 'node/src/native/service.rs', 'node/src/native/tests.rs', 'wallet/src/bin/private_spend.rs', 'wallet/src/poseidon2_v8_sync.rs', 'wallet/src/store.rs'):
+        for relative in (
+            'Cargo.lock',
+            'circuits/transaction/src/asset_policy_admin_v1.rs',
+            'circuits/transaction/src/asset_recovery_admin_v1.rs',
+            'circuits/transaction/src/asset_spend_v1.rs',
+            'circuits/transaction/src/lib.rs',
+            'circuits/transaction/src/private_spend.rs',
+            'network/src/p2p.rs',
+            'network/src/peer_manager.rs',
+            'network/src/service.rs',
+            'node/src/native/mining.rs',
+            'node/src/native/mod.rs',
+            'node/src/native/node_impl.rs',
+            'node/src/native/service.rs',
+            'node/src/native/tests.rs',
+            'protocol/versioning/src/lib.rs',
+            'wallet/src/bin/private_spend.rs',
+            'wallet/src/poseidon2_v8_sync.rs',
+            'wallet/src/store.rs',
+        ):
             with self.subTest(relative=relative):
                 before = (PREDECESSOR / relative).read_bytes()
                 after = (SOURCE_ROOT / relative).read_bytes()
@@ -328,7 +348,7 @@ def main():
     parser.add_argument('--source-root', type=Path, default=DEFAULT_ROOT)
     parser.add_argument('--source-config', type=Path)
     parser.add_argument('--predecessor-root', type=Path, default=DEFAULT_PREDECESSOR)
-    parser.add_argument('--fixture-manifest', type=Path, default=DEFAULT_ROOT / 'release-evidence/v0.11-current-proof-fixture/manifest.json')
+    parser.add_argument('--fixture-manifest', type=Path, default=DEFAULT_ROOT / 'release-evidence/v0.11-dependency-proof-fixture/manifest.json')
     parser.add_argument('--authority-only', action='store_true')
     args = parser.parse_args()
     global CHECKER, SOURCE_ROOT, SOURCE_CONFIG, SOURCE_CONFIG_DATA, PREDECESSOR, FIXTURE_MANIFEST, FIXTURE_SHA

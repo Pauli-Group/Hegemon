@@ -8,8 +8,8 @@
       "command": "cargo test --quiet --manifest-path scripts/hegemon_formal_core/Cargo.toml governance_",
       "status": "passed",
       "exit_code": 0,
-      "executed_at": "2026-11-14T16:16:26Z",
-      "policy_inputs_blake3": "98ecf3a9e9319fa2da6593defe1b3b20447047f86e3f7944e7c50cf93cf7ec20",
+      "executed_at": "2026-12-03T05:09:37Z",
+      "policy_inputs_blake3": "2c1119be5060da043a527680feb2d402b114530f46f1ebb2507188501e6ee63c",
       "report": {
         "passed": true,
         "test_filter": "governance_",

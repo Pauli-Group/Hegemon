@@ -24,18 +24,19 @@ class CurrentBinaryProofTests(unittest.TestCase):
         self.directory = Path(self.temp.name).resolve()
     def fixture(self):
         destination = self.directory / 'public'
-        shutil.copytree(ROOT / 'release-evidence/v0.11-current-proof-fixture', destination)
+        shutil.copytree(ROOT / 'release-evidence/v0.11-dependency-proof-fixture', destination)
         return destination / 'manifest.json'
     def test_real_public_fixture_and_current_source_inputs(self):
         m, files = policy.validate_fixture(self.fixture(), ROOT)
         self.assertEqual([r['name'] for r in m['cases']], list(policy.CASES))
+        self.assertNotEqual(m['relation_digest'], m['source_relation_digest'])
         self.assertEqual(sum(r[k]['bytes'] for r in m['cases'] for k in ('proof','statement')), 859845)
         self.assertEqual(len(m['source_inputs']), 41)
-        self.assertEqual(len(files), 53)
+        self.assertEqual(len(files), 54)
     def test_fixture_requires_exact_case_order_types_caps_and_public_boundary(self):
         p = self.fixture(); original = json.loads(p.read_text())
         mutations = []
-        for field, value in (('schema','wrong'),('relation_digest','ab'*64),('cargo_lock_sha256','aa'*32),('cases',original['cases'][::-1]),('cases',original['cases'][:-1]),('source_inputs',[])):
+        for field, value in (('schema','wrong'),('relation_digest','ab'*64),('source_relation_digest','ab'*64),('cargo_lock_sha256','aa'*32),('cases',original['cases'][::-1]),('cases',original['cases'][:-1]),('source_inputs',[])):
             changed = copy.deepcopy(original); changed[field] = value; mutations.append(changed)
         for key, value in (('bytes',True),('bytes',policy.PROOF_CAP+1),('path','../ordinary.proof'),('sha256','aa'*32)):
             changed = copy.deepcopy(original); changed['cases'][0]['proof'][key] = value; mutations.append(changed)
@@ -45,6 +46,36 @@ class CurrentBinaryProofTests(unittest.TestCase):
             with self.subTest(m=m):
                 p.write_text(json.dumps(m))
                 with self.assertRaises(policy.CheckError): policy.validate_fixture(p, ROOT)
+    def test_fixture_cannot_relabel_source_digest_in_both_evidence_files(self):
+        manifest_path = self.fixture()
+        original_manifest = json.loads(manifest_path.read_text())
+        receipt_path = manifest_path.parent / original_manifest['generation_receipt']['path']
+        original_receipt = json.loads(receipt_path.read_text())
+        for digest, reason in (
+            (original_manifest['relation_digest'], 'wire and source relation digests must be distinct'),
+            ('ab' * 64, 'current source relation/input hashes differ'),
+        ):
+            with self.subTest(digest=digest):
+                manifest = dict(original_manifest, source_relation_digest=digest)
+                receipt = dict(original_receipt, source_relation_digest=digest)
+                receipt_path.write_text(json.dumps(receipt))
+                manifest['generation_receipt'] = policy.file_row(receipt_path, receipt_path.name)
+                manifest_path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(policy.CheckError, reason):
+                    policy.validate_fixture(manifest_path, ROOT)
+
+    def test_generation_must_bind_the_current_test_source(self):
+        manifest_path = self.fixture()
+        manifest = json.loads(manifest_path.read_text())
+        receipt_path = manifest_path.parent / manifest['generation_receipt']['path']
+        receipt = json.loads(receipt_path.read_text())
+        receipt['test_source_sha256'] = 'ab' * 32
+        receipt_path.write_text(json.dumps(receipt))
+        manifest['generation_receipt'] = policy.file_row(receipt_path, receipt_path.name)
+        manifest_path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(policy.CheckError, 'generation test source changed'):
+            policy.validate_fixture(manifest_path, ROOT)
+
     def test_fixture_rejects_extra_file_and_modified_public_bytes(self):
         p = self.fixture(); extra = p.parent/'unlisted.key'; extra.write_bytes(b'not-a-real-key')
         with self.assertRaises(policy.CheckError): policy.validate_fixture(p, ROOT)
