@@ -246,6 +246,7 @@ class RuntimePostimageChecks(unittest.TestCase):
     def test_a_reviewed_path_does_not_allow_an_arbitrary_postimage(self):
         for relative in (
             'Cargo.lock',
+            'scripts/hegemon_formal_core/Cargo.lock',
             'circuits/transaction/src/private_spend.rs',
             'circuits/transaction/src/asset_spend_v1.rs',
             'circuits/transaction/src/asset_policy_admin_v1.rs',

@@ -279,9 +279,9 @@ PRIVATE_LAUNCH_SCOPE = "source-owned-current86-private-spend-launch"
 
 
 CURRENT_NEW_VERSION = '0.11.2'
-V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '6f7fc540228364210ab5ffd4dd4b12b2648fe3f1b3f4ba283f5b19858fe30bf6',
+V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '52b087f28bd036acf542dead1fab11d7537e595f7d3645ac08a9c463e4bba233',
  'release-evidence/v0.11-current-proof-fixture/manifest.json': '50a1c137b7d8d7d03181b7b9e1d353d98cfd26e708e178c75dd7925dff271a8c',
- 'release-evidence/v0.11-dependency-proof-fixture/manifest.json': '44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf',
+ 'release-evidence/v0.11-dependency-proof-fixture/manifest.json': 'ffdbdb1fb7cbea3114804a530182a3e8254c2bc831a9cc1934938dcec472dc77',
  'release-evidence/v0.11-predecessor/manifest.json': 'dbec7e35d7402e687c3a3aa19f70c45425a127a915c74185eb0054ed57aa76fc',
  'release-evidence/v0.11-public-chain-fixture/manifest.json': '16ce37d08a3bcfecca0f8dbe4c323f1f319d1da565ea5473d695a5c13c4676c0',
  'release-evidence/v0.11-public-chain-fixture/native-chain.sled.tar.gz': '6ea33e96e3279d992475f7f1434b2d5c6ca161575c52ab4b675203ba3466f2c1',
@@ -289,7 +289,7 @@ V011_AUTHORITY_SHA256 = {'config/v011-release-successor.json': '6f7fc54022836421
  'scripts/check_release_launcher_policy.py': '51700e93ac457574f262bff05f48e5e55fa328e37da30f665721a312de9d826e',
  'scripts/check_v011_current_binary_proofs.py': '42aac2ade5bd08983b05239fc3b82a8d69fc01be27d1a6e91784e0d74329e3a7',
  'scripts/check_v011_public_chain_replay.py': '29c6655f1d8ced3ffa5a042e3c66f0567fc0ef465eda70de473e7a35054159dc',
- 'scripts/check_v011_release_successor.py': '57fc47600c605512b00e9ca7cc7413fa1ca2d8e43d95adb226b633d610f9e603',
+ 'scripts/check_v011_release_successor.py': '0b0264a2c0da9cb5dcc618a3792182018189363d150647a4c279ca0819358bc7',
  'scripts/materialize_v011_predecessor.py': '0dc2b129332bf1276e5790a2db2682946e54f5af6b6850eaca50ca9e17b4dee5',
  'scripts/release_artifact_manifest.py': '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb',
  'scripts/security-audit.sh': '776b819fc7ad79715914257aeda140d1268e60cb548b455ecac31a030979c370'}

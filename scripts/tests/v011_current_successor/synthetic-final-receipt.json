@@ -14,7 +14,7 @@
     "walletd": "3333333333333333333333333333333333333333333333333333333333333333"
   },
   "authorization_kind": "reviewed_source_successor_ci",
-  "cargo_lock_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
+  "cargo_lock_sha256": "3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc",
   "cargo_metadata_unchanged": false,
   "changed_paths": [
     "Cargo.lock",
@@ -53,6 +53,7 @@
     "protocol/versioning/src/launch_candidate.rs",
     "protocol/versioning/src/lib.rs",
     "scripts/check_transaction_proof_successor_authorization.py",
+    "scripts/hegemon_formal_core/Cargo.lock",
     "scripts/hegemon_formal_core/src/lib.rs",
     "wallet/src/bin/private_spend.rs",
     "wallet/src/bin/wallet.rs",
@@ -68,7 +69,7 @@
   "current_binary_proof_verification": {
     "actual_proof_verification": true,
     "artifact_manifest_sha256": "d38b9c71675139ae547d69242f94d18d39fdb204064e8181df20e1e6a21ca380",
-    "cargo_lock_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
+    "cargo_lock_sha256": "3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc",
     "cases": [
       {
         "exit_code": 0,
@@ -109,7 +110,7 @@
         "proof": {
           "bytes": 171281,
           "path": "ordinary.proof",
-          "sha256": "791905db30518f4c9e1d78b8523d77b4cc516c64367bba3cb0c3b943f60017ac"
+          "sha256": "8c53d62c1627c536e946848e36ea95c1edf773929e35ed63e2a48f50b155f7cf"
         },
         "statement": {
           "bytes": 688,
@@ -157,7 +158,7 @@
         "proof": {
           "bytes": 171281,
           "path": "policy_create.proof",
-          "sha256": "abfcee21f2d7d611ee41bbc01a3fb14a0035739bf2ef0a9328ce96ff88b12bd4"
+          "sha256": "db4bc7f1b11c185efe5f49c60f34ee771080ddaf729875b30e6bc8e1a4491383"
         },
         "statement": {
           "bytes": 688,
@@ -205,7 +206,7 @@
         "proof": {
           "bytes": 171281,
           "path": "absolute_height.proof",
-          "sha256": "060e06d238a74b2bc24e3b0f3cd6377c1d5cccd9629fe53f25ebb8281ec42a3c"
+          "sha256": "8c9d5344989c66e3e010784484dd570192063c8848a19b3ab24ad91731bdbc2d"
         },
         "statement": {
           "bytes": 688,
@@ -253,7 +254,7 @@
         "proof": {
           "bytes": 171281,
           "path": "policy_hash_release.proof",
-          "sha256": "2bfd05a97db73f51e457ee9fb2f255279a2dcae02b1c30b2495f74a7b64bc31e"
+          "sha256": "de6754dfb78d6a05fbf9172e72cb44ee6f62e0c3d44f723a0edd610cfae8f856"
         },
         "statement": {
           "bytes": 688,
@@ -301,7 +302,7 @@
         "proof": {
           "bytes": 171281,
           "path": "htlc_release.proof",
-          "sha256": "fe0eaa25b1329bbc0d40896d4aae275e2a495b467befe697582cbdbde2457913"
+          "sha256": "905a97fdcb165438cf3571e33381f00fbca59110ee79cf43af716fc2e1dc4c70"
         },
         "statement": {
           "bytes": 688,
@@ -313,7 +314,7 @@
     ],
     "cases_verified": 5,
     "cryptographic_verification_only": true,
-    "fixture_manifest_sha256": "44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf",
+    "fixture_manifest_sha256": "ffdbdb1fb7cbea3114804a530182a3e8254c2bc831a9cc1934938dcec472dc77",
     "fresh_network_lifecycle_verified": false,
     "inputs_after": {
       "TEST_ONLY_SYNTHETIC_INPUT": {
@@ -335,7 +336,7 @@
     "public_cutover_authorized": false,
     "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
     "schema": "hegemon.v011.current-binary-proof-verification.v2",
-    "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
+    "source_relation_digest": "88a843da2f12b458634876aca92f1e4bc15f5d1319b75ac2667edbdfb3694b79feb773669b502efe0dfc8acac3d48b3c7705366a2ce8d0ebc2cd4d4e32615d53",
     "state_admission_verified": false,
     "status": "PASS_CURRENT_BINARY_BACKEND_PROOFS",
     "target_triple": "synthetic-unit-test",
@@ -488,7 +489,7 @@
   "public_cutover_authorized": false,
   "reviewed_runtime_deltas": {
     "Cargo.lock": {
-      "after_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
+      "after_sha256": "3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc",
       "before_sha256": "bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec"
     },
     "circuits/transaction/src/asset_policy_admin_v1.rs": {
@@ -631,6 +632,10 @@
       "after_sha256": "13b4e38045f80b6425db94300c1d245c6a03a1b6e35651799b5fa07ad5b81639",
       "before_sha256": "e01c8dfd9f8bd256c2b7de065986bf46b78d773e62017601a64937127ffba821"
     },
+    "scripts/hegemon_formal_core/Cargo.lock": {
+      "after_sha256": "6eab7a9e47e605f3a37a44d608ae36b6cb5c0ac3ad147659967caf05137f090f",
+      "before_sha256": "61aea8d4accd2e1858abb4c7e25c766628222233d3ad61613a0b21a6a23974a9"
+    },
     "scripts/hegemon_formal_core/src/lib.rs": {
       "after_sha256": "4987f1a5634898eae53bcc0103af21e48b775546884af84488399923b87773d3",
       "before_sha256": "33c1c47853fa7746d5f351db4e16b684590f2e6be568de6b9578e8fd9aa1bf1d"
@@ -674,8 +679,8 @@
   },
   "reviewed_source_additions": {
     "circuits/transaction/src/qualified_relation.rs": {
-      "bytes": 6407,
-      "sha256": "8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3"
+      "bytes": 9347,
+      "sha256": "ff3f6cf6878b1fb113cc162e338ce21ab8b0e9b3e16637cfa4dbf867c2d25b27"
     },
     "node/src/native/asset_recovery_profile/geometry_catalog.rs": {
       "bytes": 41029,
@@ -689,8 +694,8 @@
   "runtime_files_compared": 598,
   "runtime_inventory_sha256": "dfd71b6a265e954261ed209c2ad3c34c97285016557f0f003f7f17f39ff541d0",
   "schema": "hegemon.private-spend.release-authorization.v2",
-  "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
-  "source_successor_config_sha256": "6f7fc540228364210ab5ffd4dd4b12b2648fe3f1b3f4ba283f5b19858fe30bf6",
+  "source_relation_digest": "88a843da2f12b458634876aca92f1e4bc15f5d1319b75ac2667edbdfb3694b79feb773669b502efe0dfc8acac3d48b3c7705366a2ce8d0ebc2cd4d4e32615d53",
+  "source_successor_config_sha256": "52b087f28bd036acf542dead1fab11d7537e595f7d3645ac08a9c463e4bba233",
   "state_admission_verified": false,
   "status": "PASS_EXACT_SOURCE_CURRENT_BINARY_BACKEND_AND_H0",
   "target_triple": "synthetic-unit-test",
