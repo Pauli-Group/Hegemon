@@ -182,9 +182,10 @@ audit-root lists invalidate reuse. Every registered theorem's actual proof-body
 closure is audited, rejecting missing bodies, unsafe/partial dependencies and
 nonstandard axioms, including sorry/native-decide-generated axioms.
 
-Weekly/manual cold main runs use a separate 14400-second verification deadline
-and 270-minute job cap, recompiling the entire project graph and serially
-replaying project modules with the pinned `leanchecker`. Compilation and kernel
+Weekly/manual cold main runs use a separate 20100-second verification deadline
+and 360-minute job cap. They recompile the entire project graph, audit all
+registered theorem bodies, and replay every project module with the pinned
+`leanchecker`, using at most two independent checker processes. Compilation and kernel
 replay each have a 360-second per-module limit; theorem-body audits retain their
 180-second limit. Every phase remains bounded by the aggregate deadline. This uses the same
 Lean kernel, not an independent verifier. External libraries remain explicit

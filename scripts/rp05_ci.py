@@ -8,6 +8,7 @@ module with the pinned toolchain's leanchecker (same kernel, not external verifi
 """
 from __future__ import annotations
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from threading import Event
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -248,6 +250,35 @@ def prepare(cache, cold):
     print(json.dumps({'policy':'no-record audit until compiler inputs available', **data}))
 
 
+def replay_project(checker, order, env, deadline):
+    # Each invocation checks the target's own declarations against read-only
+    # imported objects, so two invocations may run independently. Keep the
+    # concurrency small and preserve every per-module/aggregate time limit.
+    stop = Event()
+
+    def replay_shard(modules):
+        completed = 0
+        try:
+            for module in modules:
+                if stop.is_set():
+                    break
+                run([checker, module], env, deadline, 360)
+                completed += 1
+                if completed % 100 == 0:
+                    print(f'RP05 kernel replay shard: {completed}/{len(modules)}', flush=True)
+        except BaseException:
+            stop.set()
+            raise
+        return completed
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(replay_shard, order[i::2]) for i in range(2)]
+        replayed = sum(future.result() for future in futures)
+    if replayed != len(order):
+        raise RuntimeError('incomplete project kernel replay')
+    return replayed
+
+
 def compile_audit(cache, cold, seconds):
     deadline = time.monotonic()+seconds
     m, graph, order = source_guard()
@@ -296,16 +327,19 @@ def compile_audit(cache, cold, seconds):
         state[module] = {'key':key, 'parts':object_parts(target)}
         state_path.write_text(json.dumps(state,sort_keys=True))
         built += 1
+    print(f'RP05 compilation complete: {built} built, {reused} reused', flush=True)
     audit = cache/'BodyAudit.lean'
     audit.write_text(BODY_AUDIT)
     for module, theorem in audit_roots(m):
         run([lean,'-j1','-M4000','--run',str(audit),module,theorem],env,deadline,180)
+    print(f'RP05 body audits complete: {len(audit_roots(m))}', flush=True)
+    replayed = 0
     if cold:
         checker = str(Path(lean).with_name('leanchecker'))
         if not Path(checker).is_file():
             raise RuntimeError('pinned toolchain leanchecker unavailable; kernel replay not verified')
-        for module in order:
-            run([checker,module],env,deadline,360)
+        replayed = replay_project(checker, order, env, deadline)
+        print(f'RP05 kernel replay complete: {replayed}', flush=True)
     # Fail closed on source or compiler/library mutation during compilation/auditing.
     manifest_after, graph_after, order_after = source_guard()
     if graph_key(inputs,m,graph,order) != graph_key(inputs,manifest_after,graph_after,order_after):
@@ -320,7 +354,7 @@ def compile_audit(cache, cold, seconds):
               'compiled':built,'reused':reused,'base_public_roots':4,'actual_public_root_body_audits':4,
               'supplemental_modules':len(m['supplemental_roots']),
               'supplemental_theorem_body_audits':len(audit_roots(m))-4,
-              'kernel_replayed_project_modules':len(order) if cold else 0,
+              'kernel_replayed_project_modules':replayed,
               'external_libraries':'pinned cached inputs; not independently replayed',
               'production_authority':False,'seconds':round(seconds-(deadline-time.monotonic()),2)}
     (cache.parent/'result.json').write_text(json.dumps(result,indent=2))

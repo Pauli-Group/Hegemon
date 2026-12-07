@@ -645,51 +645,16 @@ private theorem exact_canonical : program.nonlinearExecutable.Canonical true := 
   apply (checkExpressionProgram_eq_true _ _).mp
   decide
 
+-- Prove the index bound once rather than reducing list membership in every case.
+private theorem rootIndex_lt (check : LocalCheck) : rootIndex check < 446 := by
+  cases check <;> simp only [rootIndex] <;> omega
+
 private theorem root_member (check : LocalCheck) :
     rootFor check ∈ exactNonlinearRoots := by
-  cases check with
-  | activityBoolean a =>
-      fin_cases a <;> decide
-  | modeBoolean a =>
-      fin_cases a <;> decide
-  | modeOneHot =>
-      decide
-  | t1 =>
-      decide
-  | t2 =>
-      decide
-  | t3 a =>
-      fin_cases a <;> decide
-  | t4 =>
-      decide
-  | t5 =>
-      decide
-  | approvalInputOne =>
-      decide
-  | approvalOutputZero =>
-      decide
-  | nextCount =>
-      decide
-  | membershipBoolean a =>
-      fin_cases a <;> decide
-  | membershipOneHot =>
-      decide
-  | membershipFresh a =>
-      fin_cases a <;> decide
-  | nextBitmap a =>
-      fin_cases a <;> decide
-  | fullTag a b =>
-      fin_cases a <;> fin_cases b <;> decide
-  | policyDigestBridge a =>
-      fin_cases a <;> decide
-  | inputAuthorization a =>
-      fin_cases a <;> decide
-  | finalIntent a =>
-      fin_cases a <;> decide
-  | outputAuthorization =>
-      decide
-  | secondaryInput =>
-      decide
+  have enoughRoots : 446 ≤ exactNonlinearRoots.length := by decide
+  have bound := Nat.lt_of_lt_of_le (rootIndex_lt check) enoughRoots
+  simp only [rootFor, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem bound, Option.getD_some]
+  exact List.getElem_mem bound
 
 private theorem realizes_check (check : LocalCheck) :
     Realizes exactNonlinearExpressions (rootFor check) (localCheckTerm check) := by

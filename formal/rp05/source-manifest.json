@@ -6778,7 +6778,7 @@
     },
     {
       "module": "SmzaRp05LocalCertificate",
-      "sha256": "dc8be07805a8b47ddb0830b05eed9163ce9187a6f395ac542efc3dcd2cfb6940",
+      "sha256": "53c0254c82ad854823e586d93c73ddb4c9d558e3b29cf869581123756386a642",
       "source": ".agent/prod-closure-2026-09-19/relation/SmzaRp05LocalCertificate.lean",
       "staged": "generated/Sources/SmzaRp05LocalCertificate.lean"
     },
@@ -6814,7 +6814,7 @@
     },
     {
       "module": "SmzaRp05MerkleFrameInstance",
-      "sha256": "81d88f3fe26b192b2bbeeef56ddf02acea598a3fe65b3ce97b4efa3b0c6c84b6",
+      "sha256": "251c048c5899f3b5698f73f95cf28b41b38661ace8271336de677c87eebb7c7f",
       "source": ".agent/prod-closure-2026-09-19/supply/SmzaRp05MerkleFrameInstance.lean",
       "staged": "generated/Sources/SmzaRp05MerkleFrameInstance.lean"
     },
@@ -6922,31 +6922,31 @@
     },
     {
       "module": "SmzaRp05NullifierRootChunk03",
-      "sha256": "e8a4b2f15d6759c56e09147bc0a91a54f7340e1e691045ef1ee0c125df395c6c",
+      "sha256": "dd138a39e8ba66174c5ca20c36a4335ccb4f4569b9bd98fb32cbddca19d07d2b",
       "source": ".agent/prod-closure-2026-09-19/relation/rp05-nullifier-export/SmzaRp05NullifierRootChunk03.lean",
       "staged": "generated/Sources/SmzaRp05NullifierRootChunk03.lean"
     },
     {
       "module": "SmzaRp05NullifierRootChunk04",
-      "sha256": "c7c204acf34cbea93357dc5e6ffd2b9b808296d36b9fa64e757cc30ead0b2e41",
+      "sha256": "1168b80dcf03d5f153f006d398c7c6787c28ddeb108707d191ffc68218f2bb45",
       "source": ".agent/prod-closure-2026-09-19/relation/rp05-nullifier-export/SmzaRp05NullifierRootChunk04.lean",
       "staged": "generated/Sources/SmzaRp05NullifierRootChunk04.lean"
     },
     {
       "module": "SmzaRp05NullifierRootChunk05",
-      "sha256": "0c24d59cda97512cccf0ba200c9a09a67836a9320cfe2d958ddbd5ae1ec0c63f",
+      "sha256": "ae9be2f9f6267025542550425b11f13e4bd56eaf93315823a2e6546f791fcc8e",
       "source": ".agent/prod-closure-2026-09-19/relation/rp05-nullifier-export/SmzaRp05NullifierRootChunk05.lean",
       "staged": "generated/Sources/SmzaRp05NullifierRootChunk05.lean"
     },
     {
       "module": "SmzaRp05NullifierRootChunk06",
-      "sha256": "6b64ee35afb532978399197ba4475e3a6ce970a02b22a707bde2bb35be1e8257",
+      "sha256": "fba866a79e08d90839bc4c1d1a0b65e7383331289fb19ed3382da0bd41b573c8",
       "source": ".agent/prod-closure-2026-09-19/relation/rp05-nullifier-export/SmzaRp05NullifierRootChunk06.lean",
       "staged": "generated/Sources/SmzaRp05NullifierRootChunk06.lean"
     },
     {
       "module": "SmzaRp05NullifierRootChunk07",
-      "sha256": "62086d76cab47ef100621612373cd1d1ac5864e47db721998293cd7b4762bfbb",
+      "sha256": "cfbe4539f2cd8461f95092b17fb77cfbb3fd4436f7d2a9ddf75e2b9075a62565",
       "source": ".agent/prod-closure-2026-09-19/relation/rp05-nullifier-export/SmzaRp05NullifierRootChunk07.lean",
       "staged": "generated/Sources/SmzaRp05NullifierRootChunk07.lean"
     },
