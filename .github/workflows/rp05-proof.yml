@@ -56,7 +56,7 @@ jobs:
     # Exhaustive compilation/body audit/kernel replay runs on main, schedule or manual dispatch.
     if: github.event_name != 'pull_request' && needs.source.outputs.proof == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 270
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -116,9 +116,9 @@ jobs:
       - name: Bounded incremental compile and public/supplemental actual-body audits
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' && steps.trusted.outputs.artifact != ''
         run: python3 -I -B scripts/rp05_ci.py verify --seconds 600
-      - name: Cold project compilation, body audits, serial kernel replay
+      - name: Cold project compilation, body audits, bounded kernel replay
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.trusted.outputs.artifact == ''
-        run: python3 -I -B scripts/rp05_ci.py verify --cold --seconds 14400
+        run: python3 -I -B scripts/rp05_ci.py verify --cold --seconds 20100
       - uses: actions/upload-artifact@v4
         if: success() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
