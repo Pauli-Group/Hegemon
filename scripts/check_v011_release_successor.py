@@ -303,51 +303,51 @@ def validate_replay(replay, node_sha, artifact_sha):
 CURRENT_NEW_VERSION = '0.11.2'
 CURRENT_SCOPE = 'exact_current_source_current_binary_backend_and_h0'
 CURRENT_SOURCE_KIND = 'reviewed_source_successor_ci'
-CURRENT_CONFIG_SHA256 = '6f7fc540228364210ab5ffd4dd4b12b2648fe3f1b3f4ba283f5b19858fe30bf6'
+CURRENT_CONFIG_SHA256 = '52b087f28bd036acf542dead1fab11d7537e595f7d3645ac08a9c463e4bba233'
 CURRENT_RUNNER_SHA256 = '42aac2ade5bd08983b05239fc3b82a8d69fc01be27d1a6e91784e0d74329e3a7'
-CURRENT_FIXTURE_SHA256 = '44cbdb3318beefa78f1a2842f56570518d1bed016215e8599fb415284e7425bf'
+CURRENT_FIXTURE_SHA256 = 'ffdbdb1fb7cbea3114804a530182a3e8254c2bc831a9cc1934938dcec472dc77'
 CURRENT_FIXTURE = 'release-evidence/v0.11-dependency-proof-fixture/manifest.json'
 CURRENT_NETWORK_MANIFEST_SHA256 = '386f21b8d9b474fce096c0691ec7d625f292e9aadf0cd5f06fb4088442ec6754'
 CURRENT_ARTIFACT_HELPER_SHA256 = '0f41da8be0536335978ed42d2f93f930b2c9ee078f3ecbeb6293e44ce20c42cb'
 CURRENT_LAUNCHER_POLICY_SHA256 = '51700e93ac457574f262bff05f48e5e55fa328e37da30f665721a312de9d826e'
-CURRENT_CARGO_LOCK_SHA256 = 'fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d'
+CURRENT_CARGO_LOCK_SHA256 = '3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc'
 CURRENT_PROOF_CASES = [{'name': 'ordinary',
   'proof': {'bytes': 171281,
             'path': 'ordinary.proof',
-            'sha256': '791905db30518f4c9e1d78b8523d77b4cc516c64367bba3cb0c3b943f60017ac'},
+            'sha256': '8c53d62c1627c536e946848e36ea95c1edf773929e35ed63e2a48f50b155f7cf'},
   'statement': {'bytes': 688,
                 'path': 'ordinary.statement',
                 'sha256': '07bf3c7ae29cfa21b2654731835e34af244c370e069e6ef1896cde1c8094de80'}},
  {'name': 'policy_create',
   'proof': {'bytes': 171281,
             'path': 'policy_create.proof',
-            'sha256': 'abfcee21f2d7d611ee41bbc01a3fb14a0035739bf2ef0a9328ce96ff88b12bd4'},
+            'sha256': 'db4bc7f1b11c185efe5f49c60f34ee771080ddaf729875b30e6bc8e1a4491383'},
   'statement': {'bytes': 688,
                 'path': 'policy_create.statement',
                 'sha256': 'cae926d92fc29f4308c9140e218b2e19f78757423cb73489f81a090074f9a3f5'}},
  {'name': 'absolute_height',
   'proof': {'bytes': 171281,
             'path': 'absolute_height.proof',
-            'sha256': '060e06d238a74b2bc24e3b0f3cd6377c1d5cccd9629fe53f25ebb8281ec42a3c'},
+            'sha256': '8c9d5344989c66e3e010784484dd570192063c8848a19b3ab24ad91731bdbc2d'},
   'statement': {'bytes': 688,
                 'path': 'absolute_height.statement',
                 'sha256': '66bbd965bf5c9a55c97cd9783dc327fa4c075484e2db22af7ab31cd2d5bc13b0'}},
  {'name': 'policy_hash_release',
   'proof': {'bytes': 171281,
             'path': 'policy_hash_release.proof',
-            'sha256': '2bfd05a97db73f51e457ee9fb2f255279a2dcae02b1c30b2495f74a7b64bc31e'},
+            'sha256': 'de6754dfb78d6a05fbf9172e72cb44ee6f62e0c3d44f723a0edd610cfae8f856'},
   'statement': {'bytes': 688,
                 'path': 'policy_hash_release.statement',
                 'sha256': 'd28560ebe0a98fc6cd028bb8e630b4c5af3ba1aa79f814d744aa6a8beb57b06c'}},
  {'name': 'htlc_release',
   'proof': {'bytes': 171281,
             'path': 'htlc_release.proof',
-            'sha256': 'fe0eaa25b1329bbc0d40896d4aae275e2a495b467befe697582cbdbde2457913'},
+            'sha256': '905a97fdcb165438cf3571e33381f00fbca59110ee79cf43af716fc2e1dc4c70'},
   'statement': {'bytes': 688,
                 'path': 'htlc_release.statement',
                 'sha256': 'c6267fdc99026543872cacf34f9ba52670c34c0523d95a60da49e4c8e1f6ba29'}}]
 CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec',
-                'fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d'],
+                '3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc'],
  'circuits/transaction/src/asset_policy_admin_v1.rs': ['a2175e1b8b5ee103fd06d35e86393e55da484500fda9f110857ecb19d30b8965',
                                                         '6ce1f4722ec91db3c50edabb1abcc730a8d84b8773367817468682d69bf7d229'],
  'circuits/transaction/src/asset_recovery_chacha_v1.rs': ['523246cbd6a5440eddb5d62a09877bee29adac45fd7f01f8e996cfa9b386c284',
@@ -418,6 +418,8 @@ CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92
                                     '727071dde4afffb5c1c1e0b76ca9383889aaa7a4723e0c673f1bbded155f89aa'],
  'scripts/check_transaction_proof_successor_authorization.py': ['e01c8dfd9f8bd256c2b7de065986bf46b78d773e62017601a64937127ffba821',
                                                                 '13b4e38045f80b6425db94300c1d245c6a03a1b6e35651799b5fa07ad5b81639'],
+ 'scripts/hegemon_formal_core/Cargo.lock': ['61aea8d4accd2e1858abb4c7e25c766628222233d3ad61613a0b21a6a23974a9',
+                                         '6eab7a9e47e605f3a37a44d608ae36b6cb5c0ac3ad147659967caf05137f090f'],
  'scripts/hegemon_formal_core/src/lib.rs': ['33c1c47853fa7746d5f351db4e16b684590f2e6be568de6b9578e8fd9aa1bf1d',
                                             '4987f1a5634898eae53bcc0103af21e48b775546884af84488399923b87773d3'],
  'wallet/src/bin/private_spend.rs': ['f4fe101db48d477025437fae9e9eba93cba9c4c2dd197f71afe495760ab8bd5f',
@@ -438,7 +440,7 @@ CURRENT_RUNTIME_DELTAS = {'Cargo.lock': ['bae447660a12610766620cb7e2afacb6b0ad92
                                  'd01dc7029703d08a404b87fd297cae3813708737e6c8a9838ee17d94436f72e3'],
  'wallet/src/store.rs': ['9d80022194d56ef287732bb4839f07dbc56a742e533927bf8f30b0b048aa3ed3',
                          'cc8785a6f1eac90dff9139c215e6cd6963ea4b63922e3f2efd7b948e371f411f']}
-CURRENT_SOURCE_ADDITIONS = {'circuits/transaction/src/qualified_relation.rs': {'bytes': 6407, 'sha256': '8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3'},
+CURRENT_SOURCE_ADDITIONS = {'circuits/transaction/src/qualified_relation.rs': {'bytes': 9347, 'sha256': 'ff3f6cf6878b1fb113cc162e338ce21ab8b0e9b3e16637cfa4dbf867c2d25b27'},
  'node/src/native/asset_recovery_profile/geometry_catalog.rs': {'bytes': 41029,
                                                                 'sha256': '31175e46be0807ee25880070780417e0a6e26e6ba613a57ed5254449dec7ea6f'},
  'wallet/src/private_spend_balance.rs': {'bytes': 10268,

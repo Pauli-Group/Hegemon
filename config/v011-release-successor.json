@@ -65,6 +65,14 @@
       "source": "registry+https://github.com/rust-lang/crates.io-index"
     },
     {
+      "after_checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+      "after_version": "1.0.157",
+      "before_checksum": "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+      "before_version": "1.0.150",
+      "name": "serde_json",
+      "source": "registry+https://github.com/rust-lang/crates.io-index"
+    },
+    {
       "after_checksum": "ce3335fa71841cda333a58d7615b03901380ecf09d59b3296d21f8bbac0dde4e",
       "after_version": "1.53.3",
       "before_checksum": "8fc7f01b389ac15039e4dc9531aa973a135d7a4135281b12d7c1bc79fd57fffe",
@@ -219,7 +227,7 @@
   },
   "reviewed_runtime_deltas": {
     "Cargo.lock": {
-      "after_sha256": "fc900ced76092a293ca7cfc1e1e3f7962c67df2de95ab7974c28fd353508c48d",
+      "after_sha256": "3e5268de82d2f7aa9e052c8ab175d5e86de341eaca2a61f5cc67c569cc25f7dc",
       "before_sha256": "bae447660a12610766620cb7e2afacb6b0ad92a3370dd5f15db18e12e753b7ec"
     },
     "circuits/transaction/src/asset_policy_admin_v1.rs": {
@@ -362,6 +370,10 @@
       "after_sha256": "13b4e38045f80b6425db94300c1d245c6a03a1b6e35651799b5fa07ad5b81639",
       "before_sha256": "e01c8dfd9f8bd256c2b7de065986bf46b78d773e62017601a64937127ffba821"
     },
+    "scripts/hegemon_formal_core/Cargo.lock": {
+      "after_sha256": "6eab7a9e47e605f3a37a44d608ae36b6cb5c0ac3ad147659967caf05137f090f",
+      "before_sha256": "61aea8d4accd2e1858abb4c7e25c766628222233d3ad61613a0b21a6a23974a9"
+    },
     "scripts/hegemon_formal_core/src/lib.rs": {
       "after_sha256": "4987f1a5634898eae53bcc0103af21e48b775546884af84488399923b87773d3",
       "before_sha256": "33c1c47853fa7746d5f351db4e16b684590f2e6be568de6b9578e8fd9aa1bf1d"
@@ -405,8 +417,8 @@
   },
   "reviewed_source_additions": {
     "circuits/transaction/src/qualified_relation.rs": {
-      "bytes": 6407,
-      "sha256": "8ba23d645fc78dee6f8c13849b7d63e70983fcf5e70d72bf5150470cc56c24e3"
+      "bytes": 9347,
+      "sha256": "ff3f6cf6878b1fb113cc162e338ce21ab8b0e9b3e16637cfa4dbf867c2d25b27"
     },
     "node/src/native/asset_recovery_profile/geometry_catalog.rs": {
       "bytes": 41029,
@@ -419,7 +431,7 @@
   },
   "schema": "hegemon.release.exact-source-successor.v2",
   "scope": "Exact reviewed current source, final artifact cryptographic backend verification and isolated H0 only. The immutable predecessor G8 and PR205 evidence remain historical, conditional evidence. This is not current-network full lifecycle or deployment authority.",
-  "source_relation_digest": "d2f50d7d2ad08ee157cc7a0dfdd5d4ec585b5b4ee4cda4936f3e8145dd8bc5a49f5fb85350671dce0e20266f7a49bd5228f44c569fa3ceb67bde6cb035667a94",
+  "source_relation_digest": "88a843da2f12b458634876aca92f1e4bc15f5d1319b75ac2667edbdfb3694b79feb773669b502efe0dfc8acac3d48b3c7705366a2ce8d0ebc2cd4d4e32615d53",
   "unchanged_cargo_manifests": [
     "node/Cargo.toml",
     "wallet/Cargo.toml",
