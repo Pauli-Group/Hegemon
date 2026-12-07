@@ -399,3 +399,55 @@ fn work_sampling_covers_clipped_dyadic_windows_and_binds_each_tip() {
         visit_challenges(&Network::DEVELOPMENT, [0; 32], 1, [0; 48], |_, _| Ok(()));
     assert_eq!(empty, Err(SamplingError::EmptyHistory));
 }
+
+#[test]
+fn lean_interval_vectors_match_compressed_native_work() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        bits: u32,
+        height: u64,
+        times: Vec<u32>,
+        after: u32,
+        first_bits: u32,
+        last_bits: u32,
+        work: alloc::string::String,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../formal/asert/fixtures/flyclient-v1.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let anchor = AsertAnchor {
+            height: 1,
+            parent_timestamp_ms: 0,
+            pow_bits: case.bits,
+        };
+        let value = num_bigint::BigUint::parse_bytes(case.work.as_bytes(), 10)
+            .unwrap()
+            .to_bytes_be();
+        let mut work = [0; 48];
+        work[48 - value.len()..].copy_from_slice(&value);
+        let span = Interval {
+            before: Boundary {
+                height: case.height,
+                second: case.times[0],
+            },
+            after: Boundary {
+                height: case.height + case.times.len() as u64,
+                second: case.after,
+            },
+            first_second: case.times.get(1).copied().unwrap_or(case.after),
+            first_bits: case.first_bits,
+            last_bits: case.last_bits,
+            work,
+        };
+        let witness = interval_witness(&case.times).unwrap();
+        verify_interval(anchor, &span, &witness).unwrap();
+        let mut altered = span;
+        altered.work[47] ^= 1;
+        assert_eq!(
+            verify_interval(anchor, &altered, &witness),
+            Err(IntervalError::Work)
+        );
+    }
+}

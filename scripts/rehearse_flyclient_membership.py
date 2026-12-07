@@ -87,7 +87,8 @@ def run():
         height, buried = 16, 3
         tip = wait_for_hash(rpc2, height, nodes)
         subject = wait_for_hash(rpc2, buried, nodes)
-        assert tip == rpc(rpc1, "chain_getBlockHash", height)
+        if tip != rpc(rpc1, "chain_getBlockHash", height):
+            raise RuntimeError("the independently validating nodes disagree on the tip")
         proofs = []
         for name, source in [("rpc", ["--rpc", f"http://127.0.0.1:{rpc1}"]),
                              ("peer", ["--peer", f"127.0.0.1:{peer1}"])]:

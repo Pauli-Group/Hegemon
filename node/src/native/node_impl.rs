@@ -8043,6 +8043,7 @@ impl NativeNode {
         let persist_result: sled::transaction::TransactionResult<(), std::convert::Infallible> =
             (&self.block_tree, &self.meta_tree).transaction(|(block_tree, meta_tree)| {
                 block_tree.insert(meta.hash.to_vec(), block_record.clone())?;
+                super::nipopow::index_header(meta_tree, meta)?;
                 meta_tree.insert(verified_key.clone(), verified_digest.to_vec())?;
                 meta_tree.insert(fork_key.clone(), fork_value.clone())?;
                 Ok(())
@@ -11568,6 +11569,7 @@ impl NativeNode {
                         match (commit_kind, stored) {
                             (NativeAtomicCommitKind::TipExtensionBatchCommit, None) => {
                                 block_tree.insert(delta.meta.hash.to_vec(), delta.encoded.clone())?;
+                                super::nipopow::index_header(meta_tree, &delta.meta)?;
                             }
                             (
                                 NativeAtomicCommitKind::CanonicalSuffixReorgCommit,
@@ -12329,6 +12331,7 @@ impl NativeNode {
                     "native mined block commit manifest",
                 )?;
                 block_tree.insert(meta.hash.to_vec(), block_record.clone())?;
+                super::nipopow::index_header(meta_tree, meta)?;
                 height_tree.insert(height_key.to_vec(), meta.hash.to_vec())?;
                 meta_tree.insert(META_BEST_KEY.to_vec(), best_record.clone())?;
                 meta_tree.insert(

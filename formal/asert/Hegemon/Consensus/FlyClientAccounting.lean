@@ -1,4 +1,5 @@
 import Hegemon.Consensus.FlyClientHistory
+import Hegemon.Consensus.FlyClient
 
 /-! Accounting for a fixed commitment in the binding-hash abstraction.
 A missing opening supplies a claimed weight and passes no coordinates.
@@ -11,6 +12,45 @@ namespace Hegemon.Consensus.FlyClient.Accounting
 open Hegemon.Consensus.FlyClient.History
 
 set_option exponentiation.threshold 2048
+
+/-- Positive-denominator work from a canonical compact target always fits
+in 257 bits, using a deliberately loose upper bound. -/
+theorem native_work_bound (bits w : Nat) (ok : nativeWork bits = some w) :
+    w ≤ 2^256 := by
+  unfold nativeWork at ok
+  cases h : Asert.compactTarget bits with
+  | none => simp [h] at ok
+  | some t =>
+    simp [h] at ok
+    rw [← ok]
+    exact Nat.div_le_self _ _
+
+/-- Even at the native u64 height limit, adding every leaf's work fits the
+unsigned 48-byte accumulator. This covers variable targets and all forks. -/
+theorem native_sum_fits (works : List Nat) (height : works.length ≤ 2^64)
+    (valid : ∀ w ∈ works, ∃ bits, nativeWork bits = some w) :
+    works.sum < 2^384 := by
+  have bound (xs : List Nat) (each : ∀ w ∈ xs, ∃ bits, nativeWork bits = some w) :
+      xs.sum ≤ xs.length * 2^256 := by
+    induction xs with
+    | nil => simp
+    | cons w tail ih =>
+      obtain ⟨bits,hw⟩ := each w (by simp)
+      have head := native_work_bound bits w hw
+      have rest := ih (fun v hv => each v (by simp [hv]))
+      simp only [List.sum_cons, List.length_cons, Nat.succ_mul]
+      omega
+  calc
+    _ ≤ _ := bound works valid
+    _ ≤ 2^64 * 2^256 := Nat.mul_le_mul_right _ height
+    _ < 2^384 := by decide
+
+/-- Actual windows are clipped to the finite work domain. This preserves
+both sides of the cover guarantee, including at the start of history. -/
+theorem clipped_dyadic_cover (total s : Nat) (pos : 0 < s) (existsTail : s ≤ total) :
+    ∃ j, s ≤ min total (2^j) ∧ min total (2^j) ≤ 2*s := by
+  obtain ⟨j,lo,hi⟩ := dyadic_cover s pos
+  exact ⟨j, Nat.le_min.mpr ⟨existsTail, lo⟩, Nat.le_trans (Nat.min_le_right _ _) hi⟩
 
 inductive Claim where
   | unavailable (claimed : Nat)

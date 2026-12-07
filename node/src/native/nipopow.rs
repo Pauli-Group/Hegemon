@@ -11,36 +11,69 @@ struct ExportRequest {
     tip_hash: Option<String>,
 }
 
-fn frontier(meta: &NativeBlockMeta) -> Result<Frontier> {
-    let height = meta
+pub(super) fn index_key(hash: &Hash32) -> Vec<u8> {
+    [b"flyclient-header-v1\0".as_slice(), hash].concat()
+}
+
+/// The compact by-hash row is committed alongside the validated block record.
+/// It can be rebuilt from that record. It has no fork-choice authority.
+pub(super) fn index_header<E>(
+    index: &sled::transaction::TransactionalTree,
+    meta: &NativeBlockMeta,
+) -> sled::transaction::ConflictableTransactionResult<(), E> {
+    if consensus_light_client::flyclient_active(&meta.chain_id, meta.height) {
+        let mut record = pow_header_from_meta(meta).encode();
+        record.extend_from_slice(&meta.flyclient_peaks);
+        index.insert(index_key(&meta.hash), record)?;
+    }
+    Ok(())
+}
+
+struct IndexedHeader {
+    header: PowHeaderV2,
+    peaks: Frontier,
+}
+
+fn decode_index(header: PowHeaderV2, bytes: &[u8], expected: &Hash32) -> Result<IndexedHeader> {
+    let network = &Network::DEVELOPMENT;
+    let height = header
         .height
         .checked_sub(1)
         .context("genesis has no preceding FlyClient history")?;
-    Frontier::from_bytes(&Network::DEVELOPMENT, height, &meta.flyclient_peaks)
-        .map_err(|e| anyhow!("invalid stored FlyClient frontier: {e:?}"))
+    let peaks = Frontier::from_bytes(network, height, bytes)
+        .map_err(|e| anyhow!("invalid stored FlyClient frontier: {e:?}"))?;
+    if header.chain_id != network.chain_id
+        || header.pow_hash() != *expected
+        || peaks.root(network) != header.header_mmr_root
+    {
+        return Err(anyhow!(
+            "FlyClient index differs from the hash-pinned header"
+        ));
+    }
+    Ok(IndexedHeader { header, peaks })
 }
 
 // All children of the trees completed by block B can be recovered by replaying
 // one append into B's own peaks. Looking up B by hash works on retained forks.
-fn stored_children(meta: &NativeBlockMeta, tree: &Summary) -> Result<(Summary, Summary)> {
-    let header = pow_header_from_meta(meta);
+fn stored_children(row: &IndexedHeader, tree: &Summary) -> Result<(Summary, Summary)> {
+    let header = &row.header;
     let second = consensus_light_client::bitcoin80_validate_timestamp_for_rules(
         &header.rules_hash,
         header.timestamp_ms,
     )
     .map_err(|e| anyhow!("invalid stored header time: {e:?}"))?;
     let block = Point {
-        height: meta.height,
+        height: header.height,
         second,
-        hash: meta.hash,
+        hash: tree.last.hash,
     };
     let mut result = None;
-    frontier(meta)?
+    row.peaks
         .append(
             &Network::DEVELOPMENT,
             block,
-            meta.parent_hash,
-            meta.pow_bits,
+            header.parent_hash,
+            header.pow_bits,
             |parent, left, right| {
                 if parent == tree {
                     result = Some((*left, *right));
@@ -88,7 +121,19 @@ fn prove(node: &NativeNode, request: Request) -> Result<Membership> {
         .try_lock()
         .ok_or_else(|| anyhow!("FlyClient exporter busy"))?;
     let mut remaining = 128usize * 1024 * 1024;
-    let mut load = |hash: &Hash32| -> Result<NativeBlockMeta> {
+    let mut load = |hash: &Hash32| -> Result<IndexedHeader> {
+        if let Some(bytes) = node.meta_tree.get(index_key(hash))? {
+            // A V2 SCALE header has fixed scalar and array fields.
+            if bytes.len() > 1024 + consensus_light_client::flyclient::history::MAX_PEAK_BYTES {
+                return Err(anyhow!("oversized FlyClient index row"));
+            }
+            let mut rest = bytes.as_ref();
+            let header = PowHeaderV2::decode(&mut rest)
+                .map_err(|_| anyhow!("invalid FlyClient header index"))?;
+            return decode_index(header, rest, hash);
+        }
+        // Databases written before the compact index still contain the same
+        // validated header and peaks in the immutable by-hash block record.
         let bytes = node
             .block_tree
             .get(hash)?
@@ -96,10 +141,10 @@ fn prove(node: &NativeNode, request: Request) -> Result<Membership> {
         remaining = remaining
             .checked_sub(bytes.len())
             .context("FlyClient storage read budget exceeded")?;
-        decode_block_meta_by_hash(&bytes, hash)
+        let meta = decode_block_meta_by_hash(&bytes, hash)?;
+        decode_index(pow_header_from_meta(&meta), &meta.flyclient_peaks, hash)
     };
-    let tip = load(&tip_hash)?;
-    let peaks = frontier(&tip)?;
+    let IndexedHeader { header: tip, peaks } = load(&tip_hash)?;
     let mut read_error = None;
     let opened = peaks.open(request.height, |tree| {
         match load(&tree.last.hash).and_then(|end| stored_children(&end, tree)) {
@@ -115,10 +160,10 @@ fn prove(node: &NativeNode, request: Request) -> Result<Membership> {
     }
     let (leaf, siblings) =
         opened.map_err(|e| anyhow!("cannot open requested height in pinned tip: {e:?}"))?;
-    let subject = load(&leaf.last.hash)?;
+    let subject = load(&leaf.last.hash)?.header;
     let proof = Membership {
-        tip: pow_header_from_meta(&tip),
-        subject: pow_header_from_meta(&subject),
+        tip,
+        subject,
         previous: leaf.before,
         frontier: peaks,
         siblings,
@@ -128,7 +173,7 @@ fn prove(node: &NativeNode, request: Request) -> Result<Membership> {
             &network,
             tip_hash,
             request.height,
-            subject.hash,
+            leaf.last.hash,
             1,
             native_admission_time_ms(),
         )

@@ -149,6 +149,22 @@ fn check_reorg_and_restart() {
         )
         .is_err());
     }
+    let key = nipopow::index_key(&tip);
+    let stored = a
+        .meta_tree
+        .remove(&key)
+        .unwrap()
+        .expect("canonical header index");
+    assert_eq!(export(&a, 2, None), result);
+    a.meta_tree.insert(&key, &[0u8; 1]).unwrap();
+    assert!(
+        dispatch_rpc_method(&a, "hegemon_exportNiPoPoW", json!([{"subjectHeight":2}])).is_err()
+    );
+    a.meta_tree.insert(&key, stored).unwrap();
+    assert!(a
+        .meta_tree
+        .contains_key(nipopow::index_key(&side.hash))
+        .unwrap());
     drop(a);
     let reopened = NativeNode::open(cfg).unwrap();
     assert_eq!(export(&reopened, 2, None), result);

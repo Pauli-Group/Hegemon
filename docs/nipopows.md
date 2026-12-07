@@ -33,7 +33,7 @@ target/release/hegemon-nipopow verify --subject-height 3 --subject "$subject" \
 
 ## Verification and resource use
 
-The read-only RPC `hegemon_exportNiPoPoW` accepts one object with `subjectHeight` and optional `tipHash`. Omitting the hash pins the node’s best tip at request start. The subject must be mined and precede the tip. Retained side branches remain addressable by hash. Native peers on this Development network can request the same bytes over its encrypted transport. Use `hegemon-nipopow fetch --peer 127.0.0.1:30333 --tip "$trusted_tip" --subject-height 3 peer.proof`. The 48-byte request on protocol `HGFC` begins with `HGFLYR01` and carries the tip hash and little-endian subject height. A peer can return `HGFLYN01` if it cannot serve an opening. Requests share one export slot and a 128 MiB stored-record read budget. A chain containing sufficiently large block bodies can exhaust that budget.
+The read-only RPC `hegemon_exportNiPoPoW` accepts one object with `subjectHeight` and optional `tipHash`. Omitting the hash pins the node’s best tip at request start. The subject must be mined and precede the tip. Retained side branches remain addressable by hash. Native peers on this Development network can request the same bytes over its encrypted transport. Use `hegemon-nipopow fetch --peer 127.0.0.1:30333 --tip "$trusted_tip" --subject-height 3 peer.proof`. The 48-byte request on protocol `HGFC` begins with `HGFLYR01` and carries the tip hash and little-endian subject height. A peer can return `HGFLYN01` if it cannot serve an opening. Requests share one export slot. Mining and import write a compact header index in the same storage transaction as each block. An opening reads at most 65 small, hash-addressed rows regardless of transaction-body size. An older Development database can fall back to full records with a 128 MiB read budget.
 
 A proof begins with `HGFLYC01`, then two fixed-width SCALE headers, the subject’s preceding point, the tip frontier and the subject’s siblings in bottom-up order. Each summary occupies 180 bytes. The number of peaks is the population count of tip height minus one. Each sibling combines two equally sized, adjacent, aligned intervals. The decoder bounds the envelope at 25,088 bytes and checks the exact array lengths before allocating. The verifier reconstructs native work coordinates and both header commitments. Header authentication still leaves transaction execution to full nodes. A shielded wallet still obtains ciphertexts, checks its scan coverage, trial-decrypts each relevant leaf and obtains current spent-state data.
 
@@ -42,6 +42,7 @@ bash scripts/check_flyclient_formal.sh
 cargo test --release --locked -p consensus-light-client --lib flyclient::tests -- --nocapture
 cargo check --release --locked -p consensus-light-client --no-default-features
 cargo test --release --locked -p hegemon-node --lib flyclient_
+python3 scripts/rehearse_flyclient_membership.py
 ```
 
 In the deterministic header benchmark, a subject at height 37 opened under histories of 4,096, 8,192 and 16,384 genuinely mined headers using 3,841, 4,021 and 4,201 bytes, respectively. Opening the subtree required 12, 13 and 14 child lookups. These measurements describe one membership opening under a supplied tip.

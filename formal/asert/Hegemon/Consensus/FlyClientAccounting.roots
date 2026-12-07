@@ -1,3 +1,6 @@
+Hegemon.Consensus.FlyClient.Accounting.native_work_bound
+Hegemon.Consensus.FlyClient.Accounting.native_sum_fits
+Hegemon.Consensus.FlyClient.Accounting.clipped_dyadic_cover
 Hegemon.Consensus.FlyClient.Accounting.passing_mass_le_paid
 Hegemon.Consensus.FlyClient.Accounting.fixed_candidate_bound
 Hegemon.Consensus.FlyClient.Accounting.attempts_bound

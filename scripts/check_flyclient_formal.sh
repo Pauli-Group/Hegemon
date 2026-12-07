@@ -26,3 +26,5 @@ for row in rows:
 print(f"{Path(sys.argv[2]).stem}: checked {len(roots)} theorem roots")
 PY
 done
+lean --run Hegemon/Consensus/GenerateFlyClientVectors.lean > "$out/vectors.json"
+cmp fixtures/flyclient-v1.json "$out/vectors.json"
