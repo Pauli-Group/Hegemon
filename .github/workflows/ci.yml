@@ -96,6 +96,10 @@ jobs:
         run: bash scripts/check_formal_core.sh lean
       - name: ASERT standalone arithmetic and activation model
         run: bash scripts/check_asert_formal.sh --lean-only
+      - name: FlyClient ASERT feasibility and work sampling bounds
+        run: |
+          bash scripts/check_flyclient_formal.sh
+          cargo test --locked -p consensus-light-client --lib flyclient::tests
 
   formal-core-vectors:
     runs-on: ubuntu-latest
