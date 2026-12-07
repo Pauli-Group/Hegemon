@@ -9,15 +9,16 @@ We currently rely on:
 - **ML-DSA-65** (Dilithium3 profile) for miner rig identities, pool controller signatures, and block announcements.
 - **SLH-DSA** (SPHINCS+-SHA2-128f) for long-lived trust roots and protocol-release artifact signing.
 - **ML-KEM-1024** (Kyber) for encryption and key agreement on miner <-> pool control channels.
-- **Poseidon2-384** inside the STARK AIR for commitments/nullifiers/Merkle hashing (48-byte digests), plus SHA-256/BLAKE3 externally for protocol hashes and identifiers.
+- **Poseidon2 over Goldilocks** in the transaction circuits. The width-16 candidate uses seven field elements per digest (56 bytes). The older width-12 instance uses six (48 bytes). External protocol hashes and identifiers also use SHA-256/BLAKE3.
 
 Commissioning requirements:
 
 1. **Parameter validation brief** – Hand vendors `DESIGN.md §1` plus `crypto/README.md` (if updated) and request:
    - Side-channel considerations for deterministic RNG wrappers used in `crypto::ml_dsa`/`ml_kem`, with explicit coverage of rack-level miners that share chassis power/temperature envelopes.
    - State-of-the-art lattice reduction cost estimates for ML-DSA-65 and ML-KEM-1024 under BKZ 2.0 and dual attacks with quantum sieving assumptions, highlighting replay risk if pool identities are rotated slowly.
-   - Hash/collision resistance assessments for Poseidon2 parameters/constants and the 48-byte commitment/nullifier/Merkle encodings used across circuits and pallets (see `circuits/transaction-core/src/poseidon2_constants.rs` and `circuits/transaction-core/src/hashing_pq.rs`).
-   - Degree-annihilation and skipping-class analysis for the exact Hegemon Poseidon2 tuple (`Goldilocks`, width `12`, rate/capacity `6/6`, `x^7`, `8` full rounds, `22` partial rounds), explicitly covering CICO-k, preimage, collision, sponge-mode, and SmallWood transcript/XOF adaptations. Use [docs/crypto/poseidon2_degree_annihilation_cryptanalysis.md](crypto/poseidon2_degree_annihilation_cryptanalysis.md) and its generated JSON report as the local baseline, not as external acceptance.
+   - Assess the width-16 permutation, the seven-element left-feed-forward compression (`COMPFF01`), and the framed sponge (`SPONGEV1`) separately. Use the exact Goldilocks instance with rate/capacity `8/8`, exponent `7`, `8` full and `22` partial rounds. Trace the relevant commitment, nullifier, Merkle and transcript claims to their call sites. [Width-16 implementation](../circuits/transaction-core/src/poseidon2_width16.rs)
+   - Cover the applicability of degree-annihilation, skipping-class and resultant techniques to the concrete modes. Distinguish a permutation CICO result from a preimage or collision under the protocol’s framing, output projection, compression feed-forward and input domains.
+   - For retained width-12 consumers, commission a separate degree-annihilation and skipping-class review of the Goldilocks instance with rate/capacity `6/6`, exponent `7`, `8` full and `22` partial rounds. Cover CICO-k, preimage and collision resistance, the 48-byte commitment, nullifier and Merkle encodings, and the sponge and SmallWood transcript/XOF uses. Supply the historical local study as baseline evidence. [Width-12 constants](../circuits/transaction-core/src/poseidon2_constants.rs) · [Width-12 hash implementation](../circuits/transaction-core/src/hashing_pq.rs) · [Historical study](crypto/poseidon2_degree_annihilation_cryptanalysis.md)
 2. **Deliverables** – Require a written report with:
    - Attack models and concrete security estimates (bits) for each primitive plus explicit call-outs on miner impersonation or pool takeover implications.
    - Annotated diff suggestions mapped to function names (e.g., `crypto::hashes::poseidon::permutation`).
@@ -29,6 +30,16 @@ Commissioning requirements:
    - New Poseidon/Poseidon2 algebraic cryptanalysis appears, including degree-annihilation, skipping-class, CICO-k, or sponge-mode adaptations.
    - NIST publishes errata or usage guidance affecting FIPS 203/204/205 or SP 800-227 KEM handling.
    - Annually, even without code changes, to capture new cryptanalytic results relevant to mining pools.
+
+### Width-16 degree-annihilation evidence correction
+
+The `eprint_2026_1254` entry in the release-pinned parameter manifest refers to a local study of width **12**, rate/capacity **6/6**, and six output elements. Its statement about full rounds applies only within that study’s scope. The retained study provides **no exact-instance degree-annihilation assessment** of the width-16 permutation, its compression, or its sponge. Both instances use the same exponent and round counts. [Parameter manifest](../config/poseidon2-width16-v1.json) · [Historical study](crypto/poseidon2_degree_annihilation_cryptanalysis.md)
+
+The [corrected Rust diagnostic snapshot](crypto/smallwood_poseidon2_v8_smz9_source_security_report_current.json) reports `exact_instance_unassessed` for the degree-annihilation screen and marks it as width-12 evidence only, not independent review of width 16. This supersedes the attribution in the historical manifest and archived diagnostic entry `eprint-2026-1254-degree-annihilation-local-screen`. The [archived diagnostic](crypto/smallwood_poseidon2_v8_smz9_source_security_report.json) is retained byte-for-byte at its [release-pinned path](../config/smallwood-v8-poseidon2-profile-manifest.json). The corrected snapshot is a review document, not release authorization. Independent review of the width-16 permutation and both modes is still open.
+
+An internal campaign ran October 6–26, 2026 against the repaired native width-16 compressor. Its primary target was domain `4` with all seven `COMPFF01` output elements. The campaign freeze `e76a2266` and the reviewed main revision `cbbfc27e` have identical permutation and compression-mode digests. Their 128-vector fixture also has the same SHA-256, `1cefa5e37c1ebd865559b49388502f77cd6e9671976e51f012c32452b66cb4a5`. The wave-502 ledger recorded 405 bounded diagnostics and zero accepted attacks on that full target. The campaign’s final note was wave 505. These internal results supply source-matched evidence for the compressor. A whole-hash Dixon assessment and a quantitative security bound remain open. [October 6 repair, commit `7f5f7f1ca5`](../METHODS.md#compression-feed-forward-migration) · [128-vector fixture](../testdata/formal_core_vectors/poseidon2_v8_compff01_primitives.json)
+
+See the [December 7 Dixon review (PDF)](crypto/Hegemon-Poseidon2-Dixon-Review-2026-12-07.pdf) for how the paper’s findings compare with Hegemon’s exact modes and the limits of the October evidence.
 
 ## 2. Third-party audit scopes
 
