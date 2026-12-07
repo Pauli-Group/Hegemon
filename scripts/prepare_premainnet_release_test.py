@@ -30,6 +30,18 @@ class PreparationWorkflowTests(unittest.TestCase):
             (ROOT / ".github/workflows/prepare-premainnet-release.yml").read_text(),
         )
 
+    def test_preparation_updates_only_the_apple_silicon_runner(self) -> None:
+        old = "  build-macos-arm:\n    runs-on: macos-14\n"
+        new = "  build-macos-arm:\n    runs-on: macos-15\n"
+        self.assertEqual(self.release.count(old), 1)
+        self.assertEqual(self.workflow.count(new), 1)
+        self.assertNotIn(old, self.workflow)
+        self.assertIn("  build-macos-intel:\n    runs-on: macos-15-intel\n", self.workflow)
+        self.assertEqual(preparation.adapt_arm_runner(self.release), self.release.replace(old, new, 1))
+        for invalid in (old, new.replace("macos-15", "self-hosted"), new.replace("macos-15", "macos-15-intel")):
+            with self.subTest(runner=invalid), self.assertRaises(ValueError):
+                preparation.verify_preparation(self.release, self.workflow.replace(new, invalid, 1))
+
     def test_pr_scope_defers_only_exhaustive_formal_steps(self) -> None:
         security = self.workflow.split("  security-gates:\n", 1)[1].split("\n  app-no-ssh-e2e:\n", 1)[0]
         for mode in ("checker", "policy"):
