@@ -58,6 +58,24 @@ class CiTests(unittest.TestCase):
                 ci.run(command, {}, 700, 360)
             kill_group.assert_called_once_with(4321, ci.signal.SIGKILL)
             self.assertEqual(proc.wait.call_args_list, [call(timeout=360), call()])
+    def test_kernel_replay_runs_every_module_with_original_per_module_cap(self):
+        order = ['Base', 'Public', 'Helper', 'Other', 'Endpoint']
+        with patch.object(ci, 'run') as run:
+            self.assertEqual(ci.replay_project('checker', order, {}, 1000), len(order))
+            run.assert_has_calls(
+                [call(['checker', module], {}, 1000, 360) for module in order],
+                any_order=True)
+            self.assertEqual(run.call_count, len(order))
+
+    def test_failed_kernel_replay_cannot_report_success(self):
+        order = ['A', 'B', 'C', 'D']
+        def fail_one(command, env, deadline, limit):
+            if command[-1] == 'B':
+                raise ci.subprocess.TimeoutExpired(command, limit)
+        with patch.object(ci, 'run', side_effect=fail_one):
+            with self.assertRaises(ci.subprocess.TimeoutExpired):
+                ci.replay_project('checker', order, {}, 1000)
+
     def test_source_guard_needs_no_lean(self):
         with patch.object(ci.package,'lake_environment',side_effect=AssertionError('Lean invoked')):
             _,graph,order=ci.source_guard()
