@@ -8,6 +8,24 @@ use crate::{ProofAuthorityClass, TxProofBackend, VersionBinding};
 
 pub use crate::launch_candidate_identity::*;
 
+/// An omitted marker leaves historical manifest bytes unchanged; explicit null
+/// is not an alternate spelling of omission.
+pub fn deserialize_genesis_message_sha256<'de, D>(input: D) -> Result<Option<alloc::string::String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <alloc::string::String as serde::Deserialize>::deserialize(input).map(Some)
+}
+
+/// The marker is an optional, canonical SHA-256 commitment for mainnet only.
+pub fn valid_genesis_message_sha256(profile_is_mainnet: bool, value: Option<&str>) -> bool {
+    value.is_none_or(|value| {
+        profile_is_mainnet && value.len() == 64
+            && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchProofKind {
     Rp06,

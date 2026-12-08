@@ -88,6 +88,22 @@ class NativeIdentityTests(unittest.TestCase):
             self.assertEqual(policy.identity_network_profile(value), profile)
         self.assertNotEqual(identity()["manifest_digest"], identity("mainnet")["manifest_digest"])
 
+    def test_mainnet_genesis_message_is_canonical_and_digest_bound(self):
+        value = identity("mainnet")
+        encoded = manifest("mainnet")
+        encoded["genesis_message_sha256"] = hashlib.sha256("Au nom de la liberté".encode()).hexdigest()
+        with self.assertRaises(policy.Rejected):
+            policy.network_manifest_check(encoded, value)
+        body = json.dumps(encoded, separators=(",", ":"), ensure_ascii=False).encode()
+        value["manifest_digest"] = hashlib.sha512(
+            b"hegemon.native.network-manifest.sha512.v1\0" + body).hexdigest()
+        policy.network_manifest_check(encoded, value)
+        for invalid in (None, "", encoded["genesis_message_sha256"].upper()):
+            with self.assertRaises(policy.Rejected):
+                policy.network_manifest_check(dict(encoded, genesis_message_sha256=invalid), value)
+        with self.assertRaises(policy.Rejected):
+            policy.network_manifest_check(dict(encoded, profile="pre-mainnet"), identity())
+
     def test_bounded_historical_identity_keeps_its_original_class(self):
         value = identity("mainnet", ongoing=False)
         policy.identity_check(value)

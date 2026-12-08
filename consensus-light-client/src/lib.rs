@@ -9,7 +9,9 @@ use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use core::cmp::Ordering;
 
+mod asert;
 mod bitcoin_pow;
+pub use asert::{asert_next_bits, asert_next_bits_from_genesis, AsertAnchor};
 mod v3;
 pub use bitcoin_pow::{
     bitcoin80_coinbase_prefix, bitcoin80_hash_header, bitcoin80_header, bitcoin80_validate_compact,
@@ -128,6 +130,9 @@ pub enum LightClientError {
     ProofInputMismatch,
     ProofSystemMismatch,
     ReceiptJournalMismatch,
+    InvalidAsertParameters,
+    InvalidAsertAnchor,
+    AsertArithmeticOverflow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]

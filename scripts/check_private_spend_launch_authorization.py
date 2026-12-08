@@ -1980,6 +1980,15 @@ def release_binding_check(binding, identity):
 def network_manifest_check(manifest, identity):
     identity_check(identity)
     manifest_keys = ("schema", "profile", "genesis_timestamp_ms", "pow_bits", "rules_hash", "launch_reference_rules_hash", "funding_address", "funding_subsidy_numerator", "funding_subsidy_denominator")
+    if isinstance(manifest, dict) and "genesis_message_sha256" in manifest:
+        require(identity_network_profile(identity) == "mainnet"
+                and identity.get("schema") == ONGOING_IDENTITY_SCHEMA,
+                "genesis message commitment is limited to new mainnet manifests")
+        marker = manifest["genesis_message_sha256"]
+        require(isinstance(marker, str) and len(marker) == 64
+                and all(c in "0123456789abcdef" for c in marker),
+                "invalid genesis_message_sha256")
+        manifest_keys += ("genesis_message_sha256",)
     exact_keys(manifest, manifest_keys, "native network manifest")
     require(manifest["schema"] == "hegemon.native.network-manifest.v1" and
             manifest["profile"] == identity_network_profile(identity),
