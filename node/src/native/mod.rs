@@ -4788,7 +4788,7 @@ mod rp06_verifier;
 pub use network_profile::{NativeNetworkIdentity, NativeNetworkManifest, NativeNetworkProfile};
 #[cfg(test)]
 mod asert_tests;
-#[cfg(all(test, feature = "mainnet-launch-rehearsal"))]
+#[cfg(test)]
 mod mainnet_launch_tests;
 mod pow;
 mod public_admission;

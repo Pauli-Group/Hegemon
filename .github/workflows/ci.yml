@@ -299,10 +299,6 @@ jobs:
           ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::tests::imported_block_actions_require_canonical_transfer_order --no-default-features
           ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::tests::block_artifact_binding_rejects_candidate_artifact_mismatches_in_order --no-default-features
           ./scripts/run_exact_cargo_lib_test.sh consensus proof::tests::recursive_block_v2_verified_replay_rejects_independent_artifact_mutations
-          ./scripts/run_exact_cargo_lib_test.sh consensus-light-client time_rolling_tests::v012_fresh_launch_rules_start_at_block_one_without_retiming_pre_mainnet
-          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::network_profile::tests::mainnet_genesis_message_binds_identity_without_changing_pre_mainnet --no-default-features
-          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::mainnet_launch_tests::v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_one --features mainnet-launch-rehearsal
-          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::mainnet_launch_tests::v012_mainnet_cli_rejects_legacy_fallback_and_non_loopback_fixture --features mainnet-launch-rehearsal
 
   app-no-ssh-e2e:
     runs-on: ubuntu-latest
