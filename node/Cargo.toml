@@ -53,7 +53,11 @@ base64 = "0.22"
 codec = { workspace = true }
 
 [features]
+mainnet-launch-rehearsal = ["consensus-light-client/mainnet-launch-rehearsal"]
 default = []
+# Isolated legacy development-chain activation at height 20; never pre-mainnet.
+asert-rehearsal = ["consensus-light-client/asert-rehearsal"]
+combined-upgrade-rehearsal = ["consensus-light-client/combined-upgrade-rehearsal"]
 hx512-working-proof = [
     "transaction_circuit/hx512-working-proof-runner",
     "wallet/hx512-working-proof",
@@ -62,6 +66,8 @@ poseidon2-v8-retained-test-support = ["wallet/poseidon2-v8-retained-test-support
 # Explicit, isolated Development-profile candidate verification. This does not
 # add launch authority to the production source registry.
 development-candidate = []
+# Disposable mining and wallet restoration rehearsal on a Development chain.
+solo-payout-rehearsal = ["development-candidate", "wallet/rpc-client", "wallet/private-spend-dev-artifacts"]
 
 [dev-dependencies]
 blake2 = "0.10"

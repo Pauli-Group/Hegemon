@@ -567,7 +567,7 @@ fn validate_retained_carrier_process_request(
         || config.mine
         || config.mine_threads != 1
         || config.bootstrap_mining_authoring
-        || config.miner_address.is_some()
+        || config.has_miner_payout()
         || config.pow_bits != 0x207f_ffff
         || !(1..=4).contains(&config.max_peers)
     {
@@ -3581,12 +3581,14 @@ mod tests {
             rpc_methods: "unsafe".to_owned(),
             rpc_external: false,
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             seeds: Vec::new(),
             max_peers: 0,
             mine: false,
             mine_threads: 1,
             bootstrap_mining_authoring: false,
             miner_address: None,
+            solo_payout_schedule: None,
             pow_bits: 0x207f_ffff,
         }
     }

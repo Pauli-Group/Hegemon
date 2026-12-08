@@ -1462,6 +1462,7 @@ mod tests {
             funding_address: Some(recipient),
             funding_subsidy_numerator: 1,
             funding_subsidy_denominator: 5,
+            genesis_message_sha256: None,
             development_candidate: Some(DevelopmentCandidateManifest {
                 assets: None,
                 recovery: None,

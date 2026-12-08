@@ -1,0 +1,31 @@
+name: Mainnet genesis rehearsal
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-genesis-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libclang-dev
+      - name: Setup Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae
+        with:
+          shared-key: mainnet-genesis-rehearsal
+      - name: Verify loopback rehearsal without granting production authority
+        run: |
+          ./scripts/run_exact_cargo_lib_test.sh consensus-light-client time_rolling_tests::v012_fresh_launch_rules_start_at_block_one_without_retiming_pre_mainnet
+          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::network_profile::tests::mainnet_genesis_message_binds_identity_without_changing_pre_mainnet --no-default-features
+          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::mainnet_launch_tests::v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_one --features mainnet-launch-rehearsal
+          ./scripts/run_exact_cargo_lib_test.sh hegemon-node native::mainnet_launch_tests::v012_mainnet_cli_rejects_legacy_fallback_and_non_loopback_fixture --features mainnet-launch-rehearsal

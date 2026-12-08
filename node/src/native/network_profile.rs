@@ -51,6 +51,7 @@ pub(crate) fn development_candidate_manifest(
         ),
         funding_subsidy_numerator: 1,
         funding_subsidy_denominator: 5,
+        genesis_message_sha256: None,
         development_candidate: Some(DevelopmentCandidateManifest {
             assets: None,
             recovery: None,
@@ -129,6 +130,13 @@ pub struct NativeNetworkManifest {
     /// Subsidy-only allocation; fees remain with the miner.
     pub funding_subsidy_numerator: u64,
     pub funding_subsidy_denominator: u64,
+    /// Lowercase SHA-256 of the published UTF-8 launch message, on mainnet only.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "protocol_versioning::launch_candidate::deserialize_genesis_message_sha256"
+    )]
+    pub genesis_message_sha256: Option<String>,
     /// Development-only candidate source interval and verification budget.
     /// Omitted from ordinary manifests and never grants production authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -382,6 +390,7 @@ impl NativeNetworkIdentity {
             funding_address: None,
             funding_subsidy_numerator: 0,
             funding_subsidy_denominator: 1,
+            genesis_message_sha256: None,
             development_candidate: None,
         })
         .expect("compiled development manifest is valid")
@@ -396,13 +405,27 @@ impl NativeNetworkIdentity {
                 "legacy network identity cannot be redefined by a manifest"
             ));
         }
-        if manifest.rules_hash != hex32(&HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE) {
+        let fresh_rules = manifest.rules_hash == hex32(&consensus_light_client::MAINNET_LAUNCH_RULES_HASH);
+        if fresh_rules && (manifest.profile != NativeNetworkProfile::Mainnet
+            || manifest.genesis_message_sha256.is_none()
+            || manifest.genesis_timestamp_ms < consensus_light_client::ASERT_TARGET_SPACING_MS
+            || manifest.genesis_timestamp_ms % 1000 != 0)
+        {
+            return Err(anyhow!("fresh mainnet rules require a mainnet marker and whole-second genesis timestamp"));
+        }
+        if !fresh_rules && manifest.rules_hash != hex32(&HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE) {
             return Err(anyhow!(
                 "network manifest rules_hash does not match compiled consensus rules"
             ));
         }
         if manifest.launch_reference_rules_hash != hex32(&compiled_launch_reference_rules_hash()) {
             return Err(anyhow!("network manifest launch_reference_rules_hash does not match compiled launch admission rules"));
+        }
+        if !protocol_versioning::launch_candidate::valid_genesis_message_sha256(
+            manifest.profile == NativeNetworkProfile::Mainnet,
+            manifest.genesis_message_sha256.as_deref(),
+        ) {
+            return Err(anyhow!("genesis_message_sha256 must be 64 lowercase hex digits on mainnet only"));
         }
         if manifest.genesis_timestamp_ms == 0 {
             return Err(anyhow!(
@@ -678,6 +701,7 @@ mod tests {
             ),
             funding_subsidy_numerator: 1,
             funding_subsidy_denominator: 5,
+            genesis_message_sha256: None,
             development_candidate: None,
         }
     }
@@ -696,12 +720,14 @@ mod tests {
             rpc_methods: "safe".into(),
             rpc_external: false,
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             seeds: Vec::new(),
             max_peers: 0,
             mine: false,
             mine_threads: 1,
             bootstrap_mining_authoring: true,
             miner_address: None,
+            solo_payout_schedule: None,
         }
     }
 
@@ -1029,6 +1055,7 @@ mod tests {
         std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let make_cli = |development_candidate| NativeCli {
             print_crypto_profile: false,
+            solo_payout_schedule: None,
             network: Some(NativeNetworkProfile::Development),
             network_manifest: Some(manifest_path.clone()),
             development_candidate,
@@ -1045,6 +1072,7 @@ mod tests {
             rpc_external: false,
             rpc_methods: "safe".into(),
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             port: 30333,
             listen_addr: Some("127.0.0.1:0".into()),
             name: Some("development-candidate-test".into()),
@@ -1141,6 +1169,43 @@ mod tests {
         let second = genesis_meta_for_network(0x207f_ffff, &main).unwrap();
         assert_ne!(first.hash, second.hash);
         assert_eq!(first.chain_id, left.chain_id());
+    }
+
+    #[test]
+    fn mainnet_genesis_message_binds_identity_without_changing_pre_mainnet() {
+        use sha2::{Digest, Sha256};
+        let mut main = manifest(NativeNetworkProfile::Mainnet, 0x21);
+        let old = NativeNetworkIdentity::from_manifest(main.clone()).unwrap();
+        let phrase = "Au nom de la liberté";
+        let digest = hex::encode(Sha256::digest(phrase.as_bytes()));
+        assert_eq!(digest, "6e0e9a10bf240fcaced1a58c33d7a00a8a5a72ee36de4dc88bc88372e772730a");
+        main.genesis_message_sha256 = Some(digest.clone());
+        let new = NativeNetworkIdentity::from_manifest(main.clone()).unwrap();
+        let pretty = serde_json::to_vec_pretty(&main).unwrap();
+        assert_eq!(new.chain_id(), NativeNetworkIdentity::from_manifest(
+            serde_json::from_slice(&pretty).unwrap(),
+        ).unwrap().chain_id());
+        assert_ne!(old.chain_id(), new.chain_id());
+        assert_ne!(old.manifest_digest(), new.manifest_digest());
+        assert_ne!(
+            genesis_meta_for_network(main.pow_bits, &old).unwrap().hash,
+            genesis_meta_for_network(main.pow_bits, &new).unwrap().hash,
+        );
+        main.genesis_message_sha256 = Some(hex::encode(Sha256::digest(format!("{phrase}\n"))));
+        assert_ne!(new.chain_id(), NativeNetworkIdentity::from_manifest(main.clone()).unwrap().chain_id());
+        main.genesis_message_sha256 = Some(digest.to_uppercase());
+        assert!(NativeNetworkIdentity::from_manifest(main).is_err());
+
+        let bytes = include_bytes!("../../../config/testnet/0.11/network-manifest.json");
+        let frozen: NativeNetworkManifest = serde_json::from_slice(bytes).unwrap();
+        assert!(serde_json::to_value(&frozen).unwrap().get("genesis_message_sha256").is_none());
+        let pre = NativeNetworkIdentity::from_manifest(frozen.clone()).unwrap();
+        assert_eq!(hex::encode(pre.chain_id()), "7b7b0899d5444ffd92c38b38188e9ce4f891913ca7cca854fdcae0aa22ca1b49");
+        assert_eq!(hex::encode(genesis_meta_for_network(frozen.pow_bits, &pre).unwrap().hash),
+            "d9a8cfc158790b0251c7493d7261da771f7d57be63bce750ba8c1af5d92a9ad3");
+        let mut wrong = frozen;
+        wrong.genesis_message_sha256 = Some(digest);
+        assert!(NativeNetworkIdentity::from_manifest(wrong).is_err());
     }
 
     #[test]
@@ -1261,12 +1326,14 @@ mod action_scope_tests {
             rpc_methods: "safe".into(),
             rpc_external: false,
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             seeds: Vec::new(),
             max_peers: 0,
             mine: false,
             mine_threads: 1,
             bootstrap_mining_authoring: true,
             miner_address: None,
+            solo_payout_schedule: None,
             pow_bits: NATIVE_DEV_POW_BITS,
         };
         config.network = NativeNetworkIdentity::development();

@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
+
 use codec::{Decode, DecodeWithMemLimit, DecodeWithMemTracking, Encode};
 use hegemon_hash384::{blake2b_384_domain_hash, domains};
 use protocol_shielded_pool::{
@@ -34,7 +36,8 @@ use transaction_circuit::{
     hashing_pq::ciphertext_hash_bytes,
     smallwood_poseidon2_v8_coinbase::{
         poseidon2_v8_default_note_nodes, poseidon2_v8_note_commitment,
-        poseidon2_v8_note_tree_compress, poseidon2_v8_words_from_canonical_bytes,
+        poseidon2_v8_note_tree_compress, poseidon2_v8_single_key_authorization_digest,
+        poseidon2_v8_words_from_canonical_bytes,
     },
     smallwood_poseidon2_v8_frontend::{
         SmallwoodPoseidon2V8SourceRelationFactory, SmallwoodPoseidon2V8VerifierRelationFactory,
@@ -253,6 +256,47 @@ pub struct Poseidon2V8OwnedNoteView {
     pub spent: bool,
     pub created_height: u64,
     pub created_block_hash: [u8; 32],
+}
+
+impl Poseidon2V8OwnedNoteView {
+    /// Resolve the authority from the opening and original block height, which
+    /// are already in the encrypted mirror and survive maturity and restart.
+    pub fn spending_keys<'a>(
+        &self,
+        root: &'a DerivedKeys,
+        chain_id: [u8; 32],
+    ) -> Result<Cow<'a, DerivedKeys>, WalletError> {
+        self.spending_authority(root, chain_id)
+            .map(|(owner, _)| owner)
+    }
+
+    /// The second result is the common circuit's legacy_ordinary selector.
+    /// Reward notes embed SINGLE directly. Imported private native fee change
+    /// in the same mirror embeds ordinary_owner(SINGLE) instead.
+    pub fn spending_authority<'a>(
+        &self,
+        root: &'a DerivedKeys,
+        chain_id: [u8; 32],
+    ) -> Result<(Cow<'a, DerivedKeys>, bool), WalletError> {
+        if let Some(authority) = recipient_authority(self.opening, root, self.diversifier_index)? {
+            if opening_has_owner(self.opening, authority) {
+                return Ok((Cow::Borrowed(root), true));
+            }
+            let ordinary = transaction_circuit::private_spend::ordinary_owner(authority)
+                .map_err(|_| WalletError::InvalidState("invalid native ordinary owner"))?;
+            if opening_has_owner(self.opening, ordinary) {
+                return Ok((Cow::Borrowed(root), false));
+            }
+        }
+        if self.diversifier_index == 0 {
+            if let Some(child) =
+                solo_reward_owner(self.opening, root, chain_id, self.created_height)?
+            {
+                return Ok((Cow::Owned(child), true));
+            }
+        }
+        Err(WalletError::NoteMismatch("wallet does not own V8 note"))
+    }
 }
 
 /// A public commitment and its membership witness at one exact canonical
@@ -564,6 +608,35 @@ impl Poseidon2V8WalletState {
                 "V8 wallet mirror genesis mismatch",
             )),
         }
+    }
+
+    /// The old generic RPC scanner initialized this release with no stablecoin
+    /// root and could journal rewards without recognizing their rotated keys.
+    /// Replay the blocks under the verified release context from height one.
+    pub(crate) fn prepare_unpinned_source_replay(
+        &mut self,
+        genesis_hash: [u8; 32],
+        stablecoin_root: Poseidon2V8Digest,
+    ) -> Result<(), WalletError> {
+        let Some(original) = self.canonical_tip_at_height(0) else {
+            return Ok(());
+        };
+        if original.block_hash != genesis_hash || original.stablecoin_root.is_some() {
+            return Ok(());
+        }
+        if self.stablecoin_root.is_some()
+            || self.blocks.iter().any(|block| {
+                block.stablecoin_root_before.is_some() || block.stablecoin_root_after.is_some()
+            })
+        {
+            return Err(WalletError::InvalidState(
+                "historical wallet journal has conflicting stablecoin roots",
+            ));
+        }
+        self.validate()?;
+        self.rollback_to(0, genesis_hash)?;
+        self.stablecoin_root = Some(stablecoin_root);
+        Ok(())
     }
 
     pub(crate) fn ensure_launch_genesis(
@@ -977,7 +1050,16 @@ impl Poseidon2V8WalletState {
         block: &Poseidon2V8CanonicalBlock,
         keys: Option<&DerivedKeys>,
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
-        self.apply_block_with_transfer_decoder(block, keys, |wire| {
+        self.apply_block_on_chain(block, keys, None)
+    }
+
+    pub(crate) fn apply_block_on_chain(
+        &mut self,
+        block: &Poseidon2V8CanonicalBlock,
+        keys: Option<&DerivedKeys>,
+        chain_id: Option<[u8; 32]>,
+    ) -> Result<Poseidon2V8SyncDelta, WalletError> {
+        self.apply_block_with_transfer_decoder(block, keys, chain_id, |wire| {
             let (expected, route) = poseidon2_v8_production_selection_at(block.height)?;
             decode_v8_transfer(wire, expected, route)
         })
@@ -1003,7 +1085,7 @@ impl Poseidon2V8WalletState {
                 "V8 block is outside the retained-test context",
             ));
         }
-        self.apply_block_with_transfer_decoder(block, keys, |wire| {
+        self.apply_block_with_transfer_decoder(block, keys, None, |wire| {
             decode_v8_transfer(wire, context.expected, context.route)
         })
     }
@@ -1012,6 +1094,7 @@ impl Poseidon2V8WalletState {
         &mut self,
         block: &Poseidon2V8CanonicalBlock,
         keys: Option<&DerivedKeys>,
+        chain_id: Option<[u8; 32]>,
         decode_transfer: impl Fn(PendingActionWire) -> Result<DecodedPoseidon2V8Action, WalletError>,
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
         if self.maturity_blocks != protocol_versioning::COINBASE_MATURITY {
@@ -1119,7 +1202,7 @@ impl Poseidon2V8WalletState {
                     let mut pending = Vec::new();
                     for note in notes {
                         let owned_opening = keys
-                            .map(|keys| recover_coinbase_note(&note, keys))
+                            .map(|keys| recover_coinbase_note(&note, keys, chain_id, block.height))
                             .transpose()?
                             .flatten()
                             .map(|(opening, index)| (opening_to_words(opening), index));
@@ -1238,14 +1321,20 @@ impl Poseidon2V8WalletState {
                 let position = self.append_commitment(note.commitment)?;
                 delta.commitments = delta.commitments.saturating_add(1);
                 if let (Some(keys), Some((opening, index))) = (keys, note.owned_opening) {
+                    let opening = words_to_opening(opening)?;
+                    let owner =
+                        owned_reward_keys(opening, keys, index, chain_id, reward.created_height)?
+                            .ok_or(WalletError::NoteMismatch(
+                            "wallet does not own queued V8 reward",
+                        ))?;
                     self.insert_owned_note_with_origin(
-                        words_to_opening(opening)?,
+                        opening,
                         note.commitment,
                         index,
                         position,
                         reward.created_height,
                         reward.created_block_hash,
-                        keys,
+                        &owner,
                     )?;
                     delta.recovered = delta.recovered.saturating_add(1);
                 }
@@ -2020,27 +2109,76 @@ fn pending_action_hash(wire: &PendingActionWire) -> [u8; 48] {
     blake2b_384_domain_hash(domains::ACTION_ID_V3, [body.as_slice()])
 }
 
+/// Match the public recipient first. Unrelated blocks need neither ML-KEM key
+/// generation nor trial decryption. Spending authority must match separately.
+fn recipient_authority(
+    opening: SmallwoodPoseidon2V8NoteOpening,
+    keys: &DerivedKeys,
+    index: u32,
+) -> Result<Option<Poseidon2V8Digest>, WalletError> {
+    if opening.recipient_key != keys.poseidon2_v8_recipient_words(index)? {
+        return Ok(None);
+    }
+    poseidon2_v8_single_key_authorization_digest(keys.spend.poseidon2_v8_words()?)
+        .map(Some)
+        .map_err(|_| WalletError::InvalidState("invalid V8 spending authority"))
+}
+
+fn opening_has_owner(opening: SmallwoodPoseidon2V8NoteOpening, owner: Poseidon2V8Digest) -> bool {
+    opening.authorization_key == owner[..4] && opening.randomness[..3] == owner[4..]
+}
+
+fn reward_matches(
+    opening: SmallwoodPoseidon2V8NoteOpening,
+    keys: &DerivedKeys,
+    index: u32,
+) -> Result<bool, WalletError> {
+    Ok(recipient_authority(opening, keys, index)?
+        .is_some_and(|owner| opening_has_owner(opening, owner)))
+}
+
+fn solo_reward_owner(
+    opening: SmallwoodPoseidon2V8NoteOpening,
+    root: &DerivedKeys,
+    chain_id: [u8; 32],
+    height: u64,
+) -> Result<Option<DerivedKeys>, WalletError> {
+    let child = root.solo_payout_keys(chain_id, height);
+    Ok(reward_matches(opening, &child, 0)?.then_some(child))
+}
+
+fn owned_reward_keys<'a>(
+    opening: SmallwoodPoseidon2V8NoteOpening,
+    root: &'a DerivedKeys,
+    index: u32,
+    chain_id: Option<[u8; 32]>,
+    height: u64,
+) -> Result<Option<Cow<'a, DerivedKeys>>, WalletError> {
+    if reward_matches(opening, root, index)? {
+        return Ok(Some(Cow::Borrowed(root)));
+    }
+    if let (0, Some(chain)) = (index, chain_id) {
+        return Ok(solo_reward_owner(opening, root, chain, height)?.map(Cow::Owned));
+    }
+    Ok(None)
+}
+
 fn recover_coinbase_note(
     note: &Poseidon2V8CoinbaseNoteData,
     keys: &DerivedKeys,
+    chain_id: Option<[u8; 32]>,
+    height: u64,
 ) -> Result<Option<(SmallwoodPoseidon2V8NoteOpening, u32)>, WalletError> {
+    // The decoder already checked the public opening against the commitment.
+    // A miner-controlled header can hint at a legacy diversifier but cannot
+    // suppress discovery of a primary or a height-derived solo payout.
     let ciphertext = NoteCiphertext::from_chain_bytes(&note.encrypted_note.encode())?;
-    // Header index is merely a hint. Always try the primary payout address as
-    // well, so changing that public header cannot hide an owned primary reward.
-    // Threshold scanners instead use their exact pinned policy address.
-    for index in [ciphertext.diversifier_index, 0] {
-        let material = keys.poseidon2_v8_address(index)?;
-        if let Ok(opening) = crate::poseidon2_v8_coinbase::public_poseidon2_v8_reward_opening(
-            note,
-            &material.shielded_address(),
-        ) {
-            return Ok(Some((opening, index)));
-        }
-        if index == 0 {
-            break;
-        }
+    let hint = ciphertext.diversifier_index;
+    let opening = protocol_opening_to_relation(note.opening);
+    if hint != 0 && reward_matches(opening, keys, hint)? {
+        return Ok(Some((opening, hint)));
     }
-    Ok(None)
+    Ok(owned_reward_keys(opening, keys, 0, chain_id, height)?.map(|_| (opening, 0)))
 }
 
 fn recover_transfer_note(
@@ -2511,6 +2649,420 @@ pub(crate) mod tests {
             parent_hash,
             action_bytes,
         }
+    }
+
+    // Under the activated cadence, a positive boundary with no miner claim uses
+    // action12's existing one-note carrier. The wallet reads the public opening,
+    // rather than assigning ownership from its historical `miner_note` label.
+    pub(crate) fn one_note_reward_action(note: Poseidon2V8CoinbaseNoteData) -> Vec<u8> {
+        let mut wire =
+            decode_canonical_action_exact(&coinbase_action(&MintPoseidon2V8CoinbaseArgs {
+                miner_note: note.clone(),
+            }))
+            .unwrap();
+        wire.action_id = ACTION_MINT_POSEIDON2_V8_REWARDS;
+        wire.binding = protocol_versioning::launch_candidate::RP06_VERSION_BINDING.into();
+        wire.public_args = MintPoseidon2V8RewardsArgs {
+            miner_note: note,
+            funding_note: None,
+        }
+        .encode();
+        wire.tx_hash = pending_action_hash(&wire);
+        wire.encode()
+    }
+
+    fn treasury_cadence_hash(height: u64, branch: u8) -> [u8; 32] {
+        if height == 0 {
+            return GENESIS;
+        }
+        let mut hash = [branch; 32];
+        hash[..8].copy_from_slice(&height.to_le_bytes());
+        hash
+    }
+
+    #[test]
+    fn solo_reward_scan_uses_chain_and_origin_height_despite_an_incorrect_index_hint() {
+        let keys = RootSecret::from_bytes([0x47; 32]).derive();
+        let chain = [0x48; 32];
+        let height = 19;
+        let address = keys
+            .solo_payout_keys(chain, height)
+            .poseidon2_v8_address(0)
+            .unwrap();
+        let mut reward = build_poseidon2_v8_coinbase_args(
+            &address.shielded_address(),
+            50,
+            &mut StdRng::seed_from_u64(73),
+        )
+        .unwrap()
+        .miner_note;
+        reward.encrypted_note.ciphertext[3..7].copy_from_slice(&17u32.to_le_bytes());
+
+        let opening = protocol_opening_to_relation(reward.opening);
+        assert_eq!(
+            recover_coinbase_note(&reward, &keys, Some(chain), height).unwrap(),
+            Some((opening, 0))
+        );
+        for (chain, height) in [
+            (Some(chain), height + 1),
+            (Some([0x49; 32]), height),
+            (None, height),
+        ] {
+            assert!(recover_coinbase_note(&reward, &keys, chain, height)
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn treasury_only_boundary_recovers_threshold_policy_and_restores_maturity_after_reorg() {
+        use crate::poseidon2_v8_multisig::{
+            note_from_words, v8_treasury_signer_tag, V8TreasuryDescriptor,
+        };
+        use crate::private_spend_build::{
+            treasury_value_input, OutputRequest, SpendReference, TreasuryFinalTemplate,
+        };
+
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("batched-threshold.wallet");
+        let roots = [0x81, 0x82, 0x83].map(|tag| RootSecret::from_bytes([tag; 32]));
+        let keys = roots.each_ref().map(RootSecret::derive);
+        let tags = keys.each_ref().map(|k| v8_treasury_signer_tag(k).unwrap());
+        let descriptor = V8TreasuryDescriptor::create(
+            &keys[0],
+            [0x84; 32],
+            tags,
+            &mut StdRng::seed_from_u64(840),
+        )
+        .unwrap();
+        // Sixty exact 1-HGN shares fit both public reward and PrivateSpend ranges.
+        let batch_amount = 60 * 100_000_000u64;
+        let mut reward = build_poseidon2_v8_coinbase_args(
+            &descriptor.receive_address,
+            batch_amount,
+            &mut StdRng::seed_from_u64(841),
+        )
+        .unwrap()
+        .miner_note;
+        // The authenticated note body follows seven identity bytes and its
+        // four-byte length. Leave the container's trailing zero padding intact.
+        reward.encrypted_note.ciphertext[7 + 4] ^= 1;
+        assert!(
+            NoteCiphertext::from_chain_bytes(&reward.encrypted_note.encode())
+                .unwrap()
+                .decrypt(&keys[0].poseidon2_v8_address(0).unwrap())
+                .is_err()
+        );
+        let action = one_note_reward_action(reward.clone());
+        let recovered = poseidon2_v8_reward_notes_from_canonical_action(&action)
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered, vec![reward.clone()]);
+        assert!(
+            crate::poseidon2_v8_coinbase::public_poseidon2_v8_reward_opening(
+                &recovered[0],
+                &descriptor.receive_address,
+            )
+            .is_ok()
+        );
+        assert!(
+            crate::poseidon2_v8_coinbase::public_poseidon2_v8_reward_opening(
+                &recovered[0],
+                &keys[1].poseidon2_v8_address(0).unwrap().shielded_address(),
+            )
+            .is_err()
+        );
+
+        let store = WalletStore::create_from_root(&path, PASSPHRASE, roots[1].clone()).unwrap();
+        store
+            .ensure_poseidon2_v8_genesis_for_test(GENESIS, TEST_STABLECOIN_ROOT)
+            .unwrap();
+        store
+            .import_v8_treasury_descriptor(descriptor.clone())
+            .unwrap();
+        let block_at = |height: u64| {
+            canonical_block(
+                height,
+                treasury_cadence_hash(height, 0x85),
+                treasury_cadence_hash(height - 1, 0x85),
+                if height == 60 {
+                    vec![action.clone()]
+                } else {
+                    vec![]
+                },
+            )
+        };
+        for height in 1..=178 {
+            store
+                .apply_poseidon2_v8_canonical_block(&block_at(height))
+                .unwrap();
+        }
+        // A signer can discover a public treasury opening without the receiving
+        // keeper's decryption key; its threshold note never becomes ordinary money.
+        assert_eq!(
+            store
+                .v8_treasury_notes(descriptor.account_id)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(store.poseidon2_v8_owned_notes().unwrap().is_empty());
+        assert!(store
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .is_err());
+        assert!(store
+            .poseidon2_v8_canonical_commitment_positions(reward.commitment)
+            .unwrap()
+            .is_empty());
+        let before_release = store.poseidon2_v8_tip().unwrap();
+        drop(store);
+
+        let reopened = WalletStore::open(&path, PASSPHRASE).unwrap();
+        assert_eq!(reopened.poseidon2_v8_tip().unwrap(), before_release);
+        assert!(reopened
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .is_err());
+        reopened
+            .apply_poseidon2_v8_canonical_block(&block_at(179))
+            .unwrap();
+        let view = reopened
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .unwrap();
+        assert_eq!(
+            note_from_words(&view.note.note_words).unwrap().value,
+            batch_amount
+        );
+        assert_eq!(view.path.position, 0);
+        assert!(!view.spent && !view.reserved);
+        let tip = reopened.poseidon2_v8_tip().unwrap();
+        let reference = SpendReference {
+            chain_id: descriptor.chain_id,
+            parent_hash: tip.block_hash,
+            parent_height: tip.height,
+            merkle_root: tip.anchor,
+        };
+        let (input, policy) = treasury_value_input(reference, &descriptor, &view).unwrap();
+        // Prepare the existing two-input treasury final operation using the exact
+        // matured note and path. Approval proofs/native acceptance remain separate.
+        let template = TreasuryFinalTemplate::prepare(
+            reference,
+            1,
+            &input,
+            policy,
+            [
+                OutputRequest {
+                    recipient: keys[1].poseidon2_v8_address(1).unwrap().shielded_address(),
+                    value: batch_amount - 1,
+                },
+                OutputRequest {
+                    recipient: keys[1].poseidon2_v8_address(2).unwrap().shielded_address(),
+                    value: 0,
+                },
+            ],
+        )
+        .unwrap();
+        assert_ne!(
+            template.approval_policy([0; 3], 0).unwrap().intent,
+            vec![0; transaction_circuit::private_spend::INTENT_WORDS]
+        );
+        drop(template);
+        reopened
+            .rollback_poseidon2_v8_to(178, before_release.block_hash)
+            .unwrap();
+        assert!(reopened
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .is_err());
+        reopened
+            .apply_poseidon2_v8_canonical_block(&block_at(179))
+            .unwrap();
+        assert_eq!(
+            reopened
+                .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+                .unwrap(),
+            view
+        );
+        // Detaching the payout itself removes canonical spending authority too.
+        reopened
+            .rollback_poseidon2_v8_to(59, treasury_cadence_hash(59, 0x85))
+            .unwrap();
+        assert!(reopened
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .is_err());
+        let replacement = build_poseidon2_v8_coinbase_args(
+            &descriptor.receive_address,
+            batch_amount,
+            &mut StdRng::seed_from_u64(842),
+        )
+        .unwrap()
+        .miner_note;
+        let replacement_action = one_note_reward_action(replacement.clone());
+        let replacement_block = |height: u64| {
+            canonical_block(
+                height,
+                treasury_cadence_hash(height, 0x86),
+                if height == 60 {
+                    treasury_cadence_hash(59, 0x85)
+                } else {
+                    treasury_cadence_hash(height - 1, 0x86)
+                },
+                if height == 60 {
+                    vec![replacement_action.clone()]
+                } else {
+                    vec![]
+                },
+            )
+        };
+        for height in 60..=179 {
+            reopened
+                .apply_poseidon2_v8_canonical_block(&replacement_block(height))
+                .unwrap();
+        }
+        assert!(reopened
+            .v8_treasury_note_view(descriptor.account_id, reward.commitment, 0)
+            .is_err());
+        let replacement_view = reopened
+            .v8_treasury_note_view(descriptor.account_id, replacement.commitment, 0)
+            .unwrap();
+        assert_eq!(
+            reopened
+                .poseidon2_v8_canonical_commitment_positions(replacement.commitment)
+                .unwrap(),
+            vec![0]
+        );
+
+        let fresh = WalletStore::create_from_root(
+            directory.path().join("fresh-threshold.wallet"),
+            PASSPHRASE,
+            roots[2].clone(),
+        )
+        .unwrap();
+        fresh
+            .ensure_poseidon2_v8_genesis_for_test(GENESIS, TEST_STABLECOIN_ROOT)
+            .unwrap();
+        fresh
+            .import_v8_treasury_descriptor(descriptor.clone())
+            .unwrap();
+        for height in 1..=179 {
+            let block = if height < 60 {
+                block_at(height)
+            } else {
+                replacement_block(height)
+            };
+            fresh.apply_poseidon2_v8_canonical_block(&block).unwrap();
+        }
+        assert_eq!(
+            fresh.poseidon2_v8_tip().unwrap(),
+            reopened.poseidon2_v8_tip().unwrap()
+        );
+        assert_eq!(
+            fresh
+                .v8_treasury_note_view(descriptor.account_id, replacement.commitment, 0)
+                .unwrap(),
+            replacement_view
+        );
+    }
+
+    #[test]
+    fn treasury_only_batch_values_remain_valid_in_existing_two_input_private_spend() {
+        use crate::private_spend_build::{
+            prepare, OutputRequest, SpendInput, SpendOperation, SpendReference,
+        };
+        use transaction_circuit::private_spend as relation;
+
+        let directory = tempdir().unwrap();
+        let root = RootSecret::from_bytes([0x91; 32]);
+        let keys = root.derive();
+        let store = WalletStore::create_from_root(
+            directory.path().join("batch-values.wallet"),
+            PASSPHRASE,
+            root.clone(),
+        )
+        .unwrap();
+        store
+            .ensure_poseidon2_v8_genesis_for_test(GENESIS, TEST_STABLECOIN_ROOT)
+            .unwrap();
+        let amount = 60 * 100_000_000u64;
+        let first = coinbase_args(&root, amount, 910).miner_note;
+        let second = coinbase_args(&root, amount, 911).miner_note;
+        for height in 1..=239 {
+            let actions = match height {
+                60 => vec![one_note_reward_action(first.clone())],
+                120 => vec![one_note_reward_action(second.clone())],
+                _ => vec![],
+            };
+            store
+                .apply_poseidon2_v8_canonical_block(&canonical_block(
+                    height,
+                    treasury_cadence_hash(height, 0x92),
+                    treasury_cadence_hash(height - 1, 0x92),
+                    actions,
+                ))
+                .unwrap();
+            if height == 178 {
+                assert!(store.poseidon2_v8_owned_notes().unwrap().is_empty());
+                assert!(store.poseidon2_v8_spend_context().is_err());
+            } else if height == 238 {
+                assert_eq!(store.poseidon2_v8_owned_notes().unwrap().len(), 1);
+                assert!(store.poseidon2_v8_spend_context().is_err());
+            }
+        }
+        let context = store.poseidon2_v8_spend_context().unwrap();
+        assert_eq!(
+            context.notes.each_ref().map(|n| n.created_height),
+            [60, 120]
+        );
+        let chain_id = [0x93; 32];
+        let inputs = context.notes.each_ref().map(|view| {
+            let n = view.opening;
+            SpendInput::legacy(
+                relation::Note {
+                    value: n.value,
+                    asset_id: n.asset_id,
+                    recipient_key: n.recipient_key,
+                    authorization_key: n.authorization_key,
+                    rho: n.rho,
+                    randomness: n.randomness,
+                },
+                view.position.try_into().unwrap(),
+                view.path,
+                &keys,
+                chain_id,
+            )
+            .unwrap()
+        });
+        // `prepare` compiles the unchanged PrivateSpend relation and verifies
+        // the packed witness. This is constraint evidence, not a generated proof.
+        let prepared = prepare(
+            SpendReference {
+                chain_id,
+                parent_hash: context.tip.block_hash,
+                parent_height: context.tip.height,
+                merkle_root: context.tip.anchor,
+            },
+            1,
+            inputs,
+            [
+                OutputRequest {
+                    recipient: keys.poseidon2_v8_address(4).unwrap().shielded_address(),
+                    value: amount * 2 - 1,
+                },
+                OutputRequest {
+                    recipient: keys.poseidon2_v8_address(7).unwrap().shielded_address(),
+                    value: 0,
+                },
+            ],
+            SpendOperation::Ordinary,
+        )
+        .unwrap();
+        let public = prepared.public_statement();
+        assert_eq!(public.reference_parent_height, 239);
+        assert_eq!(public.merkle_root, context.tip.anchor);
+        assert_eq!(public.nullifiers.len(), 2);
+        assert_ne!(public.nullifiers[0], public.nullifiers[1]);
+        assert_eq!(
+            public.nullifiers,
+            context.notes.each_ref().map(|n| n.nullifier)
+        );
     }
 
     fn transfer_inline_args(
@@ -3736,9 +4288,12 @@ pub(crate) mod tests {
                 .map(|h| mirror.canonical_tip_at_height(h).unwrap())
                 .collect::<Vec<_>>();
             let apply = |mirror: &mut Poseidon2V8WalletState| {
-                mirror.apply_block_with_transfer_decoder(&block, Some(&keys), |wire| {
-                    decode_native_asset_launch(wire, context, parent, &references)
-                })
+                mirror.apply_block_with_transfer_decoder(
+                    &block,
+                    Some(&keys),
+                    Some(context.chain_id()),
+                    |wire| decode_native_asset_launch(wire, context, parent, &references),
+                )
             };
             let delta = apply(&mut mirror).unwrap();
             assert_eq!(block.height, 135);
@@ -3775,7 +4330,7 @@ pub(crate) mod tests {
             duplicate_block.hash = [204; 32];
             let mut rejected = mirror.clone();
             assert!(matches!(
-                rejected.apply_block_with_transfer_decoder(&duplicate_block, None, |_| {
+                rejected.apply_block_with_transfer_decoder(&duplicate_block, None, None, |_| {
                     Ok(DecodedPoseidon2V8Action::AssetSpend(duplicate.clone()))
                 }),
                 Err(WalletError::InvalidState(
@@ -3813,7 +4368,7 @@ pub(crate) mod tests {
                 // Intentionally bypass the earlier native reference decoder to
                 // exercise the shared mirror's independent canonical guard.
                 assert!(rejected
-                    .apply_block_with_transfer_decoder(&block, None, |_| {
+                    .apply_block_with_transfer_decoder(&block, None, None, |_| {
                         Ok(DecodedPoseidon2V8Action::AssetSpend(changed.clone()))
                     })
                     .is_err());
@@ -3836,7 +4391,7 @@ pub(crate) mod tests {
             let before = fork.clone();
             let block = asset_block(&fork, &public);
             assert!(fork
-                .apply_block_with_transfer_decoder(&block, None, |_| {
+                .apply_block_with_transfer_decoder(&block, None, None, |_| {
                     Ok(DecodedPoseidon2V8Action::AssetSpend(public.clone()))
                 })
                 .is_err());
