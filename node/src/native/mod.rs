@@ -495,6 +495,25 @@ impl NativeConfig {
                 ))
             }
         };
+        if network.profile() == NativeNetworkProfile::Mainnet {
+            let manifest = network.manifest().expect("mainnet manifest validated above");
+            if manifest.rules_hash != hex32(&consensus_light_client::MAINNET_LAUNCH_RULES_HASH)
+                || !consensus_light_client::is_fresh_mainnet_launch(&network.chain_id())
+            {
+                return Err(anyhow!("mainnet requires an exact approved fresh-launch manifest; refusing legacy fallback"));
+            }
+            if consensus_light_client::is_mainnet_launch_rehearsal(&network.chain_id())
+                && (cli.rpc_external
+                    || !cli.listen_addr.as_deref()
+                        .and_then(|addr| addr.parse::<std::net::SocketAddr>().ok())
+                        .is_some_and(|addr| addr.ip().is_loopback())
+                    || env_list("HEGEMON_SEEDS").iter().any(|seed| {
+                        !seed.parse::<std::net::SocketAddr>().is_ok_and(|addr| addr.ip().is_loopback())
+                    }))
+            {
+                return Err(anyhow!("mainnet rehearsal requires explicit loopback-only listeners and seeds"));
+            }
+        }
         if network.development_candidate().is_some() != development_candidate_opt_in {
             return Err(anyhow!(
                 "Development candidate manifest and --development-candidate opt-in must match"
@@ -4769,6 +4788,8 @@ mod rp06_verifier;
 pub use network_profile::{NativeNetworkIdentity, NativeNetworkManifest, NativeNetworkProfile};
 #[cfg(test)]
 mod asert_tests;
+#[cfg(all(test, feature = "mainnet-launch-rehearsal"))]
+mod mainnet_launch_tests;
 mod pow;
 mod public_admission;
 #[cfg(test)]

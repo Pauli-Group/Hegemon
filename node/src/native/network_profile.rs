@@ -405,7 +405,15 @@ impl NativeNetworkIdentity {
                 "legacy network identity cannot be redefined by a manifest"
             ));
         }
-        if manifest.rules_hash != hex32(&HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE) {
+        let fresh_rules = manifest.rules_hash == hex32(&consensus_light_client::MAINNET_LAUNCH_RULES_HASH);
+        if fresh_rules && (manifest.profile != NativeNetworkProfile::Mainnet
+            || manifest.genesis_message_sha256.is_none()
+            || manifest.genesis_timestamp_ms < consensus_light_client::ASERT_TARGET_SPACING_MS
+            || manifest.genesis_timestamp_ms % 1000 != 0)
+        {
+            return Err(anyhow!("fresh mainnet rules require a mainnet marker and whole-second genesis timestamp"));
+        }
+        if !fresh_rules && manifest.rules_hash != hex32(&HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE) {
             return Err(anyhow!(
                 "network manifest rules_hash does not match compiled consensus rules"
             ));

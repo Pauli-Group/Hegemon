@@ -370,3 +370,18 @@ fn time_rolling_transition_authenticates_both_endpoints_and_replay() {
     }
     assert_eq!(replay, checkpoint);
 }
+
+#[test]
+fn v012_fresh_launch_rules_start_at_block_one_without_retiming_pre_mainnet() {
+    assert_eq!(hash32(MAINNET_LAUNCH_RULES_PREIMAGE), MAINNET_LAUNCH_RULES_HASH);
+    let chain = super::pow_rules::MAINNET_REHEARSAL_CHAIN_ID;
+    assert!(is_mainnet_launch_rehearsal(&chain));
+    assert_eq!(native_combined_upgrade_activation_height(&chain), Some(1));
+    assert_eq!(native_time_rolling_activation_height(&chain), Some(1));
+    assert_eq!(native_rules_hash(&chain, 0), HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC);
+    assert_eq!(native_rules_hash(&chain, 1), MAINNET_LAUNCH_RULES_HASH);
+    assert!(is_time_rolling_rules(&MAINNET_LAUNCH_RULES_HASH));
+    assert_eq!(native_combined_upgrade_activation_height(&PREMAINNET_CHAIN_ID), Some(18_660));
+    assert_eq!(native_time_rolling_activation_height(&PREMAINNET_CHAIN_ID), Some(28_860));
+    assert_eq!(native_pow_rules(&[0x55;32]), PowRulesSchedule::LEGACY);
+}

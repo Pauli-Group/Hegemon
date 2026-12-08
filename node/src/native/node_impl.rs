@@ -1949,10 +1949,10 @@ fn validate_native_asert_anchor(
     anchor: NativePowMetaProjection,
     anchor_parent: NativePowMetaProjection,
 ) -> Result<()> {
-    if activation < 2
-        || anchor.height.checked_add(1) != Some(activation)
-        || anchor_parent.height.checked_add(1) != Some(anchor.height)
-        || anchor.parent_hash != anchor_parent.hash
+    if anchor.height.checked_add(1) != Some(activation)
+        || (activation == 1 && (anchor != anchor_parent || anchor.parent_hash != [0; 32]))
+        || (activation != 1 && (anchor_parent.height.checked_add(1) != Some(anchor.height)
+            || anchor.parent_hash != anchor_parent.hash))
         || anchor.chain_id != chain_id
         || anchor_parent.chain_id != chain_id
         || anchor.rules_hash != consensus_light_client::native_rules_hash(&chain_id, anchor.height)
@@ -1960,7 +1960,7 @@ fn validate_native_asert_anchor(
             != consensus_light_client::native_rules_hash(&chain_id, anchor_parent.height)
         || anchor.hash != anchor.work_hash
         || anchor_parent.hash != anchor_parent.work_hash
-        || anchor.timestamp_ms <= anchor_parent.timestamp_ms
+        || (activation != 1 && anchor.timestamp_ms <= anchor_parent.timestamp_ms)
     {
         return Err(anyhow!("native ASERT anchor ancestry mismatch"));
     }
@@ -9336,7 +9336,7 @@ impl NativeNode {
                 return Err(anyhow!("native ASERT ancestor identity mismatch"));
             }
             if cursor.height == activation - 1 {
-                break (cursor, load(&cursor.parent_hash)?);
+                break (cursor, if activation == 1 { cursor } else { load(&cursor.parent_hash)? });
             }
             let cached = self
                 .asert_anchor_cache
@@ -9741,10 +9741,13 @@ impl NativeNode {
                 .checked_sub(steps)
                 .ok_or_else(|| anyhow!("native ASERT projection missing anchor"))?;
             let anchor = ancestry[index];
-            let anchor_parent = index
-                .checked_sub(1)
-                .and_then(|index| ancestry.get(index))
-                .ok_or_else(|| anyhow!("native ASERT projection missing anchor parent"))?;
+            let anchor_parent = if activation == 1 {
+                &anchor
+            } else {
+                index.checked_sub(1)
+                    .and_then(|index| ancestry.get(index))
+                    .ok_or_else(|| anyhow!("native ASERT projection missing anchor parent"))?
+            };
             validate_native_asert_anchor(parent.chain_id, activation, anchor, *anchor_parent)?;
             return native_asert_expected_pow_bits(
                 parent.height,

@@ -53,6 +53,7 @@ base64 = "0.22"
 codec = { workspace = true }
 
 [features]
+mainnet-launch-rehearsal = ["consensus-light-client/mainnet-launch-rehearsal"]
 default = []
 # Isolated legacy development-chain activation at height 20; never pre-mainnet.
 asert-rehearsal = ["consensus-light-client/asert-rehearsal"]
