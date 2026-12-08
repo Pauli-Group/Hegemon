@@ -8,6 +8,7 @@ fn sample_meta(seed: u8, action_bytes: Vec<Vec<u8>>) -> NativeBlockMeta {
     let mut cumulative_work = [0u8; 48];
     cumulative_work[47] = seed;
     NativeBlockMeta {
+        mining_version: None,
         chain_id: HEGEMON_CHAIN_ID_V1,
         rules_hash: HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE,
         height: u64::from(seed),
@@ -1112,12 +1113,14 @@ fn withheld_unverified_locator_never_changes_native_mining_sync_gate() {
         rpc_methods: "safe".to_string(),
         rpc_external: false,
         rpc_cors: None,
+        public_rpc_limits: Default::default(),
         seeds: vec!["127.0.0.1:30333".to_string()],
         max_peers: 1,
         mine: false,
         mine_threads: 1,
         bootstrap_mining_authoring: true,
         miner_address: None,
+        solo_payout_schedule: None,
         pow_bits: NATIVE_DEV_POW_BITS,
     };
     let node = NativeNode::open(config).expect("test node");
@@ -1162,12 +1165,14 @@ fn known_taller_nonwinning_locator_never_closes_native_mining_sync_gate() {
         rpc_methods: "safe".to_string(),
         rpc_external: false,
         rpc_cors: None,
+        public_rpc_limits: Default::default(),
         seeds: vec!["127.0.0.1:30333".to_string()],
         max_peers: 1,
         mine: false,
         mine_threads: 1,
         bootstrap_mining_authoring: true,
         miner_address: None,
+        solo_payout_schedule: None,
         pow_bits: 0x207f_ffff,
     };
     let node = NativeNode::open(config).expect("test node");
@@ -1309,12 +1314,14 @@ fn transport_test_node(name: &str) -> (tempfile::TempDir, Arc<NativeNode>) {
         rpc_methods: "safe".to_string(),
         rpc_external: false,
         rpc_cors: None,
+        public_rpc_limits: Default::default(),
         seeds: vec!["127.0.0.1:30333".to_string()],
         max_peers: 1,
         mine: false,
         mine_threads: 1,
         bootstrap_mining_authoring: true,
         miner_address: None,
+        solo_payout_schedule: None,
         pow_bits: NATIVE_DEV_POW_BITS,
     };
     let node = NativeNode::open(config).expect("test node");

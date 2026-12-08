@@ -712,12 +712,14 @@ mod tests {
             rpc_methods: "safe".into(),
             rpc_external: false,
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             seeds: Vec::new(),
             max_peers: 0,
             mine: false,
             mine_threads: 1,
             bootstrap_mining_authoring: true,
             miner_address: None,
+            solo_payout_schedule: None,
         }
     }
 
@@ -1045,6 +1047,7 @@ mod tests {
         std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         let make_cli = |development_candidate| NativeCli {
             print_crypto_profile: false,
+            solo_payout_schedule: None,
             network: Some(NativeNetworkProfile::Development),
             network_manifest: Some(manifest_path.clone()),
             development_candidate,
@@ -1061,6 +1064,7 @@ mod tests {
             rpc_external: false,
             rpc_methods: "safe".into(),
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             port: 30333,
             listen_addr: Some("127.0.0.1:0".into()),
             name: Some("development-candidate-test".into()),
@@ -1314,12 +1318,14 @@ mod action_scope_tests {
             rpc_methods: "safe".into(),
             rpc_external: false,
             rpc_cors: None,
+            public_rpc_limits: Default::default(),
             seeds: Vec::new(),
             max_peers: 0,
             mine: false,
             mine_threads: 1,
             bootstrap_mining_authoring: true,
             miner_address: None,
+            solo_payout_schedule: None,
             pow_bits: NATIVE_DEV_POW_BITS,
         };
         config.network = NativeNetworkIdentity::development();

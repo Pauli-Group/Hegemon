@@ -668,6 +668,7 @@ fn retained_carrier_cli_guard_child() {
         #[cfg(feature = "development-candidate")]
         development_recovery_json: None,
         print_crypto_profile: false,
+        solo_payout_schedule: None,
         dev: true,
         tmp: false,
         base_path: Some(directory.path().canonicalize().unwrap()),
@@ -675,6 +676,7 @@ fn retained_carrier_cli_guard_child() {
         rpc_external: false,
         rpc_methods: "unsafe".into(),
         rpc_cors: None,
+        public_rpc_limits: Default::default(),
         port: 19382,
         listen_addr: Some("127.0.0.1:19382".into()),
         name: Some("retained-cli-config".into()),
@@ -778,6 +780,7 @@ fn retained_rp03_socket_child() {
         #[cfg(feature = "development-candidate")]
         development_recovery_json: None,
         print_crypto_profile: false,
+        solo_payout_schedule: None,
         dev: true,
         tmp: false,
         base_path: Some(base),
@@ -785,6 +788,7 @@ fn retained_rp03_socket_child() {
         rpc_external: false,
         rpc_methods: "unsafe".into(),
         rpc_cors: None,
+        public_rpc_limits: Default::default(),
         port: p2p.port(),
         listen_addr: Some(p2p.to_string()),
         name: Some(format!("retained-{role}")),
