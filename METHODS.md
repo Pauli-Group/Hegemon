@@ -2646,6 +2646,16 @@ Scalar and header-only native RPCs read `best_height`, `best_hash`, `pow_bits`, 
 
 ### Native fork-sync recovery (August 30, 2026)
 
+An operator can enable immediate forwarding on one node by setting
+`HEGEMON_IMMEDIATE_FORWARD=1` in its launch environment and restarting it.
+The option defaults off. The startup log confirms activation with
+`immediate forwarding of verified peer tips enabled`. A successful inbound
+canonical advance wakes the existing announcement worker. Publication checks
+the current tip, catch-up state, and outbound capacity. Existing peers can
+request oversized blocks by their exact locator. The periodic retry runs in
+both modes. To return to the stock schedule, unset the variable and restart
+with the same launch arguments and data directory.
+
 Sync import records four materially different outcomes: canonical advancement, storage of a valid nonwinning side-branch block, an already-known block, and a missing parent. Missing-parent is a recovery signal and must never be folded into already-known success. Stop importing the response at that gap, preserve the unresolved hash-anchored target, and request a bounded ancestor window that includes both a locally verified anchor and the peer branch's first unknown child. The anchor row is context, not a second canonical import. A 64-block response is a required regression size because it reproduces the live failure in which a child-only `43,530..43,593` response omitted the divergent parent at `43,529`.
 
 For an ordinary strictly higher peer tip at the default backfill setting, begin at `local_best + 1` instead of rereading the default ancestor window. This is only the first bounded probe, not a claim that the local and peer chains share history: same-height fork observations still request the default 32-block ancestor window, and a verified missing-parent result escalates backfill before requesting the preceding authenticated recovery page. Escalated recovery remains bound to the exact peer/height/hash target and expected parent; successful canonical progress resets the backfill window.

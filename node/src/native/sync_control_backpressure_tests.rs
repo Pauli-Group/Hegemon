@@ -425,6 +425,7 @@ async fn sync_control_held_announce_encoder_keeps_runtime_ticks_and_completions_
     assert!(completion_tx
         .send(NativeSyncImportCompletion::Announce {
             peer_id: [0x68; 32],
+            advanced: false,
         })
         .await
         .is_ok());
@@ -541,4 +542,177 @@ async fn sync_control_failed_announce_preparation_releases_slot_for_retry() {
         .unwrap()
         .unwrap();
     assert!(result.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn sync_control_immediate_forward_deduplicates_events_but_repeats_on_timer() {
+    let fixture = control_fixture();
+    let sender = fixture.handle.sender();
+    let channel_capacity = fill_control_channel(&control_fixture().handle.sender(), [1; 32]);
+    let mut cache = NativeBestAnnounceCache::default();
+    let prepared = native_best_announce_payload(&fixture.node, &mut cache)
+        .await
+        .unwrap();
+    let mut forward = NativeImmediateForward {
+        preparing: true,
+        ..Default::default()
+    };
+
+    forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    assert_eq!(forward.last_offered, Some(prepared.1));
+    forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    forward.preparing = false;
+    forward.publish(&fixture.node, &sender, &cache, prepared);
+    let remaining = fill_control_channel(&sender, [1; 32]);
+    assert_eq!(channel_capacity - remaining, 2);
+}
+
+#[tokio::test]
+async fn sync_control_immediate_forward_full_queue_preserves_periodic_retry() {
+    let mut fixture = control_fixture();
+    let sender = fixture.handle.sender();
+    fill_control_channel(&sender, [2; 32]);
+    let mut cache = NativeBestAnnounceCache::default();
+    let prepared = native_best_announce_payload(&fixture.node, &mut cache)
+        .await
+        .unwrap();
+    let mut forward = NativeImmediateForward {
+        preparing: true,
+        ..Default::default()
+    };
+
+    forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    assert_eq!(forward.last_offered, None);
+    forward.preparing = false;
+    let network_task = tokio::spawn(fixture.network.take().unwrap().run());
+    let admitted = tokio::time::timeout(Duration::from_secs(5), async {
+        while forward.last_offered.is_none() {
+            forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    network_task.abort();
+    let _ = network_task.await;
+    admitted.expect("periodic retry should enqueue after capacity returns");
+    assert_eq!(forward.last_offered, Some(prepared.1));
+}
+
+async fn prepare_oversized_relay_tip(
+    node: &Arc<NativeNode>,
+) -> (NativeBestAnnounceCache, NativeBestAnnouncePayload) {
+    // This is an encoder fixture; the body is never submitted to consensus.
+    let mut large = node.best_meta();
+    large.action_bytes = vec![vec![0x72; MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES + 1]];
+    persist_block_record(&node.block_tree, &large).unwrap();
+    let (_, expected) = native_block_body_bytes_and_locator(&large).unwrap();
+    let mut cache = NativeBestAnnounceCache::default();
+    let prepared = native_best_announce_payload(node, &mut cache)
+        .await
+        .unwrap();
+    assert_eq!(cache.large_block_locator.as_ref(), Some(&expected));
+    assert!(matches!(
+        decode_sync_message(&prepared.2).unwrap(),
+        NativeSyncMessage::AnnounceTip(tip) if tip.best_hash == large.hash
+    ));
+    (cache, prepared)
+}
+
+#[tokio::test]
+async fn sync_control_immediate_forward_periodic_large_hint_preserves_pending_locator() {
+    let fixture = control_fixture();
+    let (cache, prepared) = prepare_oversized_relay_tip(&fixture.node).await;
+    let hash = prepared.1;
+    let sender = fixture.handle.sender();
+    let mut forward = NativeImmediateForward {
+        pending: true,
+        ..Default::default()
+    };
+    forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    assert!(forward.pending);
+    assert_eq!(forward.last_offered, None);
+    forward.preparing = true;
+    forward.publish(&fixture.node, &sender, &cache, prepared);
+    assert!(!forward.pending);
+    assert_eq!(forward.last_offered, Some(hash));
+}
+
+#[tokio::test]
+async fn sync_control_immediate_forward_retries_a_rejected_locator_after_periodic_hint() {
+    let mut fixture = control_fixture();
+    let (cache, prepared) = prepare_oversized_relay_tip(&fixture.node).await;
+    let sender = fixture.handle.sender();
+    fill_control_channel(&sender, [3; 32]);
+    let mut forward = NativeImmediateForward {
+        preparing: true,
+        ..Default::default()
+    };
+
+    forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    assert_eq!(forward.last_offered, None);
+    assert!(
+        !forward.pending,
+        "a full queue must not cause an immediate retry loop"
+    );
+
+    forward.preparing = false;
+    let network_task = tokio::spawn(fixture.network.take().unwrap().run());
+    let retried = tokio::time::timeout(Duration::from_secs(5), async {
+        while !forward.pending {
+            forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            forward.last_offered, None,
+            "a hint is not the exact locator"
+        );
+        // Mirror the receive loop consuming its one pending immediate wake.
+        forward.pending = false;
+        forward.preparing = true;
+        forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+        forward.preparing = false;
+        forward.publish(&fixture.node, &sender, &cache, prepared.clone());
+    })
+    .await;
+    network_task.abort();
+    let _ = network_task.await;
+    retried.expect("timer should re-arm the rejected locator after capacity returns");
+    assert_eq!(forward.last_offered, Some(prepared.1));
+    assert!(
+        !forward.pending,
+        "a successful locator must discharge its retry"
+    );
+}
+
+#[tokio::test]
+async fn sync_control_immediate_forward_locator_retry_does_not_apply_to_another_tip() {
+    let fixture = control_fixture();
+    let genesis = fixture.node.best_meta();
+    let (cache, prepared) = prepare_oversized_relay_tip(&fixture.node).await;
+    let sender = fixture.handle.sender();
+    let mut forward = NativeImmediateForward {
+        preparing: true,
+        ..Default::default()
+    };
+
+    // A held canonical-state writer defers publication just as a full queue does.
+    let held_state = fixture.node.state.write();
+    forward.publish(&fixture.node, &sender, &cache, prepared);
+    drop(held_state);
+    assert!(!forward.pending);
+
+    // Restore the exact genesis body after the encoder fixture. Advance the
+    // same node to a valid, independently mined successor before the retry.
+    persist_block_record(&fixture.node.block_tree, &genesis).unwrap();
+    let (canonical, _) =
+        crate::native::tests::mine_ordered_empty_native_fork(&fixture.node, 0x207f_ffff, 1);
+    assert_ne!(canonical[1].hash, genesis.hash);
+    let (next_cache, next_tip) = prepare_oversized_relay_tip(&fixture.node).await;
+    forward.preparing = false;
+    forward.publish(&fixture.node, &sender, &next_cache, next_tip);
+    assert!(
+        !forward.pending,
+        "a different tip must not replay the old locator retry"
+    );
+    assert_eq!(forward.last_offered, None);
 }

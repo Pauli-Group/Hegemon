@@ -723,6 +723,11 @@ releases only its matching, unprogressed reassembly reservation. Neither path
 consumes a network timeout retry or invalidates the peer for local pressure.
 The receive loop owns at most one blocking best-announcement preparation task
 and polls its completion alongside messages, import completions and timers.
+With `HEGEMON_IMMEDIATE_FORWARD=1`, a successful peer import that advances
+the canonical tip can also wake this task. Events arriving during preparation
+coalesce. The sender offers a small block inline or a large block by its
+existing exact locator. The two-second timer retains its usual inline or
+height/hash announcement and provides recovery after a missed send.
 Publication rechecks the exact current tip and observed catch-up gate without
 waiting for the canonical-state writer. Import ownership and byte reservations
 remain held until the actual import worker completes. Exact already-stored

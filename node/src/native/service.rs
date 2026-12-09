@@ -1701,6 +1701,64 @@ pub(crate) struct NativeBestAnnounceCache {
     block_hash: Option<[u8; 32]>,
     height: u64,
     payload: Vec<u8>,
+    large_block_locator: Option<NativeBlockBodyLocator>,
+}
+
+#[derive(Default)]
+struct NativeImmediateForward {
+    // Multiple winning imports can arrive while the single encoder is busy.
+    pending: bool,
+    preparing: bool,
+    last_offered: Option<[u8; 32]>,
+    retry_locator: Option<[u8; 32]>,
+}
+
+impl NativeImmediateForward {
+    fn publish(
+        &mut self,
+        node: &NativeNode,
+        tx: &ProtocolSender,
+        cache: &NativeBestAnnounceCache,
+        mut prepared: NativeBestAnnouncePayload,
+    ) {
+        let hash = prepared.1;
+        if self.preparing && self.last_offered == Some(hash) {
+            return;
+        }
+        let locator = cache
+            .large_block_locator
+            .as_ref()
+            .filter(|l| l.block_hash == hash);
+        if self.preparing {
+            if let Some(locator) = locator {
+                // A full queue or stale result must not spin the worker. The
+                // next successful periodic hint for this hash can retry once.
+                self.retry_locator = Some(hash);
+                match encode_sync_message(&NativeSyncMessage::AnnounceLocator {
+                    locator: locator.clone(),
+                }) {
+                    Ok(payload) => prepared.2 = payload,
+                    Err(error) => {
+                        debug!(%error, "failed to encode immediate native block locator");
+                        return;
+                    }
+                }
+            }
+        }
+        if queue_prepared_native_best_sync_announce(node, tx, prepared) {
+            // A periodic height/hash hint cannot replace the first exact locator.
+            if self.preparing || locator.is_none() {
+                self.last_offered = Some(hash);
+                self.retry_locator = None;
+                self.pending = false;
+            } else {
+                self.pending |= self.retry_locator.take() == Some(hash);
+                if self.last_offered != Some(hash) {
+                    self.last_offered = None;
+                }
+            }
+        }
+    }
 }
 
 impl NativeBlockBodySendQueue {
@@ -2292,7 +2350,11 @@ async fn handle_native_block_announce(
     sync_tx: &ProtocolSender,
     peer_id: PeerId,
     meta: NativeBlockMeta,
-) -> Option<NativeBlockMeta> {
+) -> NativeSyncImportCompletion {
+    let unchanged = NativeSyncImportCompletion::Announce {
+        peer_id,
+        advanced: false,
+    };
     let announced_tip = NativeForkChoiceTip {
         height: meta.height,
         hash: meta.hash,
@@ -2312,7 +2374,7 @@ async fn handle_native_block_announce(
         Ok(permit) => permit,
         Err(_) => {
             warn!("native block import semaphore closed");
-            return None;
+            return unchanged;
         }
     };
     let import_node = Arc::clone(node);
@@ -2332,7 +2394,7 @@ async fn handle_native_block_announce(
                 error = %err,
                 "native block announce import worker failed"
             );
-            return None;
+            return unchanged;
         }
     };
     let (imported, meta) = imported;
@@ -2342,7 +2404,9 @@ async fn handle_native_block_announce(
     {
         debug!(peer = %hex32(&peer_id), height = announced_height,
             "deferring native announce for bounded local ASERT ancestry work");
-        return Some(meta);
+        return NativeSyncImportCompletion::Deferred {
+            work: NativeSyncImportWork::Announce { peer_id, meta },
+        };
     }
     match imported {
         Ok(true) => {
@@ -2356,6 +2420,10 @@ async fn handle_native_block_announce(
                 hash = %hex32(&announced_tip.hash),
                 "imported native block announce"
             );
+            return NativeSyncImportCompletion::Announce {
+                peer_id,
+                advanced: true,
+            };
         }
         Ok(false) => {
             let known_verified = match node.has_verified_header_hash(&announced_tip.hash) {
@@ -2396,7 +2464,7 @@ async fn handle_native_block_announce(
                         "ignored unverified non-winning native sync announce"
                     );
                 }
-                return None;
+                return unchanged;
             }
             if let Some(observed_height) =
                 native_mining_sync_observed_peer_height(NativeMiningSyncEvidenceInput {
@@ -2438,7 +2506,7 @@ async fn handle_native_block_announce(
             );
         }
     }
-    None
+    unchanged
 }
 
 pub(crate) fn admit_known_native_block_locator(
@@ -3477,17 +3545,10 @@ fn spawn_native_block_announce_import(
     meta: NativeBlockMeta,
 ) {
     tokio::spawn(async move {
-        let deferred = handle_native_block_announce(&node, &sync_tx, peer_id, meta).await;
+        let completion = handle_native_block_announce(&node, &sync_tx, peer_id, meta).await;
         node.end_sync_import();
         node.refresh_mining_sync_gate();
-        let _ = completion_tx
-            .send(match deferred {
-                Some(meta) => NativeSyncImportCompletion::Deferred {
-                    work: NativeSyncImportWork::Announce { peer_id, meta },
-                },
-                None => NativeSyncImportCompletion::Announce { peer_id },
-            })
-            .await;
+        let _ = completion_tx.send(completion).await;
     });
 }
 
@@ -3502,7 +3563,7 @@ fn spawn_completed_native_block_announce_import(
         let decoded =
             tokio::task::spawn_blocking(move || decode_completed_native_block_body(completed))
                 .await;
-        let deferred = match decoded {
+        let completion = match decoded {
             Ok(Ok(meta)) => handle_native_block_announce(&node, &sync_tx, peer_id, meta).await,
             Ok(Err(err)) => {
                 warn!(
@@ -3510,7 +3571,10 @@ fn spawn_completed_native_block_announce_import(
                     error = %err,
                     "rejecting invalid reassembled native block body"
                 );
-                None
+                NativeSyncImportCompletion::Announce {
+                    peer_id,
+                    advanced: false,
+                }
             }
             Err(err) => {
                 warn!(
@@ -3518,19 +3582,15 @@ fn spawn_completed_native_block_announce_import(
                     error = %err,
                     "native block body decode worker failed"
                 );
-                None
+                NativeSyncImportCompletion::Announce {
+                    peer_id,
+                    advanced: false,
+                }
             }
         };
         node.end_sync_import();
         node.refresh_mining_sync_gate();
-        let _ = completion_tx
-            .send(match deferred {
-                Some(meta) => NativeSyncImportCompletion::Deferred {
-                    work: NativeSyncImportWork::Announce { peer_id, meta },
-                },
-                None => NativeSyncImportCompletion::Announce { peer_id },
-            })
-            .await;
+        let _ = completion_tx.send(completion).await;
     });
 }
 
@@ -3544,6 +3604,7 @@ fn spawn_known_native_block_locator_import(
         let known_height = locator.height;
         let known_hash = locator.block_hash;
         let mut deferred_locator = None;
+        let mut advanced = false;
         match Arc::clone(&node.block_import_semaphore)
             .acquire_owned()
             .await
@@ -3570,6 +3631,7 @@ fn spawn_known_native_block_locator_import(
                 });
                 match promoted {
                     Ok(Ok(true)) => {
+                        advanced = true;
                         let (best_height, best_hash) = node.best_tip();
                         node.observe_verified_sync_peer_height(best_height);
                         info!(
@@ -3625,7 +3687,7 @@ fn spawn_known_native_block_locator_import(
                 Some(locator) => NativeSyncImportCompletion::Deferred {
                     work: NativeSyncImportWork::KnownLocator { peer_id, locator },
                 },
-                None => NativeSyncImportCompletion::Announce { peer_id },
+                None => NativeSyncImportCompletion::Announce { peer_id, advanced },
             })
             .await;
     });
@@ -3889,6 +3951,7 @@ pub(super) enum NativeSyncImportCompletion {
     },
     Announce {
         peer_id: PeerId,
+        advanced: bool,
     },
     Response {
         peer_id: PeerId,
@@ -3913,10 +3976,24 @@ pub(super) enum NativeSyncImportCompletion {
 }
 
 impl NativeSyncImportCompletion {
+    fn advanced_tip(&self) -> bool {
+        match self {
+            Self::Announce { advanced, .. } => *advanced,
+            Self::Response {
+                result: Ok(report), ..
+            }
+            | Self::ChunkRange {
+                result: Ok(Some(report)),
+                ..
+            } => report.failure.is_none() && report.progress.imported_blocks > 0,
+            _ => false,
+        }
+    }
+
     fn peer_id(&self) -> PeerId {
         match self {
             Self::Deferred { work } => work.peer_id(),
-            Self::Announce { peer_id }
+            Self::Announce { peer_id, .. }
             | Self::Response { peer_id, .. }
             | Self::ChunkRange { peer_id, .. } => *peer_id,
         }
@@ -4635,6 +4712,11 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
     let mut block_body_request_limiter = NativeBlockBodyRequestLimiter::default();
     let mut best_announce_cache = NativeBestAnnounceCache::default();
     let mut best_announce_preparation = None;
+    let immediate_forward = env_bool("HEGEMON_IMMEDIATE_FORWARD");
+    let mut forward = NativeImmediateForward::default();
+    if immediate_forward {
+        info!("immediate forwarding of verified peer tips enabled");
+    }
     let mut best_announce = interval(NATIVE_SYNC_BEST_ANNOUNCE_INTERVAL);
     best_announce.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut pending_rebroadcast = interval(NATIVE_SYNC_PENDING_ACTION_REBROADCAST_INTERVAL);
@@ -4655,11 +4737,13 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
         let Some((peer_id, msg)) = (tokio::select! {
             maybe_msg = handle.recv() => maybe_msg,
             _ = best_announce.tick() => {
-                pump_native_best_announce_preparation(
+                if pump_native_best_announce_preparation(
                     &mut best_announce_preparation,
                     &mut best_announce_cache,
                     &node,
-                );
+                ) {
+                    forward.preparing = false;
+                }
                 pump_native_sync_import_queue(
                     &mut sync_import_queue,
                     &node,
@@ -4712,7 +4796,11 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                         best_announce_cache = cache;
                         match prepared {
                             Ok(Some(prepared)) => {
-                                queue_prepared_native_best_sync_announce(&node, &sync_tx, prepared);
+                                if immediate_forward {
+                                    forward.publish(&node, &sync_tx, &best_announce_cache, prepared);
+                                } else {
+                                    queue_prepared_native_best_sync_announce(&node, &sync_tx, prepared);
+                                }
                             }
                             Ok(None) => {}
                             Err(err) => debug!(error = %err, "failed to prepare native best sync announce"),
@@ -4725,6 +4813,14 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                         warn!(error = %err, "native best announce preparation worker failed");
                     }
                 }
+                continue;
+            }
+            _ = std::future::ready(()), if forward.pending && best_announce_preparation.is_none() => {
+                forward.pending = false;
+                forward.preparing = true;
+                pump_native_best_announce_preparation(
+                    &mut best_announce_preparation, &mut best_announce_cache, &node,
+                );
                 continue;
             }
             _ = pending_rebroadcast.tick() => {
@@ -4802,6 +4898,9 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                         &mut sync_import_queue, &node, &sync_tx, &sync_import_completion_tx,
                     );
                     continue;
+                }
+                if immediate_forward && import_completion.advanced_tip() {
+                    forward.pending = true;
                 }
                 finish_native_sync_import_owner(&mut sync_import_queue, &import_completion);
                 handle_native_sync_import_completion(
@@ -6466,7 +6565,7 @@ fn native_best_announce_payload_blocking(
     if cache.block_hash == Some(block_hash) {
         return Ok((cache.height, block_hash, cache.payload.clone()));
     }
-    let (encoded_height, encoded_hash, payload) = {
+    let (encoded_height, encoded_hash, payload, locator) = {
         let meta = node
             .header_by_hash(&block_hash)?
             .ok_or_else(|| anyhow!("canonical best native block body is missing"))?;
@@ -6474,9 +6573,14 @@ fn native_best_announce_payload_blocking(
         // while keeping the periodic broadcast itself inside one bounded
         // transport frame. Immediate mined-block broadcasts still use the
         // exact locator carrier for oversized bodies.
-        let _encoded = node.block_body_send_cache.lock().encode_meta(&meta)?;
-        let (payload, _compact) = encode_native_sync_announce_or_tip(&meta)?;
-        (meta.height, meta.hash, payload)
+        let encoded = node.block_body_send_cache.lock().encode_meta(&meta)?;
+        let (payload, compact) = encode_native_sync_announce_or_tip(&meta)?;
+        (
+            meta.height,
+            meta.hash,
+            payload,
+            compact.then(|| encoded.locator.clone()),
+        )
     };
     let current_hash = node.state.read().best.hash;
     if encoded_hash != current_hash {
@@ -6486,6 +6590,7 @@ fn native_best_announce_payload_blocking(
     }
     cache.block_hash = Some(encoded_hash);
     cache.height = encoded_height;
+    cache.large_block_locator = locator;
     cache.payload = payload.clone();
     Ok((encoded_height, encoded_hash, payload))
 }
