@@ -61,3 +61,26 @@ setup, a historical opening and the first consecutive batch for each tip.
 The fee ceiling for the entire fixed plan is 0.00763 Sepolia ETH.
 
 All 417 transactions finalized at a total cost of 0.002617771893115835 Sepolia ETH. The evidence records the deployed bytecode hash, the three winners checked against native replay, receipt fees and historical rejection checks. [Public receipts](../prototypes/asert-nipopow/evidence/sepolia.json) · [Audit](../prototypes/asert-nipopow/evidence/sepolia-audit.json)
+
+## Read-only block membership
+
+Anyone should be able to choose a Hegemon height and ask Ethereum whether a specific block ID occupies it in the accepted history. Maintain this extension under `.agent/PLANS.md`. Work in `prototypes/asert-nipopow` on the existing prototype branch.
+
+### Progress
+
+- [x] Inspected the public follower, the native proof export and the Merkle mountain range (MMR) libraries. The accepted ID commits to the tip header and its root over all preceding block IDs.
+- [x] Implemented the view and exercised ancestors, the tip, genesis, corrupted witnesses and two fork changes with real mined headers.
+- [x] Deployed the companion at Sepolia block 12,306,340 and checked a random live-node block at 12,306,348. Replayed the identical calldata using a clean installation and the distributed history.
+- [ ] Record Ethereum finality for the deployment and the random check.
+
+### Decision log and discoveries
+
+The first deployment exposes fork choice and discards a submitter's verification session on completion. Its Ethereum bytecode is immutable. Deploy a companion bound to that address. Every query reads the follower's current winner and authenticates the tip header before using its MMR root. The tip occupies the height just beyond its own MMR and can be checked by equality with the winner. A genesis-only chain uses the same direct check.
+
+### Implementation, validation and recovery
+
+Implement the Solidity view in `contracts/AsertBlockMembership.sol` with the existing native header and MMR checks. Build a per-height opening from mined block IDs. A local Hegemon node can supply successive contiguous header suffixes by immutable tip ID through `hegemon_nipopowProof`. Ship the small history for the public experiment so a checkout can also run the random query independently of either local miner. Pin all related Ethereum reads to one canonical block hash. Run `npm test` and `npm run membership` in the prototype directory. A valid random ancestor must return true, while an altered path or a block unique to the losing fork must fail. Repeating a check uses read-only RPC calls.
+
+### Outcomes and retrospective
+
+The companion at `0xE0861DfC974BD994332f3739ddD8AD7e39B62b8C` verified block 899 under the height-1,750 winner on Sepolia. Two providers agreed on the random proof and six additional controls. Every one of the 1,751 archived IDs also matched the original miner and passed a local EVM call. The actual witness, calldata and public receipt are in `prototypes/asert-nipopow/evidence/sepolia-membership.json`.

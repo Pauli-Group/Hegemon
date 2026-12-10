@@ -2,7 +2,7 @@
 
 Two Hegemon nodes mine competing forks. An Ethereum contract verifies a non-interactive proof of proof of work (NiPoPoW) for each tip and publishes the winner through `best()`. After Ethereum accepts both proofs, the losing Hegemon miner extends its fork. A relayer submits the new proof to the same contract, which updates its winning tip. [Solidity follower](contracts/AsertFollower.sol) · [Recorded run](evidence/summary.json)
 
-The same verifier runs on Ethereum Sepolia. [Public follower and verification commands](#ethereum-sepolia)
+The same verifier runs on Ethereum Sepolia. A read-only companion can check any block ID in the accepted Hegemon history. [Public follower](#ethereum-sepolia) · [Random-block check](#check-a-hegemon-block-on-sepolia)
 
 ## Run the two local networks
 
@@ -107,6 +107,33 @@ To independently verify the published ledger, run the following command from thi
 
 ```sh
 npm run sepolia -- audit
+```
+
+### Check a Hegemon block on Sepolia
+
+The membership contract at `0xE0861DfC974BD994332f3739ddD8AD7e39B62b8C` reads `best()` on the original follower at `0xdf5843bf9CcDb9acC4a961b0A3e96D5AbCCA39B0` on every call. The follower originally exposed historical openings only during fork-choice proof submissions. Its winning header ID also authenticates the root over its predecessors, so the companion can serve independent membership queries after those sessions finish. [Membership contract](https://sepolia.etherscan.io/address/0xE0861DfC974BD994332f3739ddD8AD7e39B62b8C) · [Solidity source](contracts/AsertBlockMembership.sol)
+
+From `prototypes/asert-nipopow`, run the following commands to check a uniformly random Hegemon height from genesis through the accepted tip, inclusive. The script prints the Hegemon height and ID, accepted tip, Sepolia block and Boolean result. Each query uses `eth_call` and works without a wallet.
+
+```sh
+npm ci --omit=dev
+npm run membership
+```
+
+By default the script builds its witness from the original miner's recorded 1,751 block IDs and tip header. Set `HEGEMON_RPC` to read the history directly from an ASERT Development node holding the accepted tip. The script walks native proof packets backwards by immutable tip ID. When the public winner changes, live mode can build openings for the new history. All Ethereum reads use one canonical Sepolia block hash. The default is the latest finalized block. `SEPOLIA_RPC_URL` selects another archive-capable endpoint. [Script](membership.mjs) · [Recorded native history](evidence/membership-history.json.gz)
+
+The Solidity function is `verifyBlock(uint64 height, bytes32 blockId, (bytes tipHeader, bytes32[] peaks, bytes32[] siblings) proof) → bool`. For an ancestor, supply the winning native tip header, MMR peaks from largest tree to smallest, and sibling hashes from leaf to peak. The contract recomputes the tip's ID, matches the root to the supplied peaks, and opens the claimed ID at the claimed height. For the tip itself, supply the empty proof `("0x", [], [])`. A wrong ID, stale tip witness or malformed proof returns `false`. The companion also exposes `requireBlock` with the same arguments for callers who want a revert reason.
+
+The live-node random draw selected Hegemon height 899. Its proof returned `true` at Sepolia block 12,306,348. An additional query succeeded for height 37, below the winning proof's exact suffix and outside its sampled headers. The competing fork's ID at height 1,400 and an altered sibling for block 899 both returned `false`. Replay the random draw with the following command. The `--proof` option prints the witness and complete Ethereum calldata. [Deployment, proof and checks](evidence/sepolia-membership.json)
+
+```sh
+npm run membership -- --height 899 --at 12306348 --proof
+```
+
+To check an ID of your own, pass `--height` and `--block-id` together. For example, this real block was the losing fork's tip. The command prints `"verified": false` and exits with status 1.
+
+```sh
+npm run membership -- --height 1400 --block-id 0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785 --at 12306348
 ```
 
 ### Reproduce a public deployment

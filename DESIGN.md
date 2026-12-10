@@ -1834,3 +1834,9 @@ contract compares completed proofs by cumulative work, height and displayed
 block ID. The Sepolia relayer uses a dedicated testnet signer and a persistent
 transaction plan. The deployed verifier and native proof format are shared by
 both Ethereum environments. [Prototype and runbook](prototypes/asert-nipopow/README.md)
+
+The Sepolia block membership contract binds its follower address at deployment.
+Each view call reads the current winner. For an ancestor it authenticates the
+supplied tip header against that winner, then opens the claimed block ID at
+its height under the header's MMR root. The tip itself is already identified by
+the follower. [Membership interface](prototypes/asert-nipopow/contracts/AsertBlockMembership.sol)

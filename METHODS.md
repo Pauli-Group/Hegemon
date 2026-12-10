@@ -2799,3 +2799,11 @@ the corresponding completion receipt's block. The public audit checks the
 signed transaction inputs against the locally generated proofs, verifies the
 runtime bytecode and computes gas cost from finalized Ethereum receipts.
 [Sepolia runbook](prototypes/asert-nipopow/README.md#ethereum-sepolia)
+
+The membership experiment draws a uniform integer from zero through the
+accepted height. A local node supplies block IDs by immutable tip ancestry.
+The script constructs the native BLAKE3 MMR authentication path, then reads the
+winner and calls the verifier at one canonical Ethereum block hash. The recorded
+experiment also queries a block outside the winning proof's sampled headers and
+exact suffix, a competing block at the same height, and a corrupted path.
+[Repeat the membership check](prototypes/asert-nipopow/README.md#check-a-hegemon-block-on-sepolia)
