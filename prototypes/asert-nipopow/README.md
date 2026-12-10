@@ -1,8 +1,10 @@
-# Follow Hegemon ASERT forks on local Ethereum
+# Follow Hegemon ASERT forks on Ethereum
 
 Two Hegemon nodes mine competing forks. An Ethereum contract verifies a non-interactive proof of proof of work (NiPoPoW) for each tip and publishes the winner through `best()`. After Ethereum accepts both proofs, the losing Hegemon miner extends its fork. A relayer submits the new proof to the same contract, which updates its winning tip. [Solidity follower](contracts/AsertFollower.sol) · [Recorded run](evidence/summary.json)
 
-## Run the two networks
+The same verifier runs on Ethereum Sepolia. [Public follower and verification commands](#ethereum-sepolia)
+
+## Run the two local networks
 
 From the repository root, use the pinned Rust toolchain and Node.js 20.19 or newer. The repository's first-run setup is `make setup`. For an already provisioned checkout, run the following commands.
 
@@ -89,7 +91,23 @@ npm ci
 npm run sepolia -- status
 ```
 
-The default HTTPS endpoint is the PublicNode Ethereum Sepolia RPC. Set `SEPOLIA_RPC_URL` to select another Sepolia endpoint. A host that requires an HTTP proxy can use Node.js 24 with `NODE_USE_ENV_PROXY=1`.
+Deployment and status use PublicNode by default. The audit reads historical contract state through Tenderly's public Sepolia gateway. Set `SEPOLIA_RPC_URL` to choose another endpoint with the RPC methods and history needed for the command. A host that requires an HTTP proxy can use Node.js 24 with `NODE_USE_ENV_PROXY=1`.
+
+### Measured public fork choice
+
+| Hegemon height | Cumulative work | Sepolia block | Gas used by proof | Final transaction |
+| ---: | ---: | ---: | ---: | --- |
+| 1,500 | 6,000 | 12,306,033 | 756,078,149 | [Receipt](https://sepolia.etherscan.io/tx/0xf6a90e43f786ea180d8c328cde20ffd7da4e604a74f4cb5d4f732a9ae4fe1c62) |
+| 1,400 | 6,960 | 12,306,056 | 644,225,015 | [Receipt](https://sepolia.etherscan.io/tx/0x8c3aa33bb7c4cdf393ddf3ab91b551c8a0aebb1e2f02fc19389264734350ed5e) |
+| 1,750 | 7,000 | 12,306,082 | 792,820,690 | [Receipt](https://sepolia.etherscan.io/tx/0x484eeb00175e91f6fdf54dbc0e30753335e57ff2e09d0f71aaf770901eba0a36) |
+
+The shorter fork took the lead at 6,960 work. The original fork regained it at 7,000. Deployment and the three proofs used **2,212,874,735 gas** across 417 successful transactions and cost **0.002617771893115835 Sepolia ETH**. The audit checked every transaction's calldata and fee across 72 canonical Ethereum blocks. Historical calls at block 12,306,012 rejected a corrupted MMR sibling and a premature `finish()`. [Public receipts](evidence/sepolia.json) · [Finalized audit](evidence/sepolia-audit.json)
+
+To independently verify the published ledger, run the following command from this directory.
+
+```sh
+npm run sepolia -- audit
+```
 
 ### Reproduce a public deployment
 
@@ -106,7 +124,7 @@ npm run sepolia -- run
 
 Preflight reads the live balance and fees, checks Sepolia's genesis hash, and matches a contract creation simulation against the expected runtime. With sufficient test ETH it simulates each proof's beginning, first historical opening and first suffix batch using `eth_simulateV1`. The comparison uses 417 zero-value EIP-1559 transactions, including deployment. The configured fee ceiling is 2,000,000 wei per gas. The sum of all gas limits at that ceiling is **0.00763 Sepolia ETH**. Actual fees come from the mined receipts.
 
-The public runner sends up to six consecutive nonces at once and checks each receipt. It reads the getter and event at each completed proof's block before starting the next candidate. To resume after an interruption, rerun the same command with the same signer and run directory. The manifest binds the first nonce, destination, calldata plan and fee policy. Signatures and transaction hashes are reproducible. Once the final proof's block reaches Ethereum finality, the runner writes `sepolia-result.json`.
+The public runner sends up to six consecutive nonces at once and checks each receipt. It reads the getter and event at each completed proof's block before starting the next candidate. To resume after an interruption, rerun the same command with the same signer and run directory. If the deployment block has aged out of the provider's state history, set `SEPOLIA_RPC_URL` to an archive endpoint for the resume. The manifest binds the first nonce, destination, calldata plan and fee policy. Signatures and transaction hashes are reproducible. Once the final proof's block reaches Ethereum finality, the runner writes `sepolia-result.json`.
 
 ```sh
 npm run sepolia -- audit "$SEPOLIA_RUN_DIR/sepolia-result.json"

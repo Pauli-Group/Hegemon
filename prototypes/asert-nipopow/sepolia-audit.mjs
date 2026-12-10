@@ -10,8 +10,17 @@ export async function auditFinalized(rpc, record) {
     assert.equal(record.chainId, chainId);
     assert.equal(record.planSha256, plan.digest);
     assert.equal(record.contract, plan.contract);
+    assert.equal(record.codeHash, plan.codeHash);
+    assert.equal(record.epoch, plan.epoch);
+    assert.equal(record.transactions, plan.steps.length);
+    assert.equal(record.winners.length, plan.checks.length);
     assert.equal(record.receipts.length, plan.steps.length);
     const finalized = await rpc('eth_getBlockByNumber', ['finalized', false]);
+    assert.ok(Number.isSafeInteger(record.finalizedAtBlock));
+    assert.ok(
+        record.finalizedAtBlock <= Number(finalized.number),
+        'recorded finality is ahead of the RPC',
+    );
     const witnesses = [];
     const blockTransactions = new Map();
     let paid = 0n,
@@ -32,6 +41,9 @@ export async function auditFinalized(rpc, record) {
                 step = plan.steps[i],
                 entry = group[offset];
             assert.ok(tx && receipt, 'missing Sepolia transaction ' + entry.hash);
+            assert.equal(entry.method, step.kind);
+            assert.equal(entry.phase, step.phase);
+            assert.equal(entry.status, 1);
             assert.equal(tx.hash, entry.hash);
             assert.equal(receipt.transactionHash, entry.hash);
             assert.equal(Number(tx.chainId), chainId);
@@ -45,10 +57,14 @@ export async function auditFinalized(rpc, record) {
             assert.equal(BigInt(tx.maxPriorityFeePerGas), maxPriorityFeePerGas);
             assert.equal(Number(receipt.status), 1);
             assert.equal(tx.blockHash, receipt.blockHash);
+            assert.equal(tx.blockNumber, receipt.blockNumber);
             assert.equal(Number(receipt.blockNumber), entry.block);
             assert.equal(Number(receipt.gasUsed), entry.gas);
             assert.equal(BigInt(receipt.effectiveGasPrice), BigInt(entry.effectiveGasPriceWei));
-            assert.ok(entry.block <= Number(finalized.number), 'receipt awaits Sepolia finality');
+            assert.ok(
+                entry.block <= record.finalizedAtBlock,
+                'receipt exceeds the recorded finalized block',
+            );
             const list = blockTransactions.get(receipt.blockNumber) || [];
             list.push({ hash: entry.hash, blockHash: receipt.blockHash });
             blockTransactions.set(receipt.blockNumber, list);
@@ -69,6 +85,7 @@ export async function auditFinalized(rpc, record) {
     assert.equal(paid, BigInt(record.gasPaidWei));
     assert.equal(gas, BigInt(record.gasUsed));
     assert.ok(paid <= plan.gasBound * maxFeePerGas);
+    assert.equal(witnesses[0].transactionHash, record.deployment);
     assert.equal(getAddress(witnesses[0].contractAddress), plan.contract);
     assert.equal(
         keccak256(await rpc('eth_getCode', [plan.contract, finalized.number])),
@@ -98,7 +115,14 @@ export async function auditFinalized(rpc, record) {
                 event.args.work === work &&
                 event.args.becameBest,
         );
-        assert.equal(record.winners[phase].transaction, r.transactionHash);
+        assert.deepEqual(record.winners[phase], {
+            tip,
+            height: Number(height),
+            work: String(work),
+            transaction: r.transactionHash,
+            block: Number(r.blockNumber),
+            blockHash: r.blockHash,
+        });
     }
     // A historical eth_call cannot spend funds or change the deployed state.
     const block = witnesses[1].blockNumber;

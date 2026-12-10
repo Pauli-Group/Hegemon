@@ -1,0 +1,18 @@
+{
+  "contract": "0xdf5843bf9CcDb9acC4a961b0A3e96D5AbCCA39B0",
+  "runtimeKeccak256": "0xa37c0c84398afd9884d8a8771b16cd06e9e27cd2c071abe528f16eb0f1721116",
+  "verifiedTransactions": 417,
+  "verifiedCalldataBytes": 2681047,
+  "canonicalBlocks": 72,
+  "checkedFinalizedBlock": 12306099,
+  "checkedFinalizedHash": "0xff79aaa8288ae0ff06ebce7cfe9a61142cc354cb7eba86bccf1cfc69e98b792a",
+  "gasUsed": "2212874735",
+  "gasPaidWei": "2617771893115835",
+  "maximumRunCostWei": "7630000000000000",
+  "negativeCalls": {
+    "block": 12306012,
+    "blockHash": "0xfc22d9448179e0a886eea8a96c3ca2b607e2f9575684663ec7a68c8197eddfe9",
+    "corruptedOpening": "terminal MMR opening",
+    "prematureFinish": "incomplete proof"
+  }
+}

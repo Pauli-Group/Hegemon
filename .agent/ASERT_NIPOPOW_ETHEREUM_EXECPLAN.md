@@ -53,9 +53,11 @@ journal. A restart recovers the deployment and pending transactions by hash.
 - [x] Verified the public Sepolia chain ID and genesis, checked fees and created a dedicated testnet signer.
 - [x] Matched the Sepolia runtime at its public address and rechecked native replay on both original Hegemon nodes.
 - [x] Confirmed the height-1,500 candidate and checked its getter and event on Sepolia.
-- [ ] Verify the remaining fork changes and retain canonical receipts and native comparisons.
+- [x] Confirmed the height-1,400 and height-1,750 fork changes, waited for Ethereum finality, and audited the public transactions against the original packets and native comparisons.
 
-Sepolia's simulated code-deposit cost was 19,750,881 gas. The public runner
-therefore uses a separate deployment gas limit, verified by simulating the
-actual creation, proof setup, historical opening and first consecutive batch for
-each tip. The fee ceiling for the entire fixed plan is 0.00763 Sepolia ETH.
+Sepolia charged 19,750,881 gas for deployment, matching the preflight simulation.
+The runner uses a separate deployment gas limit and simulates creation, proof
+setup, a historical opening and the first consecutive batch for each tip.
+The fee ceiling for the entire fixed plan is 0.00763 Sepolia ETH.
+
+All 417 transactions finalized at a total cost of 0.002617771893115835 Sepolia ETH. The evidence records the deployed bytecode hash, the three winners checked against native replay, receipt fees and historical rejection checks. [Public receipts](../prototypes/asert-nipopow/evidence/sepolia.json) · [Audit](../prototypes/asert-nipopow/evidence/sepolia-audit.json)

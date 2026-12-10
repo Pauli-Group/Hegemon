@@ -1823,12 +1823,14 @@ versioned final binaries require fresh artifact provenance and affected checks.
 See [the operator guide](config/testnet/0.11/README.md) and
 [release checklist](docs/releases/v0.11.md).
 
-## Local ASERT NiPoPoW follower
+## Following local ASERT forks on Ethereum
 
 The isolated ASERT Development manifest commits a one-minute spacing, a one-hour
 half-life and fixed block-one target. From block two, template construction,
 block admission, sync and replay derive the child target with the v0.11.6
-integer ASERT calculation. A local Ethereum follower verifies Hegemon V2
+integer ASERT calculation. The Solidity follower verifies Hegemon V2
 headers and historical work intervals against the native header MMR. The
 contract compares completed proofs by cumulative work, height and displayed
-block ID. [Prototype and local runbook](prototypes/asert-nipopow/README.md)
+block ID. The Sepolia relayer uses a dedicated testnet signer and a persistent
+transaction plan. The deployed verifier and native proof format are shared by
+both Ethereum environments. [Prototype and runbook](prototypes/asert-nipopow/README.md)

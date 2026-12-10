@@ -18,7 +18,11 @@ import {
 const mode = process.argv[2] || 'preflight';
 if (!['preflight', 'run', 'status', 'audit'].includes(mode))
     throw Error('Usage: npm run sepolia -- preflight|run|status [CONTRACT]|audit [RECEIPT_FILE]');
-const url = process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com';
+const defaultRpc =
+    mode === 'audit'
+        ? 'https://sepolia.gateway.tenderly.co'
+        : 'https://ethereum-sepolia-rpc.publicnode.com';
+const url = process.env.SEPOLIA_RPC_URL || defaultRpc;
 if (new URL(url).protocol !== 'https:') throw Error('Expected an HTTPS Sepolia RPC endpoint');
 const dir = process.env.SEPOLIA_RUN_DIR ? resolve(process.env.SEPOLIA_RUN_DIR) : null;
 if (mode === 'run' && !dir)
