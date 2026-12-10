@@ -204,6 +204,8 @@ npm run premainnet:sepolia -- watch public-headers.scale.gz
 
 The watcher starts submitting when the node is **more than 50 blocks ahead**. It verifies the archive endpoint against the node, simulates up to four consecutive batches per window, and resumes any journaled window after a restart. When it catches up, it checks again every 30 seconds. Add `--once` after the archive path to check once and submit at most one window.
 
+The watcher budgets each window against the signer's current balance. It reduces the window and batch size as needed, down to one header per submission. If the signer cannot cover even that batch under the configured fee ceiling, the watcher keeps checking every 30 seconds and resumes when a batch fits.
+
 Keep the archive current with the native exporter. If `HEGEMON_REFRESH_HEADERS` names an executable, the watcher calls it with the archive path when the current archive can no longer advance the follower. Use an atomic replacement for the archive. For a private node, `HEGEMON_STATUS_COMMAND` can supply the same data over its authorized connection. The executable prints a JSON object with `genesis`, `height`, and `tip`. When passed a height, it also returns the canonical block ID at that height as `ancestor`.
 
 The exact bootstrap has verification work proportional to the additional headers. Activating sparse public-chain updates requires a policy for mining conditions and work limits. [Public bootstrap construction](https://github.com/willpiam/ASERT-NiPoPoWs/blob/master/paper/bootstrap.tex)

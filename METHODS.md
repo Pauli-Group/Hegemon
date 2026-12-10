@@ -2827,7 +2827,9 @@ syncing. [Reproduce the public bootstrap](prototypes/asert-nipopow/README.md#fol
 A running relayer checks the native node's height against the Sepolia
 winner. A lag over 50 headers starts a catch-up run using an archive that
 matches the node's canonical block ID. The relayer simulates consecutive
-batches in order and journals them before submission. [Relayer runbook](prototypes/asert-nipopow/README.md#follow-public-pre-mainnet-on-sepolia)
+batches in order and journals them before submission. It sizes each window
+against the signer's current balance, reducing the batch size to a single
+header if needed. [Relayer runbook](prototypes/asert-nipopow/README.md#follow-public-pre-mainnet-on-sepolia)
 
 For the combined contract, both inclusion checks use the exact follower's
 winning tip in the same contract. The Sepolia handoff records the predecessor

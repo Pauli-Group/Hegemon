@@ -263,9 +263,12 @@ async function nativeStatus(height) {
 
 async function prepareWindow(archive, startHeight, goal, stateRef) {
     const block = await readChain('eth_getBlockByHash', [stateRef.blockHash, false]);
-    assert.ok(block && BigInt(block.baseFeePerGas) + BigInt(relayPriorityFeeWei) <= maxFeePerGas,
+    assert.ok(block && BigInt(block.baseFeePerGas) <= maxFeePerGas,
         'Sepolia base fee exceeds the relay fee ceiling');
     const nonce = await idleNonce(await signerNonce(stateRef));
+    const gasFailure = /out of gas|gas limit|gas cap|gas required exceeds|intrinsic gas too low|insufficient (funds|balance).*gas/i;
+    const balanceAt = async (at) => BigInt(await readChain('eth_getBalance', [from, at]));
+    let availableGas = (await balanceAt(stateRef)) / maxFeePerGas;
     for (let count = 4, size = 16; ; ) {
         const steps = [];
         for (let height = startHeight; height < goal && steps.length < count; ) {
@@ -274,32 +277,48 @@ async function prepareWindow(archive, startHeight, goal, stateRef) {
                 height: end, id: archive.blockIds[end], priorityFeeWei: relayPriorityFeeWei });
             height = end;
         }
-        const calls = steps.map((step, i) => ({
-            from, to: step.to, data: step.data, nonce: toQuantity(nonce + i), gas: toQuantity(maxRelayGas),
-            maxFeePerGas: toQuantity(maxFeePerGas), maxPriorityFeePerGas: toQuantity(relayPriorityFeeWei),
-        }));
-        const [simulation] = await rpc('eth_simulateV1', [
-            { blockStateCalls: [{ calls }], validation: true }, block.number,
-        ]);
-        assert.equal((await rpc('eth_getBlockByNumber', [block.number, false])).hash, stateRef.blockHash,
-            'Sepolia changed during simulation');
-        assert.equal(simulation.calls.length, steps.length, 'incomplete Sepolia simulation');
-        const failed = simulation.calls.find((result) => Number(result.status) !== 1);
-        const gas = simulation.calls.map((result) => Math.ceil(Number(result.gasUsed) * 1.12));
-        if (failed) assert.match(failed.error?.message || '', /out of gas|gas limit|gas cap/i,
-            failed.error?.message || 'Sepolia rejected a header batch');
-        if (!failed && gas.every((limit) => limit <= maxRelayGas)) {
-            const currentBalance = BigInt(await rpc('eth_getBalance', [from, 'latest']));
-            const budget = gas.reduce((sum, limit) => sum + maxCost(limit), 0n);
-            if (budget <= currentBalance) {
-                return { firstNonce: nonce, steps: steps.map((step, i) => ({ ...step, gasLimit: gas[i] })) };
+        // Reserve the maximum fees for the whole pending window.
+        const gasLimit = Math.min(maxRelayGas, Number(availableGas / BigInt(steps.length)));
+        let simulation;
+        if (gasLimit >= 21_000) {
+            const calls = steps.map((step, i) => ({
+                from, to: step.to, data: step.data, nonce: toQuantity(nonce + i), gas: toQuantity(gasLimit),
+                maxFeePerGas: toQuantity(maxFeePerGas), maxPriorityFeePerGas: toQuantity(relayPriorityFeeWei),
+            }));
+            try {
+                [simulation] = await rpc('eth_simulateV1', [
+                    { blockStateCalls: [{ calls }], validation: true }, block.number,
+                ]);
+                assert.ok(simulation, 'empty Sepolia simulation');
+            } catch (error) {
+                if (!gasFailure.test(error.message)) throw error;
             }
-            assert.ok(steps.length > 1, 'Sepolia signer needs test ETH for the next batch');
+        }
+        if (simulation) {
+            assert.equal((await rpc('eth_getBlockByNumber', [block.number, false])).hash, stateRef.blockHash,
+                'Sepolia changed during simulation');
+            assert.equal(simulation.calls.length, steps.length, 'incomplete Sepolia simulation');
+            const failed = simulation.calls.find((result) => Number(result.status) !== 1);
+            if (failed) {
+                assert.match(failed.error?.message || '', gasFailure,
+                    failed.error?.message || 'Sepolia rejected a header batch');
+            } else {
+                const gas = simulation.calls.map((result) => Math.min(gasLimit, Math.ceil(Number(result.gasUsed) * 1.12)));
+                const currentBalance = await balanceAt('latest');
+                const budget = gas.reduce((sum, limit) => sum + maxCost(limit), 0n);
+                if (budget <= currentBalance) {
+                    return { firstNonce: nonce, steps: steps.map((step, i) => ({ ...step, gasLimit: gas[i] })) };
+                }
+                availableGas = currentBalance / maxFeePerGas;
+            }
         }
         if (steps.length > 1) count = Math.floor(steps.length / 2);
         else {
-            assert.ok(size > 1, 'single Hegemon header exceeds the relay gas limit');
-            size = Math.floor(size / 2);
+            const headerCount = steps[0].height - startHeight;
+            assert.ok(headerCount > 1, availableGas < BigInt(maxRelayGas)
+                ? 'waiting for enough Sepolia ETH for a one-header batch'
+                : 'single Hegemon header exceeds the relay gas limit');
+            size = Math.floor(headerCount / 2);
         }
     }
 }
