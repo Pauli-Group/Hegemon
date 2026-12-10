@@ -103,5 +103,23 @@
     "localEvmMembershipCalls": 1751,
     "tip": "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
     "height": 1750
+  },
+  "finality": {
+    "number": 12306365,
+    "hash": "0x31a250a01114ecf5ce800c6d856776b5aa2582b432dfa5ce164c1b1afc5011c7",
+    "exampleReplayed": true
+  },
+  "finalizedRandomCheck": {
+    "sepoliaBlock": 12306365,
+    "sepoliaBlockHash": "0x31a250a01114ecf5ce800c6d856776b5aa2582b432dfa5ce164c1b1afc5011c7",
+    "follower": "0xdf5843bf9CcDb9acC4a961b0A3e96D5AbCCA39B0",
+    "membershipContract": "0xE0861DfC974BD994332f3739ddD8AD7e39B62b8C",
+    "acceptedTip": "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
+    "acceptedHeight": 1750,
+    "acceptedWork": "7000",
+    "source": "recorded Hegemon history",
+    "height": 1275,
+    "blockId": "0x1b3bc9c62c062975d04cba111c16c03c3c023c67588e4eca4a5602f9f8af6518",
+    "verified": true
   }
 }

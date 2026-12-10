@@ -71,7 +71,7 @@ Anyone should be able to choose a Hegemon height and ask Ethereum whether a spec
 - [x] Inspected the public follower, the native proof export and the Merkle mountain range (MMR) libraries. The accepted ID commits to the tip header and its root over all preceding block IDs.
 - [x] Implemented the view and exercised ancestors, the tip, genesis, corrupted witnesses and two fork changes with real mined headers.
 - [x] Deployed the companion at Sepolia block 12,306,340 and checked a random live-node block at 12,306,348. Replayed the identical calldata using a clean installation and the distributed history.
-- [ ] Record Ethereum finality for the deployment and the random check.
+- [x] Confirmed the deployment and the original random query at finalized Sepolia block 12,306,365. The default command then drew height 1,275 and returned true.
 
 ### Decision log and discoveries
 

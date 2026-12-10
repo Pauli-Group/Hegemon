@@ -130,6 +130,8 @@ The live-node random draw selected Hegemon height 899. Its proof returned `true`
 npm run membership -- --height 899 --at 12306348 --proof
 ```
 
+Sepolia finalized the deployment and this query by block 12,306,365. At that checkpoint the default command drew Hegemon height 1,275 and returned `true` from a clean installation.
+
 To check an ID of your own, pass `--height` and `--block-id` together. For example, this real block was the losing fork's tip. The command prints `"verified": false` and exits with status 1.
 
 ```sh
