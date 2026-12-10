@@ -6398,12 +6398,16 @@ impl NativeNode {
         let cumulative_work = cumulative_work.map_err(native_work_template_admission_error)?;
         // ASIC nTime is a 32-bit Unix second. Keep the committed native
         // timestamp exactly representable by the advertised 80-byte header.
-        let template_timestamp_ms = current_time_ms().div_ceil(1_000).saturating_mul(1_000).max(
-            best.timestamp_ms
-                .div_euclid(1_000)
-                .saturating_add(1)
-                .saturating_mul(1_000),
-        );
+        let template_timestamp_ms = if network_profile::is_nipopow_network(&best.chain_id) {
+            nipopow::mining_timestamp(height, best.timestamp_ms)?
+        } else {
+            current_time_ms().div_ceil(1_000).saturating_mul(1_000).max(
+                best.timestamp_ms
+                    .div_euclid(1_000)
+                    .saturating_add(1)
+                    .saturating_mul(1_000),
+            )
+        };
         self.retain_current_asset_reference_candidates(&mut pending_actions, &best, height)?;
         retain_one_native_controlled_asset_action(&mut pending_actions);
         let v8_actions = pending_actions
@@ -8772,6 +8776,7 @@ impl NativeNode {
             .pow_retarget_anchor_from_parent(parent, new_height, &[])?
             .map(|anchor| anchor.timestamp_ms);
         native_asic_expected_pow_bits_from_schedule(
+            &parent.chain_id,
             self.config.pow_bits,
             parent.pow_bits,
             parent.height,
@@ -8825,6 +8830,7 @@ impl NativeNode {
             None
         };
         native_asic_expected_pow_bits_from_schedule(
+            &parent.chain_id,
             self.config.pow_bits,
             parent.pow_bits,
             parent.height,
@@ -8857,6 +8863,7 @@ impl NativeNode {
             .pow_retarget_anchor_from_parent(parent, new_height, validated_batch_prefix)?
             .map(|anchor| anchor.timestamp_ms);
         native_asic_expected_pow_bits_from_schedule(
+            &parent.chain_id,
             self.config.pow_bits,
             parent.pow_bits,
             parent.height,
@@ -9085,6 +9092,7 @@ impl NativeNode {
             None
         };
         native_asic_expected_pow_bits_from_schedule(
+            &parent.chain_id,
             self.config.pow_bits,
             parent.pow_bits,
             parent.height,

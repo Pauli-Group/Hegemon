@@ -15,6 +15,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum OfflineCommand {
+    /// Print the isolated ASERT Development manifest for the NiPoPoW follower.
+    NipopowManifest,
     /// Verify local proof bytes only; does not accept a transaction or open node state.
     VerifyPrivateSpend {
         #[arg(long, value_name = "PATH")]
@@ -156,8 +158,20 @@ fn verify_offline(statement: &Path, proof: &Path) -> anyhow::Result<()> {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if let Some(OfflineCommand::VerifyPrivateSpend { statement, proof }) = cli.command {
-        return verify_offline(&statement, &proof);
+    match cli.command {
+        Some(OfflineCommand::VerifyPrivateSpend { statement, proof }) => {
+            return verify_offline(&statement, &proof)
+        }
+        Some(OfflineCommand::NipopowManifest) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &hegemon_node::native::network_profile::nipopow_manifest()
+                )?
+            );
+            return Ok(());
+        }
+        None => {}
     }
     tracing_subscriber::fmt()
         .with_env_filter(

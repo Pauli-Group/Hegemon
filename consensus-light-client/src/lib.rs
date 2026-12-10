@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 use codec::{Decode, Encode};
 use core::cmp::Ordering;
 
+mod asert;
+pub use asert::{asert_next_bits, AsertAnchor};
 mod bitcoin_pow;
 mod v3;
 pub use bitcoin_pow::{
@@ -98,6 +100,9 @@ pub const HEGEMON_RISC0_BRIDGE_IMAGE_ID_V1: Hash32 = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LightClientError {
+    InvalidAsertAnchor,
+    InvalidAsertParameters,
+    AsertArithmeticOverflow,
     InvalidCompactTarget,
     InsufficientWork,
     ParentHashMismatch,

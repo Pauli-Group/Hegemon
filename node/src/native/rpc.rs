@@ -305,9 +305,16 @@ pub(crate) fn dispatch_rpc_method(
             {
                 methods.push("hegemon_developmentPendingActionChunk");
             }
+            if network_profile::is_nipopow_network(&node.config.chain_id())
+                && node.config.rpc_addr.ip().is_loopback()
+                && policy == RpcMethodPolicy::Unsafe
+            {
+                methods.extend(["hegemon_nipopowProof", "hegemon_nipopowReplay"]);
+            }
             methods.sort_unstable();
             Ok(json!({ "methods": methods }))
         }
+        "hegemon_nipopowProof" | "hegemon_nipopowReplay" => nipopow::rpc(node, method, params),
         "system_health" => {
             let (syncing, _) = node.sync_status_fields();
             Ok(json!({

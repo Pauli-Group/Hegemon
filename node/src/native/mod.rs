@@ -4731,6 +4731,7 @@ pub(crate) mod poseidon2_v8_state;
 pub(crate) mod poseidon2_v8_verifier;
 mod rp06_verifier;
 pub use network_profile::{NativeNetworkIdentity, NativeNetworkManifest, NativeNetworkProfile};
+mod nipopow;
 mod pow;
 #[cfg(test)]
 mod reorg_wal;

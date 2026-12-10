@@ -1,0 +1,2 @@
+# Preserve the upstream vector checksums, including final blank lines.
+run[0-9][0-9] -text -whitespace

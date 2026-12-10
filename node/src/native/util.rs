@@ -206,6 +206,8 @@ pub(crate) fn is_unsafe_rpc_method(method: &str) -> bool {
     matches!(
         method,
         "hegemon_startMining"
+            | "hegemon_nipopowProof"
+            | "hegemon_nipopowReplay"
             | "hegemon_stopMining"
             | "hegemon_poolWork"
             | "hegemon_compactJob"

@@ -1872,6 +1872,7 @@ fn actual_native_recovery_zero_proof_maturity_bootstrap() {
                     .timestamp_ms
             });
         let expected_bits = native_asic_expected_pow_bits_from_schedule(
+            &parent.chain_id,
             TEST_POW_BITS,
             parent.pow_bits,
             parent.height,

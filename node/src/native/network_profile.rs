@@ -4,6 +4,29 @@ use super::*;
 use clap::ValueEnum;
 
 const NETWORK_MANIFEST_SCHEMA: &str = "hegemon.native.network-manifest.v1";
+const NIPOPOW_SCHEMA: &str = "hegemon.native.network-manifest.asert-nipopow-dev.v1";
+pub(crate) const NIPOPOW_BITS: u32 = 0x203f_ffff;
+pub(crate) const NIPOPOW_SPACING: u64 = 60_000;
+pub(crate) const NIPOPOW_HALF_LIFE: u64 = 3_600_000;
+
+/// The schema and exact manifest bind the Development ASERT anchor and scheduler.
+pub fn nipopow_manifest() -> NativeNetworkManifest {
+    let mut manifest = NativeNetworkIdentity::development().manifest.unwrap();
+    manifest.schema = NIPOPOW_SCHEMA.into();
+    manifest.pow_bits = NIPOPOW_BITS;
+    manifest
+}
+
+pub(crate) fn is_nipopow_network(chain_id: &[u8; 32]) -> bool {
+    static ID: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    chain_id
+        == ID.get_or_init(|| {
+            NativeNetworkIdentity::from_manifest(nipopow_manifest())
+                .expect("compiled ASERT Development manifest")
+                .chain_id()
+        })
+}
+
 const NETWORK_ID_DOMAIN: &[u8] = b"hegemon.native.network-id.v1\0";
 
 /// Separate launch-admission rules commitment. It does not alter legacy header
@@ -388,7 +411,13 @@ impl NativeNetworkIdentity {
     }
 
     pub fn from_manifest(mut manifest: NativeNetworkManifest) -> Result<Self> {
-        if manifest.schema != NETWORK_MANIFEST_SCHEMA {
+        if manifest.schema == NIPOPOW_SCHEMA {
+            if manifest != nipopow_manifest() {
+                return Err(anyhow!(
+                    "ASERT Development manifest differs from the fixed local profile"
+                ));
+            }
+        } else if manifest.schema != NETWORK_MANIFEST_SCHEMA {
             return Err(anyhow!("unsupported native network manifest schema"));
         }
         if manifest.profile == NativeNetworkProfile::Legacy {

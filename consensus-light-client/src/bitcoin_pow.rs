@@ -32,7 +32,7 @@ pub const BITCOIN80_HEADER_LEN: usize = 80;
 /// unsigned compact decoder while also being positive in Bitcoin's format.
 pub const BITCOIN80_POW_LIMIT_BITS: u32 = 0x207f_ffff;
 
-fn bitcoin_compact_from_target(target: &Hash32) -> Result<u32, LightClientError> {
+pub(crate) fn bitcoin_compact_from_target(target: &Hash32) -> Result<u32, LightClientError> {
     let first = target
         .iter()
         .position(|byte| *byte != 0)

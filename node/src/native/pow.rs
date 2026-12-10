@@ -433,6 +433,7 @@ pub(crate) fn native_seal_meets_target(work_hash: &[u8; 32], pow_bits: u32) -> b
 /// Bitcoin80 blocks use the Bitcoin positive compact codec at every boundary,
 /// including the first child after a retarget and all replay/sync paths.
 pub(crate) fn native_asic_expected_pow_bits_from_schedule(
+    chain_id: &[u8; 32],
     genesis_pow_bits: u32,
     parent_pow_bits: u32,
     parent_height: u64,
@@ -440,6 +441,9 @@ pub(crate) fn native_asic_expected_pow_bits_from_schedule(
     parent_timestamp_ms: u64,
     anchor_timestamp_ms: Option<u64>,
 ) -> Result<u32> {
+    if network_profile::is_nipopow_network(chain_id) {
+        return nipopow::next_bits(parent_height, parent_timestamp_ms);
+    }
     let legacy_bits = consensus::pow::expected_pow_bits_from_schedule(
         genesis_pow_bits,
         parent_pow_bits,
@@ -481,6 +485,7 @@ pub(crate) fn native_expected_child_pow_bits_from_chain(
         None
     };
     native_asic_expected_pow_bits_from_schedule(
+        &parent.chain_id,
         genesis_pow_bits,
         parent.pow_bits,
         parent.height,
