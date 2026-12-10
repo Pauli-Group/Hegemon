@@ -1853,3 +1853,9 @@ retarget timestamp or the branch's fixed ASERT anchor. Later submitters can
 resume from that endpoint by authenticating its history peaks. Every
 verified branch competes by cumulative work, height and displayed ID.
 [Pre-mainnet follower](prototypes/asert-nipopow/contracts/PremainnetFollower.sol)
+
+The combined pre-mainnet contract owns the exact follower state and serves
+both membership views against that state. Migration sets the initial winner
+and difficulty context from a specified verified predecessor. Subsequent
+submissions use the inherited validation and fork-choice rules.
+[Combined contract](prototypes/asert-nipopow/contracts/PremainnetChain.sol)

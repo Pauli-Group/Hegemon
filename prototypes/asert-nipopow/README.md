@@ -157,6 +157,21 @@ Run the following command to exercise both views against public pre-mainnet bloc
 npm run membership:simulate
 ```
 
+### Use the combined Sepolia contract
+
+`PremainnetChain` at `0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B` accepts headers with `submit` and exposes `best()`, `verifyBlock`, and `verifyTransaction` at the same address. Both membership views read the winner returned by that contract's `best()`. The block and transaction proof formats match the original membership interface. Etherscan has verified the contract source and exposes all three views under **Read Contract**.
+
+The constructor copied the verified height-4,737 winner and its difficulty state from the original Sepolia follower. Its `previousFollower()` getter identifies the migration source. The original address defines the trusted predecessor for this deployment, and the constructor checks its runtime code hash. The relayer stopped sending to the previous address and advanced the combined contract through height 4,801 in its first window. Two RPC providers verified a block and transaction under that winner. [Combined deployment](https://sepolia.etherscan.io/address/0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B#readContract) · [Solidity source](contracts/PremainnetChain.sol) · [Handoff evidence](evidence/premainnet-combined-sepolia.json)
+
+The status command accepts the combined address. A matching archive also lets the command query both membership views at the reported tip.
+
+```sh
+SEPOLIA_CHAIN_ADDRESS=0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B \
+  npm run premainnet:sepolia -- status latest
+```
+
+For another deployment using the existing follower run directory and signer, `preflight-chain ARCHIVE` simulates migration and an extension. With the previous watcher stopped, `deploy-chain ARCHIVE` settles any journaled window and verifies the migrated winner. Set `SEPOLIA_CHAIN_ADDRESS` to the recorded new address when starting `watch`.
+
 ### Follow public pre-mainnet on Sepolia
 
 The pre-mainnet follower at `0x397B7463B9402c6d7755fFe5Bac1232A5f53C580` accepted the first 129 public Hegemon blocks at Sepolia block 12,311,469. The membership contract at `0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc` verified block 73 and its allocated-reward transaction at that checkpoint on two independent RPC providers. A changed block ID and transaction ID returned `false`. The published 129-header archive reproduces the initial update. Etherscan verified the source for both contracts. Its follower page exposes `best()` under **Read Contract**. [Follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580#readContract) · [Membership companion](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc#readContract) · [Receipts and view results](evidence/premainnet-live-sepolia.json)

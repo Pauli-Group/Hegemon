@@ -154,3 +154,22 @@ Check the public genesis and the deployed code before sending. Use the node's ca
 ### Outcomes and retrospective
 
 The first check compared Sepolia height 129 with native height 57,908 and started the catch-up. A refreshed archive through height 57,908 passed independent native replay. A restart reused the four transaction hashes in its journal and continued through Hegemon height 2,433. Etherscan matched both contracts against the original Solidity 0.8.30 Standard JSON input. [Verified follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580#code) · [Verified membership contract](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc#code)
+
+## Serve fork choice and membership at one address
+
+Add `PremainnetChain` so a caller can submit headers, read `best()` and verify a block or transaction against that same winning tip. Resume the Sepolia relay from the already verified winning history.
+
+### Progress
+
+- [x] Verified both membership views against the combined contract's own winning tip.
+- [x] Checked migration from the existing immutable follower and verified that subsequent submissions advance the combined address.
+- [x] Stopped the relay to the previous follower and moved the 50-block relay to the combined deployment.
+- [x] Published the combined contract's exact Solidity build on Etherscan.
+
+### Decision log and implementation
+
+Inherit the exact follower so header validation and the fork-choice order remain identical. Authenticate the block membership witness against inherited state and verify the transaction against its enclosing block's action commitment. The constructor starts from genesis or copies the winner and difficulty context from the specified previous follower. Migration requires a known verified predecessor address. The runtime hash checks its code version. An imported endpoint supplies difficulty context for a later submission. A competing branch still needs valid headers and sufficient work to become best. The original deployment sources stay available so their public bytecode checks remain reproducible.
+
+### Outcomes and retrospective
+
+The combined contract imported Hegemon height 4,737 from the original public follower at Sepolia block 12,311,669. The first relay window brought it to height 4,801. Two RPC providers agreed on the new winner, the stopped follower's height, both historical membership checks and rejection of a changed transaction ID. Etherscan verified the deployed bytecode and ABI. [Deployment and handoff receipts](../prototypes/asert-nipopow/evidence/premainnet-combined-sepolia.json) · [Verified contract](https://sepolia.etherscan.io/address/0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B#code)

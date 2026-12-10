@@ -1,0 +1,71 @@
+{
+  "deployment": {
+    "chainId": 11155111,
+    "from": "0x5399101f9D43da1c594ECCAca368d490c8EBF535",
+    "nonce": 717,
+    "address": "0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B",
+    "previousFollower": "0x397B7463B9402c6d7755fFe5Bac1232A5f53C580",
+    "codeHash": "0xef06f70f0d2f780490d6ddffc325cc746b7434343cb13d07971e497321008093",
+    "creationHash": "0xcd7d7d6320fc8cb740b25036e6fa448ffd6b04530d52575b2ce2b24348a90b37",
+    "gasLimit": 36000000,
+    "receipt": {
+      "hash": "0x510e492ada172b0ffe74f5babc0997fb843deb13813d487d6fcdb6c362b05738",
+      "block": 12311669,
+      "blockHash": "0xc7214c76ee5001d15350f7da245ae4029f04059159491e98101c42929e19e510",
+      "gasUsed": 26027445,
+      "feeWei": "52054890000000"
+    },
+    "initial": {
+      "follower": "0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B",
+      "membership": "0x9a95e51b86D58ca621ac0f73780Bad4268E79A0B",
+      "sepoliaBlock": 12311669,
+      "sepoliaBlockHash": "0xc7214c76ee5001d15350f7da245ae4029f04059159491e98101c42929e19e510",
+      "tip": "0x000000000000094edc593fd51ae022c08077c279c8643dee024fcd16c9679513",
+      "height": 4737,
+      "cumulativeWork": "6308247558768099308",
+      "blockOne": true,
+      "blockOneTransaction": true,
+      "wrongTransaction": false
+    }
+  },
+  "firstUpdate": {
+    "event": "submitted",
+    "height": 4753,
+    "tip": "0x000000000000190a0e535a13571a616d2ffbe766fd2d53dc759a9409ee760de5",
+    "hash": "0xb56b19abe81584f406d574314467d892d601e786d46880d62739715df4e94339",
+    "block": 12311675,
+    "blockHash": "0x793e452762323b899117fd0428e6f82dfc949b49eb12f5f4ece6fe365c311285",
+    "gasUsed": 9767596,
+    "feeWei": "17455534065256"
+  },
+  "reports": [
+    {
+      "endpoint": "ethereum-sepolia-rpc.publicnode.com",
+      "sepoliaBlock": 12311675,
+      "sepoliaHash": "0x793e452762323b899117fd0428e6f82dfc949b49eb12f5f4ece6fe365c311285",
+      "height": 4801,
+      "tip": "0x00000000000024f0ee8dd1838b4db0b8814f4566981ecd13b3f4db095cee9e33",
+      "previousHeight": 4737,
+      "submission": "0xb56b19abe81584f406d574314467d892d601e786d46880d62739715df4e94339",
+      "checks": {
+        "block": true,
+        "transaction": true,
+        "changedTransaction": false
+      }
+    },
+    {
+      "endpoint": "sepolia.gateway.tenderly.co",
+      "sepoliaBlock": 12311675,
+      "sepoliaHash": "0x793e452762323b899117fd0428e6f82dfc949b49eb12f5f4ece6fe365c311285",
+      "height": 4801,
+      "tip": "0x00000000000024f0ee8dd1838b4db0b8814f4566981ecd13b3f4db095cee9e33",
+      "previousHeight": 4737,
+      "submission": "0xb56b19abe81584f406d574314467d892d601e786d46880d62739715df4e94339",
+      "checks": {
+        "block": true,
+        "transaction": true,
+        "changedTransaction": false
+      }
+    }
+  ]
+}

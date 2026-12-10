@@ -15,8 +15,8 @@ import { chainId, genesisHash, maxFeePerGas, maxPriorityFeePerGas, runtimeHash }
 import { connectSepoliaRpc } from './sepolia-rpc.mjs';
 
 const [mode = 'preflight', archivePath, through] = process.argv.slice(2);
-assert.ok(['preflight', 'deploy', 'submit', 'status', 'watch'].includes(mode),
-    'Usage: npm run premainnet:sepolia -- preflight | deploy | status [BLOCK_TAG] [ARCHIVE] | submit ARCHIVE [THROUGH_HEIGHT] | watch ARCHIVE [--once]');
+assert.ok(['preflight', 'deploy', 'submit', 'status', 'watch', 'preflight-chain', 'deploy-chain'].includes(mode),
+    'Usage: npm run premainnet:sepolia -- preflight | deploy | preflight-chain ARCHIVE | deploy-chain ARCHIVE | status [BLOCK_TAG] [ARCHIVE] | submit ARCHIVE [THROUGH_HEIGHT] | watch ARCHIVE [--once]');
 const directory = process.env.SEPOLIA_RUN_DIR;
 assert.ok(directory || mode === 'status', 'set SEPOLIA_RUN_DIR');
 if (directory && mode !== 'status') mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -32,41 +32,60 @@ assert.equal((await rpc('eth_getBlockByNumber', ['0x0', false])).hash, genesisHa
 const from = getAddress(process.env.SEPOLIA_ADDRESS || existing?.from || '');
 const signerNonce = async (tag) => Number(await readChain('eth_getTransactionCount', [from, tag]));
 const firstNonce = existing?.firstNonce ?? await signerNonce('pending');
-const follower = getCreateAddress({ from, nonce: firstNonce });
-const membership = getCreateAddress({ from, nonce: firstNonce + 1 });
+const previousFollower = getCreateAddress({ from, nonce: firstNonce });
+const previousMembership = getCreateAddress({ from, nonce: firstNonce + 1 });
 const contracts = compile();
 const followerArtifact = contracts['PremainnetFollower.sol'].PremainnetFollower;
 const membershipArtifact = contracts['PremainnetChainMembership.sol'].PremainnetChainMembership;
-const followABI = new Interface(followerArtifact.abi);
-const memberABI = new Interface(membershipArtifact.abi);
+const chainArtifact = contracts['PremainnetChain.sol'].PremainnetChain;
+const chainABI = new Interface(chainArtifact.abi);
+const oldTarget = {
+    follower: previousFollower,
+    membership: previousMembership,
+    followABI: new Interface(followerArtifact.abi),
+    memberABI: new Interface(membershipArtifact.abi),
+    followerCodeHash: keccak256('0x' + followerArtifact.evm.deployedBytecode.object),
+    membershipCodeHash: runtimeHash(membershipArtifact, previousFollower),
+};
+function chainTarget(address) {
+    const codeHash = runtimeHash(chainArtifact, previousFollower);
+    return {
+        follower: address, membership: address, followABI: chainABI, memberABI: chainABI,
+        followerCodeHash: codeHash, membershipCodeHash: codeHash,
+    };
+}
+const chainAddress = process.env.SEPOLIA_CHAIN_ADDRESS;
+assert.ok(!chainAddress || ['watch', 'submit', 'status'].includes(mode),
+    'SEPOLIA_CHAIN_ADDRESS selects an existing combined contract');
+const target = chainAddress ? chainTarget(getAddress(chainAddress)) : oldTarget;
+const { follower, membership, followABI, memberABI } = target;
 const fixture = JSON.parse(readFileSync(new URL('./evidence/premainnet-membership-fixtures.json', import.meta.url)));
 const blockOne = indexArchive(Buffer.from(fixture.real.header.slice(2), 'hex'));
 assert.equal(blockOne.blockIds[1], fixture.real.id);
 
-const followerCodeHash = keccak256('0x' + followerArtifact.evm.deployedBytecode.object);
-const membershipCodeHash = runtimeHash(membershipArtifact, follower);
 const deployment = [
     {
         data: '0x' + followerArtifact.evm.bytecode.object,
-        creates: follower,
+        creates: previousFollower,
         gasLimit: 23_000_000,
     },
     {
         data: concat([
             '0x' + membershipArtifact.evm.bytecode.object,
-            AbiCoder.defaultAbiCoder().encode(['address'], [follower]),
+            AbiCoder.defaultAbiCoder().encode(['address'], [previousFollower]),
         ]),
-        creates: membership,
+        creates: previousMembership,
         gasLimit: 23_000_000,
     },
     {
-        to: follower,
-        data: followABI.encodeFunctionData('submit', blockOne.batch(0, 1)),
+        to: previousFollower,
+        data: oldTarget.followABI.encodeFunctionData('submit', blockOne.batch(0, 1)),
         gasLimit: 2_000_000,
     },
 ];
 const plan = {
-    chainId, from, firstNonce, follower, membership, followerCodeHash, membershipCodeHash,
+    chainId, from, firstNonce, follower: previousFollower, membership: previousMembership,
+    followerCodeHash: oldTarget.followerCodeHash, membershipCodeHash: oldTarget.membershipCodeHash,
     transactions: deployment.map(step => ({ hash: keccak256(step.data), gasLimit: step.gasLimit })),
 };
 if (existing) assert.deepEqual(plan, existing, 'deployment plan changed');
@@ -119,8 +138,8 @@ if (!existing) {
             'Sepolia simulation call ' + i + ' failed: ' + (receipt.error?.message || receipt.error?.data || receipt.gasUsed));
     }
     assert.equal(result.length, 5);
-    assert.equal(keccak256(result[0].returnData), followerCodeHash);
-    assert.equal(keccak256(result[1].returnData), membershipCodeHash);
+    assert.equal(keccak256(result[0].returnData), oldTarget.followerCodeHash);
+    assert.equal(keccak256(result[1].returnData), oldTarget.membershipCodeHash);
     for (const [i, [, iface, method]] of checks.entries()) {
         assert.equal(iface.decodeFunctionResult(method, result[deployment.length + i].returnData)[0], true);
     }
@@ -129,7 +148,7 @@ if (!existing) {
 }
 if (mode === 'preflight') process.exit(0);
 
-const signer = ['deploy', 'submit', 'watch'].includes(mode) && await Wallet.fromEncryptedJson(
+const signer = ['deploy', 'submit', 'watch', 'deploy-chain'].includes(mode) && await Wallet.fromEncryptedJson(
     readFileSync(process.env.SEPOLIA_KEYSTORE, 'utf8'),
     readFileSync(process.env.SEPOLIA_PASSWORD_FILE, 'utf8').trimEnd(),
 );
@@ -169,21 +188,27 @@ async function send(step, nonce) {
     }
 }
 
-async function state(at) {
+async function state(at, checked = target) {
+    const { follower, membership, followABI, memberABI, followerCodeHash, membershipCodeHash } = checked;
     const block = await rpc('eth_getBlockByNumber', [at, false]);
     const ref = { blockHash: block.hash, requireCanonical: true };
     assert.equal(keccak256(await readChain('eth_getCode', [follower, ref])), followerCodeHash);
-    assert.equal(keccak256(await readChain('eth_getCode', [membership, ref])), membershipCodeHash);
     assert.equal((await call(follower, followABI, 'genesis', [], ref))[0], genesis);
-    assert.equal((await call(membership, memberABI, 'follower', [], ref))[0], follower);
+    if (follower === membership) {
+        assert.equal((await call(follower, followABI, 'previousFollower', [], ref))[0], previousFollower);
+    } else {
+        assert.equal(keccak256(await readChain('eth_getCode', [membership, ref])), membershipCodeHash);
+        assert.equal((await call(membership, memberABI, 'follower', [], ref))[0], follower);
+    }
     const [tip, height, high, low] = await call(follower, followABI, 'best', [], ref);
     const result = { follower, membership, sepoliaBlock: Number(block.number), sepoliaBlockHash: block.hash,
         tip, height: Number(height), cumulativeWork: String((high << 256n) | low) };
     return { ref, result };
 }
 
-async function report(at, archive) {
-    const { ref, result } = await state(at);
+async function report(at, archive, checked = target) {
+    const { membership, memberABI } = checked;
+    const { ref, result } = await state(at, checked);
     if (archive && result.height > 0 && archive.blockIds[result.height] === result.tip) {
         const proof = membershipProof({
             blockIds: archive.blockIds.slice(0, result.height + 1),
@@ -310,7 +335,7 @@ function saveWindow(journal, window) {
 async function watch() {
     assert.ok(archivePath && (through === undefined || through === '--once'),
         'supply a header archive path and optionally --once');
-    const journal = join(directory, 'premainnet-relay-window.json');
+    const journal = join(directory, follower === membership ? 'premainnet-chain-relay-window.json' : 'premainnet-relay-window.json');
     let archive;
     let archiveStamp;
     let catchupGoal = 0;
@@ -366,6 +391,89 @@ async function watch() {
     } while (true);
 }
 
+async function deployCombined() {
+    assert.ok(archivePath && through === undefined, 'supply the canonical header archive');
+    const archive = readArchive(archivePath);
+    const planPath = join(directory, 'premainnet-chain-plan.json');
+    const oldJournal = join(directory, 'premainnet-relay-window.json');
+    const broadcast = mode === 'deploy-chain';
+    if (broadcast && existsSync(oldJournal)) {
+        await publishWindow(JSON.parse(readFileSync(oldJournal, 'utf8')), oldJournal);
+    }
+
+    const { ref, result: source } = await state('latest', oldTarget);
+    assert.ok(source.height > 0, 'the previous follower has no verified headers');
+    assert.equal(archive.blockIds[source.height], source.tip, 'archive must contain the current winning tip');
+    const recovered = broadcast && existsSync(planPath) && JSON.parse(readFileSync(planPath, 'utf8'));
+    const minedNonce = await signerNonce(ref);
+    const nonce = recovered?.nonce ?? (broadcast ? await idleNonce(minedNonce) : minedNonce);
+    const address = getCreateAddress({ from, nonce });
+    const combined = chainTarget(address);
+    const creation = {
+        creates: address,
+        data: concat([
+            '0x' + chainArtifact.evm.bytecode.object,
+            AbiCoder.defaultAbiCoder().encode(['address'], [previousFollower]),
+        ]),
+        gasLimit: 36_000_000,
+    };
+    const migration = {
+        chainId, from, nonce, address, previousFollower, codeHash: combined.followerCodeHash,
+        creationHash: keccak256(creation.data), gasLimit: creation.gasLimit,
+    };
+    if (recovered) {
+        assert.deepEqual(recovered, migration, 'combined deployment plan changed');
+    } else {
+        const end = Math.min(source.height + 8, archive.height);
+        const proof = membershipProof({
+            blockIds: archive.blockIds.slice(0, end + 1), tipHeader: archive.header(end),
+        }, 1);
+        const entry = (method, args = [], gasLimit = 2_000_000) => ({
+            to: address, data: encode(chainABI, method, args), gasLimit,
+        });
+        const steps = [creation, entry('best')];
+        if (end > source.height) steps.push(entry('submit', archive.batch(source.height, end), maxRelayGas));
+        const verifyAt = steps.length;
+        steps.push(entry('best'), entry('verifyBlock', verifyBlock(proof)), entry('verifyTransaction', verifyAction(proof)));
+        const calls = steps.map((step, i) => ({
+            from, ...(step.to ? { to: step.to } : {}), data: step.data,
+            nonce: toQuantity(nonce + i), gas: toQuantity(step.gasLimit),
+            maxFeePerGas: toQuantity(maxFeePerGas), maxPriorityFeePerGas: toQuantity(maxPriorityFeePerGas),
+        }));
+        const blockTag = toQuantity(source.sepoliaBlock);
+        const [simulated] = await rpc('eth_simulateV1', [{ blockStateCalls: [{ calls }], validation: true }, blockTag]);
+        assert.equal((await rpc('eth_getBlockByNumber', [blockTag, false])).hash, source.sepoliaBlockHash);
+        assert.equal(simulated.calls.length, steps.length);
+        for (const [i, receipt] of simulated.calls.entries()) {
+            assert.equal(Number(receipt.status), 1, receipt.error?.message || 'combined simulation call ' + i);
+        }
+        const returned = simulated.calls.map((r) => r.returnData);
+        assert.equal(keccak256(returned[0]), migration.codeHash, 'simulated runtime mismatch');
+        const imported = chainABI.decodeFunctionResult('best', returned[1]);
+        assert.deepEqual([imported[0], Number(imported[1]), String((imported[2] << 256n) | imported[3])],
+            [source.tip, source.height, source.cumulativeWork]);
+        const updated = chainABI.decodeFunctionResult('best', returned[verifyAt]);
+        assert.deepEqual([updated[0], Number(updated[1])], [archive.blockIds[end], end]);
+        assert.equal(chainABI.decodeFunctionResult('verifyBlock', returned[verifyAt + 1])[0], true);
+        assert.equal(chainABI.decodeFunctionResult('verifyTransaction', returned[verifyAt + 2])[0], true);
+        console.log(JSON.stringify({ ...migration, simulatedFrom: source.height, simulatedThrough: end,
+            simulatedGas: simulated.calls.map((r) => Number(r.gasUsed)) }));
+        if (!broadcast) return;
+        saveWindow(planPath, migration);
+    }
+
+    const receipt = await send(creation, nonce);
+    const at = toQuantity(receipt.block);
+    const [prior, initial] = await Promise.all([state(at, oldTarget), report(at, archive, combined)]);
+    assert.deepEqual([initial.tip, initial.height, initial.cumulativeWork],
+        [prior.result.tip, prior.result.height, prior.result.cumulativeWork]);
+    assert.equal(initial.blockOne, true);
+    assert.equal(initial.blockOneTransaction, true);
+    const record = { ...migration, receipt, initial };
+    writeFileSync(join(directory, 'premainnet-chain-deployment.json'), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
+    console.log(JSON.stringify(record, null, 2));
+}
+
 if (mode === 'deploy') {
     const receipts = [];
     for (const [i, step] of deployment.entries()) receipts.push(await send(step, firstNonce + i));
@@ -374,6 +482,8 @@ if (mode === 'deploy') {
     const record = { ...plan, deployment: receipts, initialCheck: result };
     writeFileSync(join(directory, 'premainnet-deployment.json'), JSON.stringify(record, null, 2) + '\n', { mode: 0o600 });
     console.log(JSON.stringify(record, null, 2));
+} else if (mode === 'preflight-chain' || mode === 'deploy-chain') {
+    await deployCombined();
 } else if (mode === 'submit') {
     assert.ok(archivePath, 'supply a canonical header archive');
     const archive = readArchive(archivePath);
