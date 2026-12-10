@@ -161,10 +161,10 @@ npm run membership:simulate
 
 The pre-mainnet follower at `0x397B7463B9402c6d7755fFe5Bac1232A5f53C580` accepted the first 129 public Hegemon blocks at Sepolia block 12,311,469. The membership contract at `0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc` verified block 73 and its allocated-reward transaction at that checkpoint on two independent RPC providers. A changed block ID and transaction ID returned `false`. The published 129-header archive reproduces the initial update. Etherscan verified the source for both contracts. Its follower page exposes `best()` under **Read Contract**. [Follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580#readContract) · [Membership companion](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc#readContract) · [Receipts and view results](evidence/premainnet-live-sepolia.json)
 
-To query the recorded checkpoint with the published archive, run the following from this directory without setting a signer or run directory.
+Use an archive-capable Sepolia RPC to query the recorded checkpoint with the published headers. This query needs no signer or run directory.
 
 ```sh
-npm run premainnet:sepolia -- status 0xbbdbad
+SEPOLIA_RPC_URL=https://sepolia.gateway.tenderly.co npm run premainnet:sepolia -- status 0xbbdbad
 ```
 
 `PremainnetFollower` bootstraps with the exact-header mode of the native construction. It accepts permissionless batches from the public genesis or from a batch endpoint it has already verified. The next batch provides that endpoint's header, its preceding history peaks and the consecutive new headers. The follower checks the work and difficulty of every new header across the legacy, ASERT and time-rolling rules. It ranks valid branches by cumulative work, height and the smaller displayed block ID. The membership companion reads that winner for both views. [Follower](contracts/PremainnetFollower.sol) · [Membership companion](contracts/PremainnetChainMembership.sol)
