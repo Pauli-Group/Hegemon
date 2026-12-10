@@ -2807,3 +2807,11 @@ winner and calls the verifier at one canonical Ethereum block hash. The recorded
 experiment also queries a block outside the winning proof's sampled headers and
 exact suffix, a competing block at the same height, and a corrupted path.
 [Repeat the membership check](prototypes/asert-nipopow/README.md#check-a-hegemon-block-on-sepolia)
+
+For transaction membership the verifier reads the action count and commitment
+from the authenticated V2 header. The action index fixes the position of the
+48-byte ID in the existing domain-separated transcript. The transcript length
+determines chunk sizes and the BLAKE3 tree shape. Solidity checks the chunk
+counter and path and uses the BLAKE3 root flag only at the root. The tests cover
+the full 10,000-action limit, split identifiers and a competing chain.
+[Repeat the transaction check](prototypes/asert-nipopow/README.md#verify-a-transaction)

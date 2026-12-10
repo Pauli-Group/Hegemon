@@ -41,7 +41,7 @@ function parent(level, left, right) {
 export function membershipProof({ blockIds, tipHeader }, height) {
     // The tip's MMR contains its predecessors, starting with genesis at index zero.
     const count = blockIds.length - 1;
-    assert.ok(count >= 0 && count <= 4095, 'history exceeds the follower height range');
+    assert.ok(count >= 0, 'missing accepted tip');
     assert.ok(Number.isSafeInteger(height) && height >= 0 && height <= count, 'invalid block height');
     if (height === count) return { tipHeader: '0x', peaks: [], siblings: [] };
     const peaks = [];
@@ -51,11 +51,12 @@ export function membershipProof({ blockIds, tipHeader }, height) {
     // containing the selected height contributes siblings to its opening.
     for (let depth = Math.floor(Math.log2(count)); depth >= 0; --depth) {
         const size = 2 ** depth;
-        if ((count & size) === 0) continue;
+        if (Math.floor(count / size) % 2 === 0) continue;
         let row = blockIds.slice(start, start + size);
         let index = height - start;
         for (let level = 1; row.length > 1; ++level) {
-            if (index >= 0 && index < row.length) siblings.push(row[index ^ 1]);
+            if (index >= 0 && index < row.length)
+                siblings.push(row[index % 2 === 0 ? index + 1 : index - 1]);
             const parents = [];
             for (let i = 0; i < row.length; i += 2) parents.push(parent(level, row[i], row[i + 1]));
             row = parents;

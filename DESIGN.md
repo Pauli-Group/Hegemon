@@ -1840,3 +1840,9 @@ Each view call reads the current winner. For an ancestor it authenticates the
 supplied tip header against that winner, then opens the claimed block ID at
 its height under the header's MMR root. The tip itself is already identified by
 the follower. [Membership interface](prototypes/asert-nipopow/contracts/AsertBlockMembership.sol)
+
+The pre-mainnet membership companion exposes block and transaction views under
+the same follower. A transaction proof authenticates its enclosing native
+header, then opens the bytes of the transaction ID in that header's ordered
+action commitment. Opening one or two BLAKE3 chunks bounds the verification
+work across the native action-count range. [Pre-mainnet membership contract](prototypes/asert-nipopow/contracts/PremainnetChainMembership.sol)

@@ -1,0 +1,17 @@
+{
+  "chainId": 11155111,
+  "sepoliaBlock": 12311237,
+  "sepoliaBlockHash": "0xfe8ec17e659145ff4f0cb3e4b400832321a490f7b5d02459c8f972d981322a2d",
+  "simulation": "eth_call with a recorded pre-mainnet winner in the state override",
+  "blockId": "0x000010539bb7c5f0cdef5f349ad5a18b334cf542c29b7492f1eb4b0b2d93bdfc",
+  "height": 1,
+  "transactionId": "0x0c9af83e68351e4eb1a540955caf79e1baa34afe5d5c370e8356597ea6b28aca2c74ee8304f2666d5db4b1c1170beb7b",
+  "index": 0,
+  "checks": {
+    "includedBlock": true,
+    "includedAncestor": true,
+    "includedTransaction": true,
+    "differentTransaction": false,
+    "invalidTransactionIndex": false
+  }
+}

@@ -2,7 +2,7 @@
 
 Two Hegemon nodes mine competing forks. An Ethereum contract verifies a non-interactive proof of proof of work (NiPoPoW) for each tip and publishes the winner through `best()`. After Ethereum accepts both proofs, the losing Hegemon miner extends its fork. A relayer submits the new proof to the same contract, which updates its winning tip. [Solidity follower](contracts/AsertFollower.sol) · [Recorded run](evidence/summary.json)
 
-The same verifier runs on Ethereum Sepolia. A read-only companion can check any block ID in the accepted Hegemon history. [Public follower](#ethereum-sepolia) · [Random-block check](#check-a-hegemon-block-on-sepolia)
+The same verifier runs on Ethereum Sepolia. A read-only companion can check any block ID in the accepted Hegemon history. The next companion interface also checks transaction IDs. [Public follower](#ethereum-sepolia) · [Random-block check](#check-a-hegemon-block-on-sepolia) · [Transaction membership](#verify-a-transaction)
 
 ## Run the two local networks
 
@@ -136,6 +136,25 @@ To check an ID of your own, pass `--height` and `--block-id` together. For examp
 
 ```sh
 npm run membership -- --height 1400 --block-id 0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785 --at 12306348
+```
+
+### Verify a transaction
+
+`PremainnetChainMembership` exposes two Solidity views under the public pre-mainnet follower's current winner. `AsertChainMembership` exposes the same calls under the Development follower for local tests. [Pre-mainnet contract](contracts/PremainnetChainMembership.sol) · [Development contract](contracts/AsertChainMembership.sol)
+
+| View | Proof |
+| --- | --- |
+| `verifyBlock(height, blockId, blockProof)` | Authenticate a block ID at the given height against the winning tip and its history MMR. |
+| `verifyTransaction(transactionId, blockHeader, blockProof, actionProof)` | Recompute the enclosing block's ID from its 724-byte V2 header, verify its membership, and authenticate the 48-byte transaction ID at an index under that header's action commitment. |
+
+Each returns a Boolean and works through `eth_call`. Supply the tip header, MMR peaks and leaf-to-peak siblings in `blockProof` for an ancestor. For a transaction in the tip itself, its exact `blockHeader` is still required and `blockProof` is empty.
+
+The native V2 commitment hashes the domain `hegemon-native-extrinsics-v1`, the 32-bit little-endian action count and the ordered 48-byte IDs with BLAKE3. The helper `actionProof(actionIds, index)` builds the witness from those IDs in block order. It opens the chunk containing the ID and the following chunk if the ID crosses the boundary. Solidity derives the chunk positions, lengths and tree shape from the authenticated header and the supplied action index. Read each ID from the first 48 bytes of its SCALE action in `chain_getBlock` or use `chain_getBlockActionsChunk` to read a large block body. [Witness builder](action-proof.mjs) · [Action commitment verifier](contracts/ActionInclusion.sol)
+
+Run the following command to exercise both views against public pre-mainnet block 1 in a read-only Sepolia simulation. The call uses the recorded block as the simulated follower's winner. At finalized Sepolia block 12,311,237, both views accepted the included data and the transaction view rejected a changed ID and an out-of-range index. [Public block and action](https://hegemonprotocol.com/testnet-api/v1/block/1) · [Recorded inputs](evidence/premainnet-membership-fixtures.json) · [Sepolia results](evidence/sepolia-transaction-membership.json)
+
+```sh
+npm run membership:simulate
 ```
 
 ### Reproduce a public deployment

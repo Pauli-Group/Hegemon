@@ -20,13 +20,17 @@ export const maxPriorityFeePerGas = 1_000_000n;
 const evidence = new URL('./evidence/', import.meta.url);
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-export function runtimeHash(artifact, immutableValue) {
+export function runtimeCode(artifact, immutableValue) {
     const runtime = getBytes('0x' + artifact.evm.deployedBytecode.object);
     const refs = Object.values(artifact.evm.deployedBytecode.immutableReferences);
     assert.equal(refs.length, 1, 'expected one immutable');
     for (const { start, length } of refs[0])
         runtime.set(getBytes(toBeHex(immutableValue, length)), start);
-    return keccak256(runtime);
+    return runtime;
+}
+
+export function runtimeHash(artifact, immutableValue) {
+    return keccak256(runtimeCode(artifact, immutableValue));
 }
 
 export function buildPlan(from, nonce) {

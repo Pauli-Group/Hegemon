@@ -84,3 +84,27 @@ Implement the Solidity view in `contracts/AsertBlockMembership.sol` with the exi
 ### Outcomes and retrospective
 
 The companion at `0xE0861DfC974BD994332f3739ddD8AD7e39B62b8C` verified block 899 under the height-1,750 winner on Sepolia. Two providers agreed on the random proof and six additional controls. Every one of the 1,751 archived IDs also matched the original miner and passed a local EVM call. The actual witness, calldata and public receipt are in `prototypes/asert-nipopow/evidence/sepolia-membership.json`.
+
+## Read-only transaction membership
+
+The next membership interface checks a Hegemon transaction ID against the accepted header history. Maintain this extension under `.agent/PLANS.md`. Work in `prototypes/asert-nipopow`.
+
+### Progress
+
+- [x] Matched the released native V2 header fields and the ordered action ID commitment.
+- [x] Implemented both view calls and verified split IDs, malformed paths and changes of winner with the Development follower.
+- [x] Verified the public pre-mainnet block 1 action locally and in a read-only Sepolia simulation.
+
+### Decision log and discoveries
+
+The native `action_root` is BLAKE3 over a fixed domain, a little-endian action count and the concatenated 48-byte action IDs. BLAKE3's internal tree supports opening chunks of that same byte string. Authenticate the enclosing header under `best()`, then prove the claimed ID at its index by opening the one or two 1,024-byte chunks containing it. The verifier checks the chunk counter, length, position and root flag. An additive companion can inherit the deployed Development companion's block view and use the existing follower. The action witness format also applies to pre-mainnet V2 headers.
+
+### Implementation, validation and recovery
+
+Implement chunk verification in `contracts/Blake3Tree.sol` and parse the V2 action commitment in `contracts/ActionInclusion.sol`. Expose both views via `contracts/AsertChainMembership.sol`. Build witnesses from ordered native action IDs using `action-proof.mjs`. Use `npm test` to validate the witness at chunk, tree and block boundaries, then validate transaction membership across changes in the accepted fork. Compare the released public block header and committed action ID in a read-only Sepolia call.
+
+The intended public-chain deployment uses `contracts/PremainnetChainMembership.sol`. It reads the accepted ID and height from the pre-mainnet follower, authenticates legacy and scheduled rolling headers using the released rule hashes, and uses the same action witness as Development. `npm run membership:simulate` checks public pre-mainnet block 1 and its action using a recorded winner in an Ethereum state override.
+
+### Outcomes and retrospective
+
+The local suite verified actions from blocks of up to 10,000 actions, including IDs that cross chunk boundaries. It also verified block 18,660 against a 50,000-header research fixture. At finalized Sepolia block 12,311,237, the read-only simulation accepted the exact public pre-mainnet block 1, its genesis ancestor and its committed action. It rejected a changed ID and an out-of-range index. The pre-mainnet follower and membership deployment remain pending. [Sepolia simulation](../prototypes/asert-nipopow/evidence/sepolia-transaction-membership.json)
