@@ -7,7 +7,13 @@ export function followerArtifact() {
 }
 export const deployFollower = (evm, artifact, epoch, label) =>
     evm.deploy(artifact, ['uint64'], [epoch], label);
-const startArgs = (p) => [p.tip, p.tipRow, p.base, p.basePeaks, p.tipPeaks, p.genesisPath];
+export const startArgs = (p) => [p.tip, p.tipRow, p.base, p.basePeaks, p.tipPeaks, p.genesisPath];
+
+export function* suffixBatches(p) {
+    const batchSize = 16;
+    for (let i = 0; i < p.suffix.length; i += batchSize)
+        yield concat(p.suffix.slice(i, i + batchSize));
+}
 
 export async function best(follower) {
     const [id, height, work] = await follower.call('best');
@@ -44,9 +50,7 @@ export async function submit(evm, c, p, label, probe = false) {
     const last = probe ? samples.pop() : undefined;
     for (const s of samples) await record('sample', [s.row, s.siblings]);
     // A group of native headers fits one ordinary 30M-gas local Ethereum block.
-    const batch = 16;
-    for (let i = 0; i < p.suffix.length; i += batch)
-        await record('advance', [concat(p.suffix.slice(i, i + batch))]);
+    for (const batch of suffixBatches(p)) await record('advance', [batch]);
     if (last) {
         assert.ok((await c.call('progress', [evm.from]))[1] > 0n);
         await assert.rejects(c.call('finish'), /incomplete proof/);

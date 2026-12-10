@@ -40,3 +40,22 @@ The first fork accumulated 6,960 work at height 1,400. Its competitor accumulate
 The final implementation uses 275 draws per window, a 16-header transaction batch, a 15-million transaction gas limit and an isolated BLAKE3 implementation for native preimages of up to one chunk. The initial candidates consumed about 636 million and 748 million aggregate gas. The local verifier covers heights through 4,095 and uses demonstration security parameters. The runbook, evidence digests and complete compressed receipts are in prototypes/asert-nipopow.
 
 Final revision records the measured gas and live fork-choice reversal, and includes the standalone relayer entry point for another proof submission.
+
+## Public Ethereum Sepolia run
+
+The public comparison uses the exact three locally mined packets in the recorded
+experiment and the same Solidity artifact and evaluation epoch. Submit the nominal
+fork, the faster fork, then the extension to one Sepolia contract. Verify the
+three resulting best states against the recorded independent native replays. Use a
+dedicated Sepolia signer, signed EIP-1559 transactions and a persistent nonce
+journal. A restart recovers the deployment and pending transactions by hash.
+
+- [x] Verified the public Sepolia chain ID and genesis, checked fees and created a dedicated testnet signer.
+- [x] Matched the Sepolia runtime at its public address and rechecked native replay on both original Hegemon nodes.
+- [x] Confirmed the height-1,500 candidate and checked its getter and event on Sepolia.
+- [ ] Verify the remaining fork changes and retain canonical receipts and native comparisons.
+
+Sepolia's simulated code-deposit cost was 19,750,881 gas. The public runner
+therefore uses a separate deployment gas limit, verified by simulating the
+actual creation, proof setup, historical opening and first consecutive batch for
+each tip. The fee ceiling for the entire fixed plan is 0.00763 Sepolia ETH.

@@ -6,7 +6,8 @@
   "scripts": {
     "demo": "node demo.mjs",
     "test": "node test.mjs",
-    "submit": "node relay.mjs"
+    "submit": "node relay.mjs",
+    "sepolia": "node sepolia.mjs"
   },
   "dependencies": {
     "ethers": "6.16.0",

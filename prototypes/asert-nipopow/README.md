@@ -77,3 +77,39 @@ npm run demo
 ```
 
 The native sampler has a transcript vector from the published Python reference. The consensus suite exercises all 14,000 upstream ASERT vectors. The Solidity primitive tests compare BLAKE3 against an independent library across single-chunk boundaries and check ASERT and compact-target edge cases.
+
+## Ethereum Sepolia
+
+The public follower at `0xdf5843bf9CcDb9acC4a961b0A3e96D5AbCCA39B0` uses the same Solidity bytecode, Hegemon genesis and evaluation epoch as the local comparison. The sender submits the three recorded, locally mined proofs to one contract on Ethereum Sepolia (chain ID 11155111). Each completed proof emits a `VerifiedTip` event. [Sepolia contract](https://sepolia.etherscan.io/address/0xdf5843bf9CcDb9acC4a961b0A3e96D5AbCCA39B0) · [Deployment](https://sepolia.etherscan.io/tx/0xf6e0439c8a5812e13f9a0c7c65a0eeb7fb8e57465f662b4346a57952fd1137ba)
+
+From this directory, read the live winner at the latest and finalized Ethereum blocks. The command checks the deployed runtime against the compiler output and prints the Hegemon ID, height and cumulative work.
+
+```sh
+npm ci
+npm run sepolia -- status
+```
+
+The default HTTPS endpoint is the PublicNode Ethereum Sepolia RPC. Set `SEPOLIA_RPC_URL` to select another Sepolia endpoint. A host that requires an HTTP proxy can use Node.js 24 with `NODE_USE_ENV_PROXY=1`.
+
+### Reproduce a public deployment
+
+Set `SEPOLIA_ADDRESS` to a dedicated Sepolia signer you control. Use an Ethereum Web3 Secret Storage keystore and its password file for local signing. Choose a persistent directory for this run. The keystore, password, and run directory belong outside the checkout.
+
+```sh
+export SEPOLIA_ADDRESS=0xYourSepoliaSignerAddress
+export SEPOLIA_KEYSTORE=/private/path/signer.keystore.json
+export SEPOLIA_PASSWORD_FILE=/private/path/keystore.pass
+export SEPOLIA_RUN_DIR=/private/path/asert-sepolia-run
+npm run sepolia -- preflight
+npm run sepolia -- run
+```
+
+Preflight reads the live balance and fees, checks Sepolia's genesis hash, and matches a contract creation simulation against the expected runtime. With sufficient test ETH it simulates each proof's beginning, first historical opening and first suffix batch using `eth_simulateV1`. The comparison uses 417 zero-value EIP-1559 transactions, including deployment. The configured fee ceiling is 2,000,000 wei per gas. The sum of all gas limits at that ceiling is **0.00763 Sepolia ETH**. Actual fees come from the mined receipts.
+
+The public runner sends up to six consecutive nonces at once and checks each receipt. It reads the getter and event at each completed proof's block before starting the next candidate. To resume after an interruption, rerun the same command with the same signer and run directory. The manifest binds the first nonce, destination, calldata plan and fee policy. Signatures and transaction hashes are reproducible. Once the final proof's block reaches Ethereum finality, the runner writes `sepolia-result.json`.
+
+```sh
+npm run sepolia -- audit "$SEPOLIA_RUN_DIR/sepolia-result.json"
+```
+
+The read-only audit reconstructs the expected calldata for all 417 transactions, checks canonical blocks and receipts, recomputes fees, and compares the three public winners to native replay. Historical calls also check rejection of a corrupted MMR sibling and premature completion under the first proof session.

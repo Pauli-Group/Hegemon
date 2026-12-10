@@ -2791,3 +2791,11 @@ ancestry commitments, cumulative work, ASERT transitions and Fiat–Shamir work
 coordinates. The comparison tests both arrival orders and a later extension
 of the losing fork. The measured scope is local header verification and fork
 choice. [Reproduction and evidence](prototypes/asert-nipopow/README.md)
+
+The Sepolia comparison uses the same three locally mined packets and fixed epoch.
+A single follower contract accepts the nominal fork, the heavier short fork and
+the extended nominal fork. Each public state comparison reads the contract at
+the corresponding completion receipt's block. The public audit checks the
+signed transaction inputs against the locally generated proofs, verifies the
+runtime bytecode and computes gas cost from finalized Ethereum receipts.
+[Sepolia runbook](prototypes/asert-nipopow/README.md#ethereum-sepolia)
