@@ -2823,3 +2823,8 @@ The same exact replay can resume from a verified endpoint or submit a
 competing branch. The proof script reconstructs IDs and history peaks from
 consecutive V2 exports, including an archive from a node that is still
 syncing. [Reproduce the public bootstrap](prototypes/asert-nipopow/README.md#follow-public-pre-mainnet-on-sepolia)
+
+A running relayer checks the native node's height against the Sepolia
+winner. A lag over 50 headers starts a catch-up run using an archive that
+matches the node's canonical block ID. The relayer simulates consecutive
+batches in order and journals them before submission. [Relayer runbook](prototypes/asert-nipopow/README.md#follow-public-pre-mainnet-on-sepolia)

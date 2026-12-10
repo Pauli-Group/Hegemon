@@ -135,3 +135,22 @@ Introduce `PremainnetFollower` under `prototypes/asert-nipopow/contracts`. Reuse
 ### Outcomes and retrospective
 
 At Sepolia block 12,311,469, the deployed follower accepted Hegemon height 129 with cumulative work 4,917,533,310. Both providers opened the public block at height 73 and its allocated reward. Each rejected a different block ID and a changed transaction ID. A second provider independently checked all eleven receipts and their total fee of 0.000134659694721538 Sepolia ETH. The tested code also accepted the real headers across both rule changes in read-only simulations starting from endpoints verified by native replay. The public deployment used the exact bootstrap. The sparse public-chain policy still requires calibration. [Deployment and results](../prototypes/asert-nipopow/evidence/premainnet-live-sepolia.json)
+
+## Relay the public pre-mainnet history automatically
+
+Run the watcher against the deployed follower and the canonical archive from the pre-mainnet node. The watcher starts an update after a lag greater than 50 headers. It continues that update to the checked archive tip, then polls for the next trigger.
+
+### Progress
+
+- [x] Added the node and Sepolia height comparison, canonical archive check and recoverable submission windows.
+- [x] Started the watcher and verified that it advanced the deployed follower from height 129.
+- [x] Restarted the watcher through its persisted transaction window and confirmed subsequent canonical receipts.
+- [x] Published the exact build for both addresses on Etherscan and confirmed each matching ABI and bytecode.
+
+### Decision log and implementation
+
+Check the public genesis and the deployed code before sending. Use the node's canonical block ID to validate the archive endpoint. The watcher builds consecutive batches of at most 16 headers and simulates up to four batches in order on Sepolia before signing. It records the exact batch and nonce for each transaction in the current window. A restart can re-sign and check the same transactions before preparing another window. The dedicated testnet signer uses the existing fee ceiling. A status command and an archive refresh command let the watcher use a node whose RPC listens on loopback.
+
+### Outcomes and retrospective
+
+The first check compared Sepolia height 129 with native height 57,908 and started the catch-up. A refreshed archive through height 57,908 passed independent native replay. A restart reused the four transaction hashes in its journal and continued through Hegemon height 2,433. Etherscan matched both contracts against the original Solidity 0.8.30 Standard JSON input. [Verified follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580#code) · [Verified membership contract](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc#code)

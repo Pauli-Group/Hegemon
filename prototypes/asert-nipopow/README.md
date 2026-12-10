@@ -159,7 +159,7 @@ npm run membership:simulate
 
 ### Follow public pre-mainnet on Sepolia
 
-The pre-mainnet follower at `0x397B7463B9402c6d7755fFe5Bac1232A5f53C580` accepted the first 129 public Hegemon blocks at Sepolia block 12,311,469. The membership contract at `0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc` verified block 73 and its allocated-reward transaction at that checkpoint on two independent RPC providers. A changed block ID and transaction ID returned `false`. The published 129-header archive reproduces the initial update. [Follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580) · [Membership companion](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc) · [Receipts and view results](evidence/premainnet-live-sepolia.json)
+The pre-mainnet follower at `0x397B7463B9402c6d7755fFe5Bac1232A5f53C580` accepted the first 129 public Hegemon blocks at Sepolia block 12,311,469. The membership contract at `0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc` verified block 73 and its allocated-reward transaction at that checkpoint on two independent RPC providers. A changed block ID and transaction ID returned `false`. The published 129-header archive reproduces the initial update. Etherscan verified the source for both contracts. Its follower page exposes `best()` under **Read Contract**. [Follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580#readContract) · [Membership companion](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc#readContract) · [Receipts and view results](evidence/premainnet-live-sepolia.json)
 
 To query the recorded checkpoint with the published archive, run the following from this directory without setting a signer or run directory.
 
@@ -180,6 +180,16 @@ node premainnet-proof.mjs public-headers.scale.gz 1 33
 npm run premainnet:sepolia -- submit public-headers.scale.gz 33
 npm run premainnet:sepolia -- status finalized public-headers.scale.gz
 ```
+
+Run a continuous relayer with the same Sepolia deployment run directory and testnet signer. Set `HEGEMON_RPC` to the pre-mainnet node's RPC if it differs from `http://127.0.0.1:9944`.
+
+```sh
+npm run premainnet:sepolia -- watch public-headers.scale.gz
+```
+
+The watcher starts submitting when the node is **more than 50 blocks ahead**. It verifies the archive endpoint against the node, simulates up to four consecutive batches per window, and resumes any journaled window after a restart. When it catches up, it checks again every 30 seconds. Add `--once` after the archive path to check once and submit at most one window.
+
+Keep the archive current with the native exporter. If `HEGEMON_REFRESH_HEADERS` names an executable, the watcher calls it with the archive path when the current archive can no longer advance the follower. Use an atomic replacement for the archive. For a private node, `HEGEMON_STATUS_COMMAND` can supply the same data over its authorized connection. The executable prints a JSON object with `genesis`, `height`, and `tip`. When passed a height, it also returns the canonical block ID at that height as `ancestor`.
 
 The exact bootstrap has verification work proportional to the additional headers. Activating sparse public-chain updates requires a policy for mining conditions and work limits. [Public bootstrap construction](https://github.com/willpiam/ASERT-NiPoPoWs/blob/master/paper/bootstrap.tex)
 
