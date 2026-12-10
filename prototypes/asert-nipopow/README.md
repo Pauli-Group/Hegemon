@@ -157,6 +157,32 @@ Run the following command to exercise both views against public pre-mainnet bloc
 npm run membership:simulate
 ```
 
+### Follow public pre-mainnet on Sepolia
+
+The pre-mainnet follower at `0x397B7463B9402c6d7755fFe5Bac1232A5f53C580` accepted the first 129 public Hegemon blocks at Sepolia block 12,311,469. The membership contract at `0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc` verified block 73 and its allocated-reward transaction at that checkpoint on two independent RPC providers. A changed block ID and transaction ID returned `false`. The published 129-header archive reproduces the initial update. [Follower](https://sepolia.etherscan.io/address/0x397B7463B9402c6d7755fFe5Bac1232A5f53C580) · [Membership companion](https://sepolia.etherscan.io/address/0x3e69Bc8CCeB7190A101A3F1dF5BA5B36FAD107Cc) · [Receipts and view results](evidence/premainnet-live-sepolia.json)
+
+To query the recorded checkpoint with the published archive, run the following from this directory without setting a signer or run directory.
+
+```sh
+npm run premainnet:sepolia -- status 0xbbdbad
+```
+
+`PremainnetFollower` bootstraps with the exact-header mode of the native construction. It accepts permissionless batches from the public genesis or from a batch endpoint it has already verified. The next batch provides that endpoint's header, its preceding history peaks and the consecutive new headers. The follower checks the work and difficulty of every new header across the legacy, ASERT and time-rolling rules. It ranks valid branches by cumulative work, height and the smaller displayed block ID. The membership companion reads that winner for both views. [Follower](contracts/PremainnetFollower.sol) · [Membership companion](contracts/PremainnetChainMembership.sol)
+
+A header archive contains consecutive 724-byte SCALE `PowHeaderV2` rows starting at height 1. It may end at any synced height and may be gzip-compressed. The native export starts from a copy of the v0.11.6 node database. The standard header RPC omits the raw state root needed to identify a full header. [Proof script](premainnet-proof.mjs) · [Independent native verifier](https://github.com/willpiam/ASERT-NiPoPoWs/blob/master/native/readme.md)
+
+Use the signer settings below and a separate `SEPOLIA_RUN_DIR` for this follower. Preflight statefully simulates both deployments and the first canonical update. Deploy writes the verified addresses and receipts to that run directory. Submit verifies the local archive framing and the accepted starting tip, then sends consecutive batches through the requested height. Status can use the archive to prove the block 1 transaction after the follower has advanced.
+
+```sh
+npm run premainnet:sepolia -- preflight
+npm run premainnet:sepolia -- deploy
+node premainnet-proof.mjs public-headers.scale.gz 1 33
+npm run premainnet:sepolia -- submit public-headers.scale.gz 33
+npm run premainnet:sepolia -- status finalized public-headers.scale.gz
+```
+
+The exact bootstrap has verification work proportional to the additional headers. Activating sparse public-chain updates requires a policy for mining conditions and work limits. [Public bootstrap construction](https://github.com/willpiam/ASERT-NiPoPoWs/blob/master/paper/bootstrap.tex)
+
 ### Reproduce a public deployment
 
 Set `SEPOLIA_ADDRESS` to a dedicated Sepolia signer you control. Use an Ethereum Web3 Secret Storage keystore and its password file for local signing. Choose a persistent directory for this run. The keystore, password, and run directory belong outside the checkout.

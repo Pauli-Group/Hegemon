@@ -107,4 +107,31 @@ The intended public-chain deployment uses `contracts/PremainnetChainMembership.s
 
 ### Outcomes and retrospective
 
-The local suite verified actions from blocks of up to 10,000 actions, including IDs that cross chunk boundaries. It also verified block 18,660 against a 50,000-header research fixture. At finalized Sepolia block 12,311,237, the read-only simulation accepted the exact public pre-mainnet block 1, its genesis ancestor and its committed action. It rejected a changed ID and an out-of-range index. The pre-mainnet follower and membership deployment remain pending. [Sepolia simulation](../prototypes/asert-nipopow/evidence/sepolia-transaction-membership.json)
+The local suite verified actions from blocks of up to 10,000 actions, including IDs that cross chunk boundaries. It also verified block 18,660 against a 50,000-header research fixture. At finalized Sepolia block 12,311,237, the read-only simulation accepted the exact public pre-mainnet block 1, its genesis ancestor and its committed action. It rejected a changed ID and an out-of-range index. [Sepolia simulation](../prototypes/asert-nipopow/evidence/sepolia-transaction-membership.json)
+
+## Bootstrap the public pre-mainnet follower on Sepolia
+
+Use the existing public genesis to verify canonical header batches already available on the Hegemon node. Deploy the read-only membership contract against that follower. Establish the first accepted history and query an actual transaction using the deployed contract. Follow `.agent/PLANS.md`.
+
+### Progress
+
+- [x] Verified the public genesis and the authorized native node's live sync progress.
+- [x] Implemented the public follower's exact bootstrap and tested fork choice and scheduled difficulty.
+- [x] Independently replayed all 41,553 exported headers from the partially synced node.
+- [x] Submitted the first 129 canonical blocks and checked both deployed views on two Sepolia RPC providers.
+
+### Surprises and discoveries
+
+The live node's release RPC omits the raw 48-byte state root of historical headers. Standard RPC summaries cannot provide a batch's exact proof-of-work preimages. An offline snapshot exporter projects those bytes. Public block 1 already has a cross-checked exact header and action proof.
+
+### Decision log
+
+Use the construction's ordinary exact-header proof for the cold bootstrap. The deployed Development follower uses a different genesis and difficulty profile. Sparse public-chain updates would require a separately justified sampling policy and trial bounds. Exact verification from genesis needs neither a signer-controlled checkpoint nor a mining cap. Relayers can reuse any prefix the follower has already verified, including a prefix on an alternate fork. The winning tip is ranked by native cumulative work, height and the displayed ID.
+
+### Plan of work
+
+Introduce `PremainnetFollower` under `prototypes/asert-nipopow/contracts`. Reuse the V2 header decoder to validate proof of work. Check each transition's height, parent, time, exact legacy or ASERT target, full 48-byte work and history commitment. Remember the retarget and ASERT anchor state at the end of each accepted batch. The prefix advances only after the entire batch verifies. Build calldata from the exact header archive, using the existing Merkle mountain range witness builder. Check the public block 1 locally and in Sepolia before broadcasting. Verify both deployed view calls at a canonical checkpoint.
+
+### Outcomes and retrospective
+
+At Sepolia block 12,311,469, the deployed follower accepted Hegemon height 129 with cumulative work 4,917,533,310. Both providers opened the public block at height 73 and its allocated reward. Each rejected a different block ID and a changed transaction ID. A second provider independently checked all eleven receipts and their total fee of 0.000134659694721538 Sepolia ETH. The tested code also accepted the real headers across both rule changes in read-only simulations starting from endpoints verified by native replay. The public deployment used the exact bootstrap. The sparse public-chain policy still requires calibration. [Deployment and results](../prototypes/asert-nipopow/evidence/premainnet-live-sepolia.json)

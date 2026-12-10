@@ -31,7 +31,7 @@ export async function historyFromNode(url, tip, height, epoch) {
 }
 
 const domain = Buffer.from('hegemon.header-mmr.node-v2');
-function parent(level, left, right) {
+export function parent(level, left, right) {
     const depth = Buffer.alloc(4);
     depth.writeUInt32LE(level);
     const hash = blake3.create().update(domain).update(depth);

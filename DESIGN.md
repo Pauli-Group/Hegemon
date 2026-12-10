@@ -1846,3 +1846,10 @@ the same follower. A transaction proof authenticates its enclosing native
 header, then opens the bytes of the transaction ID in that header's ordered
 action commitment. Opening one or two BLAKE3 chunks bounds the verification
 work across the native action-count range. [Pre-mainnet membership contract](prototypes/asert-nipopow/contracts/PremainnetChainMembership.sol)
+
+The public pre-mainnet follower starts from genesis and accepts batches of
+consecutive native headers. A verified batch endpoint carries the legacy
+retarget timestamp or the branch's fixed ASERT anchor. Later submitters can
+resume from that endpoint by authenticating its history peaks. Every
+verified branch competes by cumulative work, height and displayed ID.
+[Pre-mainnet follower](prototypes/asert-nipopow/contracts/PremainnetFollower.sol)

@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "demo": "node demo.mjs",
-    "test": "node test.mjs && node membership-test.mjs && node action-membership-test.mjs",
+    "test": "node test.mjs && node membership-test.mjs && node action-membership-test.mjs && node premainnet-follower-test.mjs",
     "submit": "node relay.mjs",
     "sepolia": "node sepolia.mjs",
     "membership": "node membership.mjs",
-    "membership:simulate": "node premainnet-membership-simulation.mjs"
+    "membership:simulate": "node premainnet-membership-simulation.mjs",
+    "premainnet:sepolia": "node premainnet-sepolia.mjs"
   },
   "dependencies": {
     "@noble/hashes": "1.3.2",

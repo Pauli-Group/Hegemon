@@ -2815,3 +2815,11 @@ determines chunk sizes and the BLAKE3 tree shape. Solidity checks the chunk
 counter and path and uses the BLAKE3 root flag only at the root. The tests cover
 the full 10,000-action limit, split identifiers and a competing chain.
 [Repeat the transaction check](prototypes/asert-nipopow/README.md#verify-a-transaction)
+
+The public follower's bootstrap replays each transition against the scheduled
+native rules. It checks the full 384-bit cumulative work, positive compact
+target, proof of work and prior history peaks before storing a new endpoint.
+The same exact replay can resume from a verified endpoint or submit a
+competing branch. The proof script reconstructs IDs and history peaks from
+consecutive V2 exports, including an archive from a node that is still
+syncing. [Reproduce the public bootstrap](prototypes/asert-nipopow/README.md#follow-public-pre-mainnet-on-sepolia)
