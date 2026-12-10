@@ -2634,6 +2634,51 @@ fn handoff_cursor_rejects_unverified_skips_wrong_target_and_false_range_geometry
 }
 
 #[test]
+fn fully_served_recovery_page_keeps_the_next_parent_and_target() {
+    let peer = [0x76; 32];
+    let target_hash = [0x77; 32];
+    let page_tip = [0x78; 32];
+    let page = NativeSyncRange {
+        from_height: 20,
+        to_height: 21,
+    };
+    let completed = NativeCompletedSyncRequest {
+        request_target: Some(peer),
+        range: page,
+        context: NativeOutboundSyncRequestContext {
+            recovery_page: true,
+            expected_parent_hash: Some([0x79; 32]),
+            target_tip: Some((25, target_hash)),
+        },
+    };
+    let mut progress = NativeSyncResponseImportProgress::new(2);
+    assert!(progress.record(NativeSyncResponseImportOutcome::AlreadyKnown));
+    assert!(progress.record(NativeSyncResponseImportOutcome::AlreadyKnown));
+
+    let next = native_sync_partial_prefix_recovery_cursor(
+        peer,
+        completed,
+        Some(page),
+        Some(page_tip),
+        progress,
+        (25, Some(peer), Some(target_hash)),
+        2,
+    )
+    .expect("the verified page continues toward the same target");
+    assert_eq!(
+        next.range,
+        NativeSyncRange {
+            from_height: 22,
+            to_height: 23,
+        }
+    );
+    assert_eq!(next.expected_parent_hash, Some(page_tip));
+    assert_eq!(next.target_height, 25);
+    assert_eq!(next.target_hash, Some(target_hash));
+    assert_eq!(next.peer_id, Some(peer));
+}
+
+#[test]
 fn exact_target_late_prefix_preserves_newer_cursor_and_rejects_foreign_completion() {
     let (_temp, node) = transport_test_node("late-prefix-monotonic-cursor");
     let peer = [0x81; 32];

@@ -5788,8 +5788,33 @@ pub(crate) fn native_sync_verified_response_observed_height(
     None
 }
 
-/// Derive the follow-up cursor when a successful response imported only a
-/// prefix of the requested range before the peer's target.
+// The search window and the transfer page are separate: moving the search
+// farther back must not increase the fixed per-block import reservation.
+fn native_sync_transfer_page(range: NativeSyncRange) -> NativeSyncRange {
+    NativeSyncRange {
+        from_height: range.from_height,
+        to_height: range.to_height.min(
+            range
+                .from_height
+                .saturating_add(NATIVE_SYNC_REQUEST_BLOCKS - 1),
+        ),
+    }
+}
+
+fn native_sync_starts_ancestor_recovery(
+    range: NativeSyncRange,
+    best_height: u64,
+    best_hash: [u8; 32],
+    target_height: u64,
+    target_hash: Option<[u8; 32]>,
+) -> bool {
+    range.from_height <= best_height
+        && target_height >= best_height
+        && target_hash.is_some_and(|hash| hash != best_hash)
+}
+
+/// Derive a follow-up cursor after a verified prefix. A full transfer page
+/// can still be only a prefix of an anchored recovery traversal.
 pub(super) fn native_sync_partial_prefix_recovery_cursor(
     peer_id: PeerId,
     completed_request: NativeCompletedSyncRequest,
@@ -5816,9 +5841,17 @@ pub(super) fn native_sync_partial_prefix_recovery_cursor(
         return None;
     }
     let response_range = response_range?;
+    let traversal_end = if completed_request.context.recovery_page
+        && response_range.to_height == completed_request.range.to_height
+    {
+        target_height
+    } else {
+        completed_request.range.to_height.min(target_height)
+    };
     if response_range.from_height != completed_request.range.from_height
         || response_range.from_height > response_range.to_height
-        || response_range.to_height >= completed_request.range.to_height.min(target_height)
+        || response_range.to_height > completed_request.range.to_height
+        || response_range.to_height >= traversal_end
     {
         return None;
     }
@@ -5832,8 +5865,8 @@ pub(super) fn native_sync_partial_prefix_recovery_cursor(
     let response_tip_hash = response_tip_hash?;
     let next_range = native_sync_follow_response_request_range(
         response_range,
-        completed_request.range.to_height.min(target_height),
-        max_blocks,
+        traversal_end,
+        max_blocks.min(NATIVE_SYNC_REQUEST_BLOCKS),
     )?;
     Some(NativeSyncRecoveryCursor {
         // Completed work remains authorized by its original peer/request. Only
@@ -6639,7 +6672,8 @@ pub(crate) async fn queue_missing_blocks_from_sync_target_avoiding(
         .flatten();
     let persisted_recovery_range = persisted_recovery_cursor.map(|cursor| cursor.range);
     let candidate_range =
-        native_sync_preferred_target_request_range(persisted_recovery_range, canonical_candidate);
+        native_sync_preferred_target_request_range(persisted_recovery_range, canonical_candidate)
+            .map(native_sync_transfer_page);
     let changed_canonical_candidate =
         native_sync_request_range_avoiding(current_request, candidate_range);
     let range = match current_request {
@@ -6648,7 +6682,7 @@ pub(crate) async fn queue_missing_blocks_from_sync_target_avoiding(
             response_range,
             changed_canonical_candidate,
             target,
-            native_sync_request_max_blocks(backfill_blocks),
+            NATIVE_SYNC_REQUEST_BLOCKS,
             stopped_on_missing_parent,
         ),
         None => changed_canonical_candidate,
@@ -6666,15 +6700,11 @@ pub(crate) async fn queue_missing_blocks_from_sync_target_avoiding(
         }
         return;
     };
-    // An equal-height fork starts with an ancestor window. Its first bounded
-    // prefix may be entirely known and end before the target; it still needs
-    // recovery admission so verification can establish the next page cursor.
-    let initial_equal_height_recovery = target == best_height
-        && target_hash.is_some_and(|hash| hash != best_hash)
-        && range.from_height <= best_height;
+    // A bounded ancestor page can end below an existing local tip, even
+    // when the exact target is higher. Keep it in the recovery traversal.
     let recovery_page = current_request.is_some()
         || persisted_recovery_cursor.is_some()
-        || initial_equal_height_recovery;
+        || native_sync_starts_ancestor_recovery(range, best_height, best_hash, target, target_hash);
     let request_peer = target_peer
         .or_else(|| persisted_recovery_cursor.and_then(|cursor| cursor.peer_id))
         .or(response_peer);
@@ -6878,11 +6908,16 @@ pub(crate) async fn request_missing_blocks(
     ) else {
         return;
     };
-    let initial_equal_height_recovery = announced_height == best_height
-        && anchored_target_hash.is_some_and(|hash| hash != best_hash)
-        && range.from_height <= best_height;
+    let range = native_sync_transfer_page(range);
     let request_context = NativeOutboundSyncRequestContext {
-        recovery_page: persisted_recovery_cursor.is_some() || initial_equal_height_recovery,
+        recovery_page: persisted_recovery_cursor.is_some()
+            || native_sync_starts_ancestor_recovery(
+                range,
+                best_height,
+                best_hash,
+                announced_height,
+                anchored_target_hash,
+            ),
         expected_parent_hash: persisted_recovery_cursor
             .and_then(|cursor| cursor.expected_parent_hash),
         target_tip: anchored_target_hash.map(|hash| (announced_height, hash)),
