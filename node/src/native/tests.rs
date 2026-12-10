@@ -29079,6 +29079,11 @@ async fn request_missing_blocks_recovery_cursor_tracks_same_peer_target_advance(
         from_height: 257,
         to_height: 512,
     };
+    // Recovery remembers a wider search range than one outbound page.
+    let page = NativeSyncRange {
+        from_height: 257,
+        to_height: 320,
+    };
     let expected_parent_hash = Some([0x87; 32]);
     assert!(node.observe_pending_sync_peer_tip(Some(peer), old_height, Some(old_hash)));
     node.set_sync_recovery_cursor(
@@ -29116,7 +29121,7 @@ async fn request_missing_blocks_recovery_cursor_tracks_same_peer_target_advance(
         .get(&Some(peer))
         .expect("advanced target must retain the recovery page");
     assert_eq!(request.state, NativeOutboundSyncRequestState::InFlight);
-    assert_eq!(request.range, range);
+    assert_eq!(request.range, page);
     assert_eq!(
         request.context,
         NativeOutboundSyncRequestContext {
@@ -29213,6 +29218,11 @@ async fn request_missing_blocks_recovery_cursor_rebinds_exact_hash_after_peer_ti
         from_height: 257,
         to_height: 512,
     };
+    // Recovery remembers a wider search range than one outbound page.
+    let page = NativeSyncRange {
+        from_height: 257,
+        to_height: 320,
+    };
     let context = NativeOutboundSyncRequestContext {
         recovery_page: true,
         expected_parent_hash: Some([0x90; 32]),
@@ -29230,7 +29240,7 @@ async fn request_missing_blocks_recovery_cursor_rebinds_exact_hash_after_peer_ti
         range,
         context.expected_parent_hash,
     );
-    assert!(node.begin_outbound_sync_request_with_context(Some(previous_peer), range, context));
+    assert!(node.begin_outbound_sync_request_with_context(Some(previous_peer), page, context));
     let previous_request = *node
         .outbound_sync_requests
         .lock()
@@ -29308,10 +29318,10 @@ async fn request_missing_blocks_recovery_cursor_rebinds_exact_hash_after_peer_ti
         rebound_request.state,
         NativeOutboundSyncRequestState::InFlight
     );
-    assert_eq!(rebound_request.range, range);
+    assert_eq!(rebound_request.range, page);
     assert_eq!(rebound_request.context, context);
     assert_eq!(
-        node.complete_outbound_sync_response(previous_peer, Some(range)),
+        node.complete_outbound_sync_response(previous_peer, Some(page)),
         None
     );
     assert_eq!(
