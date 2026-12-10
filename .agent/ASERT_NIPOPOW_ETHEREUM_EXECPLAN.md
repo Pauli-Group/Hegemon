@@ -7,7 +7,7 @@ A Solidity follower accepts proofs from two independently mined Hegemon forks. A
 - [x] 2026-12-09 20:25 UTC. Published the revised paper at 6b5c8b3 and branched from Hegemon main at b3a9582e.
 - [x] Activated ASERT on a distinct local Development chain and exported proofs of mined headers.
 - [x] Verified exact suffixes, historical work samples and chain ranking in Solidity.
-- [ ] Mine both networks, compare decisions in both orders, exercise rejection and record receipts.
+- [x] 2026-12-09 20:47 UTC. Mined both networks, checked both orders, rejected a corrupt opening and recorded the receipts.
 
 ## Context and orientation
 
@@ -33,4 +33,10 @@ Use a fresh run directory for every invocation and bind listeners to loopback. S
 
 The native code uses the repository's SHA-256, BLAKE3, SCALE and header libraries. The Ethereum driver uses ethers, solc and a local Anvil node. The runbook and measured outcome are maintained alongside the prototype.
 
-Initial revision records the fork point, the arithmetic source and the end-to-end acceptance test.
+## Validation and outcome
+
+The first fork accumulated 6,960 work at height 1,400. Its competitor accumulated 6,000 work at height 1,500. Ethereum selected the shorter chain in both orders. The relayer then observed a newly mined height-1,750 extension with 7,000 work and the existing contract switched to it. Native full replay agreed throughout. The runner exercised height and smaller-ID ties in both orders and recorded a failed Ethereum transaction for a corrupted historical opening. The example run completed in 717 local Ethereum blocks. The native transcript, 53 consensus light-client tests, network-profile checks and Solidity primitive tests passed.
+
+The final implementation uses 275 draws per window, a 16-header transaction batch, a 15-million transaction gas limit and an isolated BLAKE3 implementation for native preimages of up to one chunk. The initial candidates consumed about 636 million and 748 million aggregate gas. The local verifier covers heights through 4,095 and uses demonstration security parameters. The runbook, evidence digests and complete compressed receipts are in prototypes/asert-nipopow.
+
+Final revision records the measured gas and live fork-choice reversal, and includes the standalone relayer entry point for another proof submission.

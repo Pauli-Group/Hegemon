@@ -1,0 +1,324 @@
+{
+  "schema": 1,
+  "profile": "Hegemon ASERT Development",
+  "epoch": 1783086300000,
+  "genesis": "0xdf664b4fff6c1e4e0e9e7c0bb79bdf60bb57e744562825a184c6afb62d8a8c89",
+  "chain": "0x2cc17da7f0b59971e831458130bf816769f6a1c706e19c578aef7133f1700522",
+  "rules": "0xa08fc9ec383eec2bff554c64085bed809160241b89cee84cf2c8f27170a7e41f",
+  "forkHeight": 1,
+  "nativeFullReplay": [
+    {
+      "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+      "height": 1400,
+      "work": "6960",
+      "baseHeight": 449,
+      "suffixHeaders": 951,
+      "sampledHeaders": 71,
+      "packetJsonSha256": "9454d4eec3ce0f75eeb086e52dbad3566166aaa4275fab28e85a785ef487e076"
+    },
+    {
+      "tip": "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b",
+      "height": 1500,
+      "work": "6000",
+      "baseHeight": 312,
+      "suffixHeaders": 1188,
+      "sampledHeaders": 52,
+      "packetJsonSha256": "13ac31742af170b859506ee4485e66090e14fa20a44bafb87cee5989654a84ae"
+    },
+    {
+      "tip": "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
+      "height": 1750,
+      "work": "7000",
+      "baseHeight": 562,
+      "suffixHeaders": 1188,
+      "sampledHeaders": 77,
+      "packetJsonSha256": "d6095b879d67545ccd5706ae400badf1be5c62fef1f50da726b551bd96c63e9d"
+    }
+  ],
+  "nativeOrders": [
+    "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+    "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785"
+  ],
+  "laterOrders": [
+    "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
+    "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0"
+  ],
+  "policy": {
+    "profile": "three-quarters",
+    "lambda": 8,
+    "grindingBits": 16,
+    "creditCap": 6,
+    "drawsPerWidth": 275
+  },
+  "ethereum": {
+    "client": "anvil/v1.7.1",
+    "chainId": 31337,
+    "hardfork": "cancun",
+    "blockGasLimit": 30000000,
+    "transactionGasLimit": 15000000,
+    "solc": "0.8.30",
+    "bytecodeBytes": 12565,
+    "blocks": 717
+  },
+  "rounds": [
+    {
+      "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "order": [
+        "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b",
+        "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785"
+      ],
+      "reports": [
+        {
+          "candidate": "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b",
+          "height": 1500,
+          "work": "6000",
+          "baseHeight": 312,
+          "suffixHeaders": 1188,
+          "sampledHeaders": 52,
+          "transactions": 129,
+          "gas": 747974229,
+          "maxTransactionGas": 9649426,
+          "calldataBytes": 929508,
+          "finalization": {
+            "label": "order-0/height-1500/finish",
+            "tx": "0x25dfc1919ced26768edeefb575eb53a3623acb4f02f47524a5f6a0e553b12dd9",
+            "block": 130,
+            "gas": 150716,
+            "status": 1,
+            "calldataBytes": 4,
+            "contract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "best": {
+            "tip": "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b",
+            "height": 1500,
+            "work": "6000"
+          }
+        },
+        {
+          "candidate": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+          "height": 1400,
+          "work": "6960",
+          "baseHeight": 449,
+          "suffixHeaders": 951,
+          "sampledHeaders": 71,
+          "transactions": 133,
+          "gas": 636183507,
+          "maxTransactionGas": 9973125,
+          "calldataBytes": 779444,
+          "finalization": {
+            "label": "order-0/height-1400/finish",
+            "tx": "0x0a664617212ccc2fe306f43d19a7d9274cbf60d65a2dba9ace7dc118e58eab63",
+            "block": 264,
+            "gas": 134796,
+            "status": 1,
+            "calldataBytes": 4,
+            "contract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          },
+          "best": {
+            "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+            "height": 1400,
+            "work": "6960"
+          },
+          "rejectedOpening": {
+            "label": "order-0/height-1400/corrupt-opening",
+            "tx": "0x0c7520e72f6b484b2dadabd0e93faeb2a70298219abce26d53e97aa188e06164",
+            "block": 132,
+            "gas": 1050610,
+            "status": 0,
+            "calldataBytes": 1188,
+            "contract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+          }
+        }
+      ],
+      "best": {
+        "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+        "height": 1400,
+        "work": "6960"
+      }
+    },
+    {
+      "address": "0x0dd99d9f56a14e9d53b2ddc62d9f0babe806647a",
+      "order": [
+        "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+        "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b"
+      ],
+      "reports": [
+        {
+          "candidate": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+          "height": 1400,
+          "work": "6960",
+          "baseHeight": 449,
+          "suffixHeaders": 951,
+          "sampledHeaders": 71,
+          "transactions": 133,
+          "gas": 636197187,
+          "maxTransactionGas": 9973125,
+          "calldataBytes": 779444,
+          "finalization": {
+            "label": "order-1/height-1400/finish",
+            "tx": "0x5572eaea43a1a33627b3d55924455712c72561f63198e9051ce2a234b0ecbe0a",
+            "block": 398,
+            "gas": 148476,
+            "status": 1,
+            "calldataBytes": 4,
+            "contract": "0x0dd99d9f56a14e9d53b2ddc62d9f0babe806647a"
+          },
+          "best": {
+            "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+            "height": 1400,
+            "work": "6960"
+          }
+        },
+        {
+          "candidate": "0x1ac219bdd3f91bb2cbaec3a686c8e9041d93e904cf2d6c491b59d170d421bb2b",
+          "height": 1500,
+          "work": "6000",
+          "baseHeight": 312,
+          "suffixHeaders": 1188,
+          "sampledHeaders": 52,
+          "transactions": 129,
+          "gas": 747955618,
+          "maxTransactionGas": 9649426,
+          "calldataBytes": 929508,
+          "finalization": {
+            "label": "order-1/height-1500/finish",
+            "tx": "0x904c35af2bda28ce7e1c16d3454fd5438d1801235c3995c0b8b918fbe3f5b9f4",
+            "block": 527,
+            "gas": 132105,
+            "status": 1,
+            "calldataBytes": 4,
+            "contract": "0x0dd99d9f56a14e9d53b2ddc62d9f0babe806647a"
+          },
+          "best": {
+            "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+            "height": 1400,
+            "work": "6960"
+          }
+        }
+      ],
+      "best": {
+        "tip": "0x21b78213d2c72cfe0c853795ef7df6ad6ff3f505fc0588be7273db27f881a785",
+        "height": 1400,
+        "work": "6960"
+      }
+    }
+  ],
+  "extension": {
+    "candidate": "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
+    "height": 1750,
+    "work": "7000",
+    "baseHeight": 562,
+    "suffixHeaders": 1188,
+    "sampledHeaders": 77,
+    "transactions": 154,
+    "gas": 783801398,
+    "maxTransactionGas": 9881893,
+    "calldataBytes": 959208,
+    "finalization": {
+      "label": "newly-mined-extension/finish",
+      "tx": "0xdb7f3ac613d4573ba32bf11ada31790e6902890ef6bf2c4b313640d6d7740998",
+      "block": 681,
+      "gas": 137036,
+      "status": 1,
+      "calldataBytes": 4,
+      "contract": "0x5fbdb2315678afecb367f032d93f642f64180aa3"
+    },
+    "best": {
+      "tip": "0x3ce73b9052d4d7e0f643e87f7ab1a5f30536d883552421c15ab2561039c853b0",
+      "height": 1750,
+      "work": "7000"
+    }
+  },
+  "tieResults": [
+    {
+      "kind": "equal-work-height-ID",
+      "candidates": [
+        {
+          "tip": "0x051d438d33fc53ab9584969f15309c0fff33fe0507c4f9a0592eed3b4773c310",
+          "height": 2,
+          "work": "8",
+          "baseHeight": 0,
+          "suffixHeaders": 2,
+          "sampledHeaders": 0,
+          "packetJsonSha256": "b3bc1db181a79fc79d0aee4d443f2fe92bb5ecd7fac17ac696cd4940c47aecf9"
+        },
+        {
+          "tip": "0x1d2823aff784a64a42c20a7358910eefd671f9a78cd4f0dd1c0dac506094746c",
+          "height": 2,
+          "work": "8",
+          "baseHeight": 0,
+          "suffixHeaders": 2,
+          "sampledHeaders": 0,
+          "packetJsonSha256": "0029134cf8aacefccd9a2a507f7531c074291e113d920a1244ab6703a4abee7f"
+        }
+      ],
+      "native": "0x051d438d33fc53ab9584969f15309c0fff33fe0507c4f9a0592eed3b4773c310",
+      "checks": [
+        {
+          "address": "0x820638ecd57b55e51ce6ead7d137962e7a201dd9",
+          "best": {
+            "tip": "0x051d438d33fc53ab9584969f15309c0fff33fe0507c4f9a0592eed3b4773c310",
+            "height": 2,
+            "work": "8"
+          }
+        },
+        {
+          "address": "0x0deeb4b6492c1a55bb7c0555aaff65ff6dc424b2",
+          "best": {
+            "tip": "0x051d438d33fc53ab9584969f15309c0fff33fe0507c4f9a0592eed3b4773c310",
+            "height": 2,
+            "work": "8"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "equal-work-different-height",
+      "candidates": [
+        {
+          "tip": "0x284214be87fedf5679e656a25d544833bafdc7b03caef4f30e58534ebb658d8e",
+          "height": 44,
+          "work": "180",
+          "baseHeight": 0,
+          "suffixHeaders": 44,
+          "sampledHeaders": 0,
+          "packetJsonSha256": "857c137f347789b6a81a2b65948a192416bfd431e2ffd0811a2a7b9063739142"
+        },
+        {
+          "tip": "0x1a6c7ec0f83f5ca04d71462c0a512d8ddbf46e65602b42f3b9ba0344deda29e3",
+          "height": 45,
+          "work": "180",
+          "baseHeight": 0,
+          "suffixHeaders": 45,
+          "sampledHeaders": 0,
+          "packetJsonSha256": "bebcf9dca637f8526cbff10c3d1dbce5379c557a6542d474d688c4b9f731efd9"
+        }
+      ],
+      "native": "0x1a6c7ec0f83f5ca04d71462c0a512d8ddbf46e65602b42f3b9ba0344deda29e3",
+      "checks": [
+        {
+          "address": "0xce7e5946c14cdd1f8de4473db9c20fd65ebd47d0",
+          "best": {
+            "tip": "0x1a6c7ec0f83f5ca04d71462c0a512d8ddbf46e65602b42f3b9ba0344deda29e3",
+            "height": 45,
+            "work": "180"
+          }
+        },
+        {
+          "address": "0x26df0ea798971a97ae121514b32999dfdb220e1f",
+          "best": {
+            "tip": "0x1a6c7ec0f83f5ca04d71462c0a512d8ddbf46e65602b42f3b9ba0344deda29e3",
+            "height": 45,
+            "work": "180"
+          }
+        }
+      ]
+    }
+  ],
+  "receiptCount": 717,
+  "fileSha256": {
+    "proofs.json": "30b6f4c04bf5f6d0124de3539cf1137d770ded187d0f8e4d9b294af31524d4e9",
+    "transactions.json": "3c99bad9b4f65c43256b2205f88cef4cc2cd8f53c89cba11dc9e4558cd4467a4",
+    "receipts.json": "c4471cf9ae2b42d1fc1c6410dafc11de0f0be73bb93a873723623afc1d81d1ab"
+  }
+}

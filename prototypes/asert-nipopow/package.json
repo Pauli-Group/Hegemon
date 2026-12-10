@@ -1,0 +1,22 @@
+{
+  "name": "hegemon-asert-nipopow-follower",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node demo.mjs",
+    "test": "node test.mjs",
+    "submit": "node relay.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.16.0",
+    "solc": "0.8.30"
+  },
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "@noble/hashes": "1.3.2"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

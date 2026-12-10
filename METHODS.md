@@ -2780,3 +2780,14 @@ disabled. Retained formal/protocol receipts keep their original identities;
 versioned final binaries require fresh artifact provenance and affected checks.
 See [the operator guide](config/testnet/0.11/README.md) and
 [release checklist](docs/releases/v0.11.md).
+
+## Comparing local ASERT forks on Ethereum
+
+Two isolated native nodes mine competing, body-admitted histories from the same
+Development genesis. At a fixed epoch the driver asks each node for independent
+genesis-to-tip header replay and for a proof under the paper's three-quarters
+relative-window policy. Solidity recomputes the Bitcoin80 work seal, BLAKE3
+ancestry commitments, cumulative work, ASERT transitions and Fiat–Shamir work
+coordinates. The comparison tests both arrival orders and a later extension
+of the losing fork. The measured scope is local header verification and fork
+choice. [Reproduction and evidence](prototypes/asert-nipopow/README.md)
