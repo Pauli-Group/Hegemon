@@ -2,7 +2,7 @@ name: Qualify v0.11.7 native candidates
 
 on:
   push:
-    branches: [codex/v0.11.7-immediate-forward]
+    branches: [codex/v0.11.7-intel-qualification]
   workflow_dispatch:
 
 permissions:
@@ -11,28 +11,13 @@ permissions:
 jobs:
   qualify:
     name: Qualify ${{ matrix.platform }}
-    if: github.ref == 'refs/heads/codex/v0.11.7-immediate-forward'
+    if: github.ref == 'refs/heads/codex/v0.11.7-intel-qualification'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: linux-x86_64
-            runner: ubuntu-24.04
-            triple: x86_64-unknown-linux-gnu
-            exe: ''
-            archive: tar.gz
-          - platform: windows-x86_64
-            runner: windows-2025
-            triple: x86_64-pc-windows-msvc
-            exe: .exe
-            archive: zip
-          - platform: macos-arm64
-            runner: macos-15
-            triple: aarch64-apple-darwin
-            exe: ''
-            archive: tar.gz
           - platform: macos-x86_64
             runner: macos-15-intel
             triple: x86_64-apple-darwin
@@ -43,7 +28,7 @@ jobs:
         shell: bash
         working-directory: candidate
     env:
-      CANDIDATE_SOURCE: ${{ github.sha }}
+      CANDIDATE_SOURCE: 9272de64c7b8350939c047e7db6cd35633aeba38
       PLATFORM: ${{ matrix.platform }}
       TARGET_TRIPLE: ${{ matrix.triple }}
       EXE: ${{ matrix.exe }}
@@ -68,7 +53,14 @@ jobs:
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
-        run: brew install protobuf
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v33.2/protoc-33.2-osx-x86_64.zip
+          echo 'dba51cfcc85076d56e7de01a647865c5a7f995c3dce427d5215b53e50b7be43f  protoc.zip' | shasum -a 256 -c -
+          unzip -q protoc.zip -d protobuf
+          "$RUNNER_TEMP/protobuf/bin/protoc" --version
+          echo "$RUNNER_TEMP/protobuf/bin" >> "$GITHUB_PATH"
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
