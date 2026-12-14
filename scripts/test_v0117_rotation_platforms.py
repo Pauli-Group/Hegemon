@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_v0116_rotation_compatibility as rehearsal
+import test_v0117_rotation_compatibility as rehearsal
 from package_v011_release import write_archive
-from test_package_v0116_candidate import native_header
+from test_package_v0117_candidate import native_header
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,7 +21,7 @@ def sha(data):
 
 
 def archive(base, selected, binary_arch=None, wrong_checksum=False):
-    root = "hegemon-v0.11.6-local-candidate-" + selected
+    root = "hegemon-v0.11.7-" + selected
     windows = selected.startswith("windows")
     result = base / (root + (".zip" if windows else ".tar.gz"))
     entries = {}
@@ -32,7 +32,7 @@ def archive(base, selected, binary_arch=None, wrong_checksum=False):
         entries[member] = (data, 0o755)
         binaries[member] = {"sha256": sha(data)}
     entries[rehearsal.MANIFEST_PATH] = ((ROOT / rehearsal.MANIFEST_PATH).read_bytes(), 0o644)
-    record = {"platform": selected, "software_version": "0.11.6", "build_channel": "local-candidate",
+    record = {"platform": selected, "software_version": "0.11.7", "build_channel": "release",
               "binary_build_source_head": "a" * 40, "binaries": binaries}
     entries["bundle.json"] = (json.dumps(record).encode(), 0o644)
     sums = "".join(f"{sha(data)}  {name}\n" for name, (data, _) in entries.items())

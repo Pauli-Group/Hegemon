@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check local candidate provenance and archives with fixture executable headers."""
+"""Check release provenance and archives with fixture executable headers."""
 import hashlib
 import importlib.util
 import json
@@ -14,7 +14,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("v0116_candidate_packager", ROOT / "scripts/package_v0116_candidate.py")
+spec = importlib.util.spec_from_file_location("v0117_candidate_packager", ROOT / "scripts/package_v0117_candidate.py")
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
@@ -48,7 +48,7 @@ def archive_files(archive):
 
 class CandidatePackagingTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="v0116-candidate-")
+        temporary = tempfile.TemporaryDirectory(prefix="v0117-candidate-")
         self.addCleanup(temporary.cleanup)
         self.area = Path(temporary.name).resolve()
         self.root = self.area / "source"
@@ -61,17 +61,17 @@ class CandidatePackagingTests(unittest.TestCase):
             "protocol/versioning/src/lib.rs",
             "config/release-launcher-policy.json",
             "config/testnet/0.11/network-manifest.json",
-            "config/testnet/0.11/release-v0115.json",
             "config/testnet/0.11/release-v0116.json",
+            "config/testnet/0.11/release-v0117.json",
             "scripts/v011_join.py",
             "runbooks/miner_wallet_quickstart.md",
         ):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
-        self.notes = self.root / "docs/releases/V0.11.6_PREPARATION.md"
+        self.notes = self.root / "docs/releases/V0.11.7.md"
         self.notes.parent.mkdir(parents=True)
-        self.notes.write_text("Fixture local candidate notes.\n", encoding="ascii")
+        self.notes.write_text("Fixture release notes.\n", encoding="ascii")
         self.git("add", ".")
         self.git("commit", "-qm", "candidate fixture")
         self.artifacts = self.root / "target/release"
@@ -107,7 +107,7 @@ class CandidatePackagingTests(unittest.TestCase):
                 self.make_manifest(selected)
                 archive = pack.package(self.root, selected, self.manifest, self.output / selected)
                 self.assertEqual(self.cli.call_args.args[1], selected)
-                prefix = f"hegemon-v0.11.6-local-candidate-{selected}"
+                prefix = f"hegemon-v0.11.7-{selected}"
                 windows = selected.startswith("windows")
                 self.assertEqual(archive.name, prefix + (".zip" if windows else ".tar.gz"))
                 files = archive_files(archive)
@@ -116,8 +116,8 @@ class CandidatePackagingTests(unittest.TestCase):
                 record = json.loads(files["bundle.json"])
                 assets_bytes = files[f"provenance/hegemon-release-assets-{selected}.json"]
                 assets = json.loads(assets_bytes)
-                self.assertEqual(record["build_channel"], "local-candidate")
-                self.assertEqual(record["software_version"], "0.11.6")
+                self.assertEqual(record["build_channel"], "release")
+                self.assertEqual(record["software_version"], "0.11.7")
                 self.assertEqual(record["platform"], selected)
                 self.assertEqual(record["binary_build_source_head"], self.git("rev-parse", "HEAD"))
                 self.assertEqual(record["binary_build_index_tree"], self.git("rev-parse", "HEAD^{tree}"))
@@ -131,7 +131,7 @@ class CandidatePackagingTests(unittest.TestCase):
                 })
                 self.assertEqual(files["RELEASE_NOTES.md"], self.notes.read_bytes())
                 self.assertEqual(files["config/testnet/0.11/release.json"],
-                                 (self.root / "config/testnet/0.11/release-v0116.json").read_bytes())
+                                 (self.root / "config/testnet/0.11/release-v0117.json").read_bytes())
                 for row in assets["assets"]:
                     binary = row["binary"] + (".exe" if windows else "")
                     data = files["bin/" + binary]

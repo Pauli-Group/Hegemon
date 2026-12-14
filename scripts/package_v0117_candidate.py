@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package one native v0.11.6 local test candidate from a clean build checkout."""
+"""Package one native v0.11.7 pre-mainnet release from a clean build checkout."""
 from __future__ import annotations
 
 import argparse
@@ -28,9 +28,9 @@ previous = sibling("package_v0115_release")
 base = previous.base
 join = base.join
 artifacts = sibling("release_artifact_manifest")
-VERSION = "0.11.6"
+VERSION = "0.11.7"
 CONFIG = "config/testnet/0.11/"
-PREVIOUS_METADATA_SHA256 = "00c2be8dc617642d6f5f2e473848616e74ba3d3a9fa8fe8a01d76787253a00ec"
+PREVIOUS_METADATA_SHA256 = "e93896f6c63c01c309435bfa7e5c73927ca49b1f46d284937892f9b1af4891bd"
 
 
 def check_checkout(root):
@@ -38,15 +38,15 @@ def check_checkout(root):
         raise ValueError("candidate packaging requires a clean committed checkout")
     product = join.checked_bytes(root, "protocol/versioning/src/lib.rs").decode()
     if re.findall(r'^pub const RELEASE_VERSION: &str = "([^"]+)";$', product, re.M) != [VERSION]:
-        raise ValueError("candidate source product version differs from v0.11.6")
+        raise ValueError("candidate source product version differs from v0.11.7")
     if join.digest_file(root, "Cargo.lock") != previous.LOCK_SHA256:
         raise ValueError("candidate Cargo.lock differs from the frozen pre-mainnet lock")
-    old = join.checked_bytes(root, CONFIG + "release-v0115.json")
+    old = join.checked_bytes(root, CONFIG + "release-v0116.json")
     if base.sha(old) != PREVIOUS_METADATA_SHA256:
         raise ValueError("previous network release metadata changed")
     expected = json.loads(old)
     expected.update(software_release="v" + VERSION, software_version=VERSION)
-    if join.read_json(root, CONFIG + "release-v0116.json") != expected:
+    if join.read_json(root, CONFIG + "release-v0117.json") != expected:
         raise ValueError("candidate metadata differs from the deployed pre-mainnet identity")
     if join.digest_file(root, CONFIG + "network-manifest.json") != join.NETWORK_SHA256:
         raise ValueError("candidate pre-mainnet network manifest changed")
@@ -88,10 +88,10 @@ def archive_members(root, directory, selected, source_raw, asset_name, asset_man
         binaries[name] = {"asset_name": row["name"], "sha256": row["sha256"]}
 
     for name, source in {
-        CONFIG + "release.json": CONFIG + "release-v0116.json",
+        CONFIG + "release.json": CONFIG + "release-v0117.json",
         CONFIG + "network-manifest.json": CONFIG + "network-manifest.json",
         "operator-guide.md": "runbooks/miner_wallet_quickstart.md",
-        "RELEASE_NOTES.md": "docs/releases/V0.11.6_PREPARATION.md",
+        "RELEASE_NOTES.md": "docs/releases/V0.11.7.md",
     }.items():
         entries[name] = (join.checked_bytes(root, source), 0o644)
     entries["start.py"] = (join.checked_bytes(root, "scripts/v011_join.py"), 0o755)
@@ -112,7 +112,7 @@ def archive_members(root, directory, selected, source_raw, asset_name, asset_man
         "release": "v0.11",
         "software_release": "v" + VERSION,
         "software_version": VERSION,
-        "build_channel": "local-candidate",
+        "build_channel": "release",
         "platform": selected,
         "binary_build_source_head": asset_manifest["source_head"],
         "binary_build_index_tree": asset_manifest["source_index_tree"],
@@ -162,7 +162,7 @@ def package(root: Path, selected: str, manifest_path: Path, output: Path) -> Pat
     output.mkdir(parents=True, exist_ok=True)
     if output.is_symlink() or any(output.iterdir()):
         raise ValueError("candidate output must be an empty directory")
-    prefix = f"hegemon-v{VERSION}-local-candidate-{selected}"
+    prefix = f"hegemon-v{VERSION}-{selected}"
     windows = selected.startswith("windows")
     name = prefix + (".zip" if windows else ".tar.gz")
     with tempfile.TemporaryDirectory(prefix="pack-", dir=output) as scratch:
@@ -184,12 +184,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=base.PLATFORMS)
     parser.add_argument("--manifest", required=True, type=Path, help="original source build manifest under the checkout")
-    parser.add_argument("--output", required=True, type=Path, help="new or empty local candidate directory")
+    parser.add_argument("--output", required=True, type=Path, help="new or empty release directory")
     args = parser.parse_args(argv)
     try:
         print(package(Path(__file__).resolve().parent.parent, args.platform, args.manifest, args.output))
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError, artifacts.ManifestError) as error:
-        parser.exit(1, f"v0.11.6 local candidate: {error}\n")
+        parser.exit(1, f"v0.11.7 release: {error}\n")
 
 
 if __name__ == "__main__":

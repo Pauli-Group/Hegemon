@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the packaged solo payout rotation rehearsal on disposable loopback nodes.
 
-Provide the candidate archive, its platform’s published v0.11.5 node, and
+Provide the candidate archive, its platform’s published v0.11.6 node, and
 the release-mode hegemon-node library test executable built with solo-payout-rehearsal.
 The output directory must be fresh. It contains disposable encrypted wallets,
 private operator logs, and a machine-readable compatibility receipt.
@@ -29,12 +29,12 @@ from package_v011_release import native as verify_native_header
 if os.name == "nt":
     import v0116_rotation_windows_io as windows_io
 
-# SHA-256 of each raw hegemon-node release asset published for v0.11.5.
+# SHA-256 of each raw hegemon-node release asset published for v0.11.6.
 PREVIOUS_SHA = {
-    "linux-x86_64": "5230ea81befe3913b123c4a48e6328a2211ff160f0bcf45a1a1c5bbc2d60ae0b",
-    "macos-arm64": "d27e6be9eeb057de7f31bb5799d6f4584e80a9ec5ed7a950f283c6e512b40c23",
-    "macos-x86_64": "0904bb7ad5bbec89bac0da495b7c76a2a7f7fb5c7aec9a1f2b823ef26ced8315",
-    "windows-x86_64": "87dc56d22b1266a2706c3cd2fab3c6ca48278199d0aa0a5678f07db64d7ff81d",
+    "linux-x86_64": "bd16d369d2ba34ff0ac80d48fe7dc2f4bde44487811ff7953b4a7f6044d414be",
+    "macos-arm64": "afbbaeb81d39f1a6a385ddf4c3bf92b3b2a29f373853310391fd57e926299bee",
+    "macos-x86_64": "29ce48de5aa03bdf8930438c2c6b2945fe018c57a7984081aaf8de598e086673",
+    "windows-x86_64": "3955e6f297725075cb7c4ce0becc8f4186b101f245d678ccda0faccca43c5782",
 }
 MANIFEST_SHA = "386f21b8d9b474fce096c0691ec7d625f292e9aadf0cd5f06fb4088442ec6754"
 CHAIN = "0x7b7b0899d5444ffd92c38b38188e9ce4f891913ca7cca854fdcae0aa22ca1b49"
@@ -56,7 +56,7 @@ def executable_name(name, selected):
 
 def unpack(archive, out, expected_sha, selected):
     io.require(io.sha(archive) == expected_sha, "candidate archive SHA-256 mismatch")
-    prefix = f"hegemon-v0.11.6-local-candidate-{selected}"
+    prefix = f"hegemon-v0.11.7-{selected}"
     binaries = ["bin/" + executable_name(name, selected) for name in ["hegemon-node", "private-spend", "wallet"]]
     names = [*binaries, MANIFEST_PATH, "bundle.json"]
     with ExitStack() as stack:
@@ -95,8 +95,8 @@ def unpack(archive, out, expected_sha, selected):
                 path.chmod(0o700)
     io.require(sums[MANIFEST_PATH] == MANIFEST_SHA, "package network manifest differs from release")
     record = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
-    io.require(record["platform"] == selected and record["software_version"] == "0.11.6"
-               and record["build_channel"] == "local-candidate", "unexpected candidate bundle identity")
+    io.require(record["platform"] == selected and record["software_version"] == "0.11.7"
+               and record["build_channel"] == "release", "unexpected candidate bundle identity")
     io.require(all(record["binaries"][name]["sha256"] == sums[name] for name in binaries),
                "candidate binary inventory mismatch")
     return {name: sums[name] for name in names}, record["binary_build_source_head"]
@@ -138,6 +138,8 @@ def pair(out, manifest, candidate, previous, donor_base, payout_env, previous_ad
              {"HEGEMON_MINER_ADDRESS": previous_address}),
         ]:
             env = io.clean_env()
+            if name == "candidate":
+                env.update(HEGEMON_IMMEDIATE_FORWARD="1", RUST_LOG="info")
             env.update(HEGEMON_SEEDS=f"127.0.0.1:{seed}" if seed else "",
                        HEGEMON_MINE="0", HEGEMON_MAX_PEERS="1", HEGEMON_BOOTSTRAP_AUTHORING="1",
                        HEGEMON_PQ_IDENTITY_SEED_PATH=str(out / (name + "-p2p.seed")), **mining)
@@ -152,6 +154,9 @@ def pair(out, manifest, candidate, previous, donor_base, payout_env, previous_ad
                                             stderr=subprocess.STDOUT, start_new_session=True)
             processes.append(proc)
             wait_for(lambda: io.rpc(rpc, "hegemon_nodeConfig"), name + " start", processes)
+            if name == "candidate":
+                wait_for(lambda: b"immediate forwarding of verified peer tips enabled" in
+                         (out / "candidate.log").read_bytes(), "candidate forwarding", processes)
             io.require(io.rpc(rpc, "chain_getBlockHash", [0]) == GENESIS
                        and io.rpc(rpc, "hegemon_nodeConfig")["chainId"] == CHAIN, "wrong chain identity")
         def connected():
@@ -248,7 +253,7 @@ def run(a):
     for path in [previous, a.fixture_binary]:
         with path.open("rb") as executable:
             verify_native_header(executable.read(1024 * 1024 + 6), selected)
-    for binary, version in [(candidate, "0.11.6"), (previous, "0.11.5")]:
+    for binary, version in [(candidate, "0.11.7"), (previous, "0.11.6")]:
         io.require(subprocess.check_output([binary, "--version"], text=True).strip() == f"hegemon-node {version}",
                    "node version mismatch")
     report = {"candidate_archive_sha256": archive_sha, "candidate_members": artifacts,
@@ -346,7 +351,7 @@ def run(a):
         io.require(len(set(nullifiers)) == 2 and all(any(n) for n in nullifiers)
                    and int.from_bytes(carrier[136:144], "little") == 121
                    and "0x" + carrier[104:136].hex() == fixture["tip_hash"], "incorrect proof inputs or anchor")
-        wallet("submit-to-v0115", ["submit", ids[0]])
+        wallet("submit-to-v0116", ["submit", ids[0]])
         tx = "0x" + raw[:48].hex()
         io.require(tx in io.rpc(old, "author_pendingExtrinsics"), "old node did not accept the exact transaction")
         mine_one(old, 122, procs)
