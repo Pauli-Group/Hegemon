@@ -2314,6 +2314,7 @@ impl NativeNode {
             canonical_state_generation: AtomicU64::new(0),
             last_announce_height: AtomicU64::new(0),
             pending_action_rebroadcast_cursor: AtomicU64::new(0),
+            sync_announcements: Mutex::new(BTreeMap::new()),
             sync_target_height: AtomicU64::new(0),
             sync_target_observed: AtomicBool::new(initial_mining_sync_gate_open),
             sync_target_peer: Mutex::new(None),
@@ -2501,6 +2502,50 @@ impl NativeNode {
             .read()
             .map(|snapshot| snapshot.clone())
             .unwrap_or_default()
+    }
+
+    pub(super) fn record_sync_block_announcement(&self, peer: PeerId, meta: &NativeBlockMeta) {
+        if meta.chain_id == self.config.chain_id()
+            && meta.rules_hash
+                == consensus_light_client::native_rules_hash(&meta.chain_id, meta.height)
+        {
+            self.record_sync_announcement(peer, meta.height, meta.hash);
+        }
+    }
+
+    /// Record the last claim per peer, even when an import owns the current
+    /// target. A peer can revise its claim down. No claim authorizes work.
+    pub(super) fn record_sync_announcement(&self, peer: PeerId, height: u64, hash: [u8; 32]) {
+        if hash == [0; 32] {
+            return;
+        }
+        let mut claims = self.sync_announcements.lock();
+        if claims.len() >= MAX_NATIVE_SYNC_ANNOUNCEMENT_PEERS && !claims.contains_key(&peer) {
+            if let Some(oldest) = claims
+                .iter()
+                .min_by_key(|(_, (_, seen))| *seen)
+                .map(|(id, _)| *id)
+            {
+                claims.remove(&oldest);
+            }
+        }
+        claims.insert(peer, (height, Instant::now()));
+    }
+
+    fn sync_highest_announced_height(&self) -> Option<u64> {
+        // The transport publishes the connection snapshot independently of
+        // message delivery. Filter against it now, but only expire by age so
+        // a status call during registration cannot erase the first claim.
+        let connected = self.network_peer_snapshot.read().ok()?;
+        let mut claims = self.sync_announcements.lock();
+        let now = Instant::now();
+        claims.retain(|_, (_, seen)| {
+            now.saturating_duration_since(*seen) < NATIVE_SYNC_ANNOUNCEMENT_TTL
+        });
+        connected
+            .iter()
+            .filter_map(|peer| claims.get(&peer.peer_id).map(|(height, _)| *height))
+            .max()
     }
 
     fn prune_native_sync_unverified_target_cooldowns(
@@ -3184,7 +3229,7 @@ impl NativeNode {
         &self,
         peer_id: PeerId,
         expected_target: (u64, [u8; 32]),
-        only_if_request_not_fresh: bool,
+        allow_eviction: impl FnOnce(Option<&NativeOutboundSyncRequest>, Instant) -> bool,
         reason: &'static str,
     ) -> bool {
         let best_height = self.state.read().best.height;
@@ -3212,11 +3257,7 @@ impl NativeNode {
 
         let now = Instant::now();
         let mut requests = self.outbound_sync_requests.lock();
-        if only_if_request_not_fresh
-            && requests
-                .get(&Some(peer_id))
-                .is_some_and(|request| Self::native_sync_outbound_request_is_fresh(request, now))
-        {
+        if !allow_eviction(requests.get(&Some(peer_id)), now) {
             return false;
         }
 
@@ -3268,7 +3309,36 @@ impl NativeNode {
         expected_target: (u64, [u8; 32]),
         reason: &'static str,
     ) -> bool {
-        self.evict_unverified_sync_target_exact(peer_id, expected_target, false, reason)
+        self.evict_unverified_sync_target_exact(peer_id, expected_target, |_, _| true, reason)
+    }
+
+    /// Neither a retry tick nor an identical hint should renew a silent peer.
+    /// Require the exact still-outstanding request under the target and request
+    /// locks. Local pacing, import deferral and missing requests are not timeouts.
+    pub(super) fn expire_unanswered_sync_request(&self, target: NativeSyncTargetSnapshot) -> bool {
+        let (Some(peer), Some(hash)) = (target.peer_id, target.hash) else {
+            return false;
+        };
+        if !target.unverified_peer_hint || self.sync_import_in_flight() {
+            return false;
+        }
+        let expected = (target.height, hash);
+        self.evict_unverified_sync_target_exact(
+            peer,
+            expected,
+            |request, now| {
+                request.is_some_and(|r| {
+                    r.state == NativeOutboundSyncRequestState::InFlight
+                        // An interrupted recovery page must retain its cursor
+                        // and parent binding across ordinary request expiry.
+                        && !r.context.recovery_page
+                        && r.context.target_tip == Some(expected)
+                        && now.saturating_duration_since(r.requested_at)
+                            > NATIVE_SYNC_REQUEST_RETRY_AFTER
+                })
+            },
+            "unanswered native sync range request",
+        )
     }
 
     pub(crate) fn expire_unverified_sync_target(&self) -> bool {
@@ -3289,7 +3359,9 @@ impl NativeNode {
         self.evict_unverified_sync_target_exact(
             peer_id,
             (snapshot.height, target_hash),
-            true,
+            |request, now| {
+                !request.is_some_and(|r| Self::native_sync_outbound_request_is_fresh(r, now))
+            },
             "unverified target request/session expired",
         )
     }
@@ -12877,6 +12949,7 @@ impl NativeNode {
             "block_height": block_height,
             "syncing": syncing,
             "sync_target_height": sync_target_height,
+            "sync_highest_announced_height": self.sync_highest_announced_height(),
             "mining_sync_gate_open": self.mining_sync_gate_allows_work(),
             "bootstrap_authoring": self.config.bootstrap_mining_authoring,
         })
@@ -12902,6 +12975,7 @@ impl NativeNode {
             "supply_digest": supply_digest,
             "syncing": syncing,
             "sync_target_height": sync_target_height,
+            "sync_highest_announced_height": self.sync_highest_announced_height(),
             "peers": self.network_peer_count(),
         })
     }

@@ -168,6 +168,8 @@ pub(crate) const NATIVE_SYNC_CHUNK_SESSION_MAX_LIFETIME: Duration = Duration::fr
 pub(crate) const NATIVE_SYNC_REQUEST_BLOCKS: u64 = 64;
 pub(crate) const MAX_NATIVE_SYNC_IMPORT_BATCH_BLOCKS: usize = 32;
 pub(crate) const NATIVE_SYNC_BEST_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(2);
+const NATIVE_SYNC_ANNOUNCEMENT_TTL: Duration = Duration::from_secs(30);
+const MAX_NATIVE_SYNC_ANNOUNCEMENT_PEERS: usize = 4096;
 pub(crate) const NATIVE_SYNC_PENDING_ACTION_REBROADCAST_INTERVAL: Duration = Duration::from_secs(5);
 pub(crate) const NATIVE_SYNC_PENDING_ACTION_REBROADCAST_LIMIT: usize = 8;
 pub(crate) const NATIVE_SYNC_PENDING_ACTION_REBROADCAST_BYTES: usize = 8 * 1024 * 1024;
@@ -4616,6 +4618,8 @@ pub struct NativeNode {
     canonical_state_generation: AtomicU64,
     last_announce_height: AtomicU64,
     pending_action_rebroadcast_cursor: AtomicU64,
+    /// Unverified peer claims for status RPCs only, separate from sync target evidence.
+    sync_announcements: Mutex<BTreeMap<PeerId, (u64, Instant)>>,
     sync_target_height: AtomicU64,
     sync_target_observed: AtomicBool,
     sync_target_peer: Mutex<Option<PeerId>>,
@@ -4829,6 +4833,8 @@ pub(crate) use util::*;
 
 #[cfg(test)]
 mod bitcoin_asic_tests;
+#[cfg(test)]
+mod observed_tip_tests;
 #[cfg(test)]
 mod pending_action_canonicality_tests;
 #[cfg(test)]

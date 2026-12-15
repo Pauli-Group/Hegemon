@@ -80,6 +80,70 @@ fn q_assert_restarted(node: &NativeNode, tip: &NativeBlockMeta) {
     );
 }
 
+#[tokio::test]
+async fn historical_sync_mixed_page_imports_and_reopens_at_the_exact_tip() {
+    let _authority = install_outbound_bridge_test_authority();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let source = NativeNode::open(test_config(a.path(), Q_BITS, "unsafe", false)).unwrap();
+    let config = q_config(b.path());
+    let dest = NativeNode::open(config.clone()).unwrap();
+    let mut chain = vec![source.best_meta()];
+    for (i, count) in [6, 1, 3, 6].into_iter().enumerate() {
+        let actions = (0..count)
+            .map(|j| {
+                let payload = vec![(i * 10 + j) as u8; MAX_NATIVE_BRIDGE_MESSAGE_PAYLOAD_BYTES];
+                test_outbound_bridge_action(&payload)
+            })
+            .collect();
+        let block = mined_child_with_actions_for_chain(&chain, Q_BITS, 80_000 + i as u64, actions);
+        assert!(source.import_announced_block(block.clone()).unwrap());
+        chain.push(block);
+    }
+    let tip = chain.last().unwrap();
+    let (_network, handle) = recovery_cursor_request_test_protocol(b.path());
+    let peer = [0xa2; 32];
+    q_announce(&dest, &handle, peer, tip).await;
+    assert!(!dest.mining_sync_gate_allows_work());
+    let range = dest.outbound_sync_requests.lock()[&Some(peer)].range;
+    let (height, rows, offer) = source
+        .sync_response_block_range(range.from_height, range.to_height)
+        .unwrap();
+    assert!(offer.is_none());
+    assert!(
+        bincode::serialized_size(&rows[0]).unwrap() > MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES as u64
+    );
+    let msg = native_sync_response_message(height, rows).unwrap();
+    let payload = encode_sync_message(&msg).unwrap();
+    let NativeSyncMessage::Response {
+        best_height,
+        blocks,
+    } = decode_sync_message(&payload).unwrap()
+    else {
+        panic!("requested mixed blocks must fit inline");
+    };
+    assert_eq!(blocks, chain[1..]);
+    let completed = dest
+        .complete_outbound_sync_response(peer, Some(range))
+        .unwrap();
+    process_authorized_native_sync_response(
+        &dest,
+        &handle,
+        &handle.sender(),
+        peer,
+        best_height,
+        blocks,
+        completed,
+    )
+    .await;
+    assert_eq!(dest.best_height_and_hash(), (tip.height, tip.hash));
+    assert!(dest.mining_sync_gate_allows_work());
+    dest.db.flush().unwrap();
+    drop(dest);
+    let reopened = NativeNode::reopen_after_sled_release_for_test(config).unwrap();
+    q_assert_restarted(&reopened, tip);
+}
+
 async fn q_large_prefix_restart(peer_wins: bool) {
     let _authority = install_outbound_bridge_test_authority();
     let a = tempfile::tempdir().unwrap();

@@ -1866,9 +1866,9 @@ fn native_sync_response_message_from_encoded(
     let mut inline_body_bytes = 0usize;
     let mut inline_count = 0usize;
     for (block, (body_len, _)) in blocks.iter().zip(encoded.iter()) {
-        if *body_len > MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES {
-            break;
-        }
+        // A requested page has its own cumulative budget. The much smaller
+        // unsolicited announcement cap would split ordinary multi-spend
+        // history into single-body transfers, each with separate pacing.
         let next_body_bytes = inline_body_bytes
             .checked_add(*body_len)
             .ok_or_else(|| anyhow!("native sync inline body-byte total overflow"))?;
@@ -4762,22 +4762,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                     &node,
                     &peer_non_proof_completion_tx,
                 );
-                let (_, target_peer, _) = node.sync_target_tip_snapshot();
-                let pending_target_peer = target_peer.filter(|peer_id| {
-                    native_sync_peer_has_pending_body_or_import(
-                        *peer_id,
-                        &block_body_transport,
-                        &sync_import_queue,
-                    )
-                });
-                if let Some(peer_id) = pending_target_peer {
-                    debug!(
-                        peer = %hex32(&peer_id),
-                        "deferring native sync target request while its body is pending"
-                    );
-                } else {
-                    queue_missing_blocks_from_sync_target(&node, &sync_tx).await;
-                }
+                retry_native_sync_target(&node, &sync_tx, &block_body_transport, &sync_import_queue).await;
                 let retry_batch = block_body_transport.expire_and_retry(Instant::now());
                 for (aborted_peer, origins) in retry_batch.aborted {
                     complete_native_block_body_range_origins(&node, aborted_peer, &origins);
@@ -4969,6 +4954,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                     );
                     continue;
                 }
+                node.record_sync_block_announcement(peer_id, &meta);
                 if native_sync_peer_announce_admission_blocked(
                     node.as_ref(),
                     peer_id,
@@ -5270,6 +5256,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                     );
                     continue;
                 }
+                node.record_sync_announcement(peer_id, locator.height, locator.block_hash);
                 if native_sync_peer_announce_admission_blocked(
                     node.as_ref(),
                     peer_id,
@@ -5675,6 +5662,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                 continue;
             }
             NativeSyncMessage::AnnounceTip(tip) => {
+                node.record_sync_announcement(peer_id, tip.best_height, tip.best_hash);
                 if let Err(rejection) = process_native_sync_tip_announcement_with_pending_work(
                     node.as_ref(),
                     &handle,
@@ -6478,7 +6466,7 @@ pub(crate) fn import_native_sync_response_tip_extension(
     info!(
         imported = imported_total,
         best_height = last_imported_height,
-        peer_best_height,
+        response_tip_height = peer_best_height,
         "imported native sync response by chunked tip-extension batches"
     );
     Some(NativeSyncImportReport {
@@ -6692,6 +6680,26 @@ pub(crate) async fn native_best_announce_payload(
     result
 }
 
+pub(super) async fn retry_native_sync_target(
+    node: &NativeNode,
+    sync_tx: &ProtocolSender,
+    bodies: &NativeBlockBodyTransport,
+    imports: &NativeSyncImportQueue,
+) {
+    let target = node.sync_target_evidence_snapshot();
+    // A worker can have finished without the loop consuming its completion yet.
+    if imports.active.is_some()
+        || target
+            .peer_id
+            .is_some_and(|peer| native_sync_peer_has_pending_body_or_import(peer, bodies, imports))
+    {
+        return;
+    }
+    if !node.expire_unanswered_sync_request(target) {
+        queue_missing_blocks_from_sync_target(node, sync_tx).await;
+    }
+}
+
 pub(crate) async fn queue_missing_blocks_from_sync_target(
     node: &NativeNode,
     sync_tx: &ProtocolSender,
@@ -6875,6 +6883,17 @@ pub(crate) async fn request_missing_blocks(
 ) {
     if unverified_peer_hint {
         if let Some(announced_hash) = announced_hash {
+            // An identical hint can arrive after expiry but before the next
+            // timer tick. Do not let that hint restart the unanswered lease.
+            // The eviction checks the current peer, height, hash and provenance.
+            if node.expire_unanswered_sync_request(NativeSyncTargetSnapshot {
+                height: announced_height,
+                peer_id: Some(peer_id),
+                hash: Some(announced_hash),
+                unverified_peer_hint: true,
+            }) {
+                return;
+            }
             match node.ignore_stored_nonwinning_sync_hint((announced_height, announced_hash)) {
                 Ok(true) => return,
                 Ok(false) => {}
@@ -7624,6 +7643,7 @@ pub(crate) fn private_spend_parameters() -> Result<Value> {
 
 #[cfg(test)]
 mod native_sync_inline_prefix_tests {
+    use super::super::node_impl::load_native_sync_response_prefix_with;
     use super::*;
 
     // These are transport-selection fixtures, not proof-verified blocks.
@@ -7656,11 +7676,64 @@ mod native_sync_inline_prefix_tests {
     }
 
     #[test]
+    fn historical_sync_mixed_spends_share_a_requested_page() {
+        // Public action lengths from pre-mainnet. Keep the real count and size
+        // distribution without retaining any transaction or peer identifiers.
+        for (first, spends) in [
+            (10_748, &[2, 0, 1, 2][..]),
+            (
+                10_911,
+                &[
+                    3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 2, 1,
+                ][..],
+            ),
+        ] {
+            let blocks: Vec<_> = spends
+                .iter()
+                .enumerate()
+                .map(|(i, &n)| {
+                    let mut block = block_with_body_bytes(first + i as u64, 4096);
+                    block.action_bytes = vec![vec![0x52; 177_290]; n];
+                    block.action_bytes.push(vec![0x32; 4_922]);
+                    block.tx_count = block.action_bytes.len() as u32;
+                    block
+                })
+                .collect();
+            let range = NativeSyncRange {
+                from_height: first,
+                to_height: first + blocks.len() as u64 - 1,
+            };
+            let (page, anchored, offer) = load_native_sync_response_prefix_with(
+                64_408,
+                range,
+                Some(blocks[0].parent_hash),
+                |height| Ok(blocks[(height - first) as usize].clone()),
+            )
+            .unwrap();
+            assert!(anchored && offer.is_none());
+            let message = native_sync_response_message(64_408, page).unwrap();
+            let wire = encode_sync_message(&message).unwrap();
+            assert!(
+                native_sync_protocol_frame_bytes(&wire).unwrap()
+                    <= MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES
+            );
+            let (height, decoded) = inline_blocks(decode_sync_message(&wire).unwrap());
+            assert_eq!(height, 64_408);
+            assert!(native_sync_response_is_contiguous_request_prefix(
+                range, &decoded
+            ));
+            assert_eq!(decoded.len(), blocks.len());
+            assert_eq!(decoded, blocks);
+        }
+    }
+
+    #[test]
     fn mixed_range_preserves_small_prefix_before_large_body() {
         let blocks = vec![
             block_with_body_bytes(65, 4096),
             block_with_body_bytes(66, 8192),
-            block_with_body_bytes(67, MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES + 1),
+            block_with_body_bytes(67, MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES + 1),
             block_with_body_bytes(68, 4096),
         ];
         let (best_height, prefix) =
@@ -7692,7 +7765,7 @@ mod native_sync_inline_prefix_tests {
     #[test]
     fn oversized_first_body_keeps_exact_single_locator() {
         let blocks = vec![
-            block_with_body_bytes(67, MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES + 1),
+            block_with_body_bytes(67, MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES + 1),
             block_with_body_bytes(68, 4096),
         ];
         let (_, first_locator) = native_block_body_bytes_and_locator(&blocks[0]).unwrap();
@@ -7709,13 +7782,13 @@ mod native_sync_inline_prefix_tests {
     }
 
     #[test]
-    fn exact_inline_body_limit_is_accepted_before_one_byte_over() {
+    fn historical_sync_requested_page_can_cross_the_announcement_threshold() {
         let blocks = vec![
             block_with_body_bytes(1, MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES),
             block_with_body_bytes(2, MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES + 1),
         ];
         let (_, prefix) = inline_blocks(native_sync_response_message(2, blocks.clone()).unwrap());
-        assert_eq!(prefix, blocks[..1]);
+        assert_eq!(prefix, blocks);
     }
 
     #[test]

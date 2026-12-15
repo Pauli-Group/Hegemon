@@ -739,7 +739,7 @@ fn periodic_announce_uses_compact_tip_above_receiver_inline_body_limit() {
 }
 
 #[test]
-fn large_announce_and_locator_sync_responses_advance_one_body_at_a_time() {
+fn historical_sync_requested_body_above_announce_limit_roundtrips_inline() {
     let large = sample_meta(
         80,
         vec![vec![0x80; MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES + 1]],
@@ -755,6 +755,33 @@ fn large_announce_and_locator_sync_responses_advance_one_body_at_a_time() {
             < MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES
     );
 
+    let mut next = sample_meta(81, Vec::new());
+    next.parent_hash = large.hash;
+    next.height = large.height + 1;
+    let expected = vec![large, next];
+    let response = native_sync_response_message(100, expected.clone()).unwrap();
+    let payload = encode_sync_message(&response).unwrap();
+    assert!(
+        native_sync_protocol_frame_bytes(&payload).unwrap()
+            <= MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES
+    );
+    let NativeSyncMessage::Response {
+        best_height,
+        blocks,
+    } = decode_sync_message(&payload).unwrap()
+    else {
+        panic!("the requested pair should fit in a single response");
+    };
+    assert_eq!(best_height, 100);
+    assert_eq!(blocks, expected);
+}
+
+#[test]
+fn large_announce_and_locator_sync_responses_advance_one_body_at_a_time() {
+    let large = sample_meta(
+        80,
+        vec![vec![0x80; MAX_NATIVE_SYNC_RESPONSE_TARGET_BYTES + 1]],
+    );
     let mut next = sample_meta(81, Vec::new());
     next.parent_hash = large.hash;
     next.height = large.height + 1;

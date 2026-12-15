@@ -701,6 +701,138 @@ async fn growing_tip_does_not_restart_deferred_exact_prefix_recovery() {
 }
 
 #[tokio::test]
+async fn historical_sync_timer_releases_only_an_unanswered_exact_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let node = liveness_node(tmp.path());
+    let (_network, handle) = liveness_network(tmp.path());
+    let sender = handle.sender();
+    let peer = [0x39; 32];
+    let other = [0x3a; 32];
+    let old = NativeSyncTipAnnouncement {
+        best_height: 18_659,
+        best_hash: [0x41; 32],
+    };
+    let newer = NativeSyncTipAnnouncement {
+        best_height: 64_408,
+        best_hash: [0x42; 32],
+    };
+    let bodies = NativeBlockBodyTransport::default();
+    let imports = NativeSyncImportQueue::default();
+    process_native_sync_tip_announcement(&node, &handle, peer, old)
+        .await
+        .unwrap();
+    let target = node.sync_target_evidence_snapshot();
+    assert!(target.unverified_peer_hint);
+    let request = node.outbound_sync_requests.lock()[&Some(peer)];
+    assert_eq!(
+        request.context.target_tip,
+        Some((old.best_height, old.best_hash))
+    );
+    retry_native_sync_target(&node, &sender, &bodies, &imports).await;
+    process_native_sync_tip_announcement(&node, &handle, other, newer)
+        .await
+        .unwrap();
+    assert_eq!(node.sync_target_evidence_snapshot(), target);
+    assert_eq!(node.outbound_sync_requests.lock()[&Some(peer)], request);
+
+    let mut expired = request;
+    expired.requested_at =
+        Instant::now() - NATIVE_SYNC_REQUEST_RETRY_AFTER - Duration::from_secs(1);
+    for state in [
+        NativeOutboundSyncRequestState::Paced,
+        NativeOutboundSyncRequestState::Cooldown,
+        NativeOutboundSyncRequestState::ChunkFallback,
+    ] {
+        node.outbound_sync_requests
+            .lock()
+            .insert(Some(peer), NativeOutboundSyncRequest { state, ..expired });
+        assert!(!node.expire_unanswered_sync_request(target));
+    }
+    let mut unrelated = expired;
+    unrelated.context.target_tip = Some((old.best_height, [0x99; 32]));
+    node.outbound_sync_requests
+        .lock()
+        .insert(Some(peer), unrelated);
+    assert!(!node.expire_unanswered_sync_request(target));
+    node.outbound_sync_requests
+        .lock()
+        .insert(Some(peer), expired);
+    assert!(node.begin_sync_import());
+    retry_native_sync_target(&node, &sender, &bodies, &imports).await;
+    assert_eq!(node.sync_target_evidence_snapshot(), target);
+    node.end_sync_import();
+    retry_native_sync_target(&node, &sender, &bodies, &imports).await;
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert_eq!(node.sync_target_tip_snapshot(), (0, None, None));
+    assert!(!node.mining_sync_gate_allows_work());
+    process_native_sync_tip_announcement(&node, &handle, peer, old)
+        .await
+        .unwrap();
+    assert!(
+        node.outbound_sync_requests.lock().is_empty(),
+        "timed-out peer is cooling down"
+    );
+    process_native_sync_tip_announcement(&node, &handle, other, newer)
+        .await
+        .unwrap();
+    assert_eq!(
+        node.sync_target_tip_snapshot(),
+        (newer.best_height, Some(other), Some(newer.best_hash))
+    );
+    assert_eq!(
+        node.outbound_sync_requests.lock()[&Some(other)]
+            .range
+            .from_height,
+        1
+    );
+    assert!(!node.mining_sync_gate_allows_work());
+}
+
+#[tokio::test]
+async fn historical_sync_repeated_compact_tip_cannot_renew_an_unanswered_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let node = liveness_node(tmp.path());
+    let (_network, handle) = liveness_network(tmp.path());
+    let peer = [0x74; 32];
+    let tip = NativeSyncTipAnnouncement {
+        best_height: 18_659,
+        best_hash: [0x75; 32],
+    };
+    let bodies = NativeBlockBodyTransport::default();
+    let imports = NativeSyncImportQueue::default();
+    for attempt in 0..2 {
+        process_native_sync_tip_announcement_with_pending_work(
+            &node, &handle, peer, tip, &bodies, &imports,
+        )
+        .await
+        .unwrap();
+        if attempt == 0 {
+            node.outbound_sync_requests
+                .lock()
+                .get_mut(&Some(peer))
+                .unwrap()
+                .requested_at =
+                Instant::now() - NATIVE_SYNC_REQUEST_RETRY_AFTER - Duration::from_secs(1);
+        }
+    }
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert_eq!(node.sync_target_tip_snapshot(), (0, None, None));
+    assert!(!node.mining_sync_gate_allows_work());
+    let other = [0x76; 32];
+    let newer = NativeSyncTipAnnouncement {
+        best_height: 64_408,
+        best_hash: [0x77; 32],
+    };
+    process_native_sync_tip_announcement(&node, &handle, other, newer)
+        .await
+        .unwrap();
+    assert_eq!(
+        node.sync_target_tip_snapshot(),
+        (newer.best_height, Some(other), Some(newer.best_hash))
+    );
+}
+
+#[tokio::test]
 async fn growing_tip_can_replace_an_expired_exact_request_without_opening_gate() {
     let tmp = tempfile::tempdir().unwrap();
     let node = liveness_node(tmp.path());
