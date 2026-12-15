@@ -2,7 +2,7 @@ name: Qualify v0.11.8 native candidates
 
 on:
   push:
-    branches: [codex/v0118-historical-sync]
+    branches: [codex/v0118-restart-sync]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   qualify:
     name: Qualify ${{ matrix.platform }}
-    if: github.ref == 'refs/heads/codex/v0118-historical-sync'
+    if: github.ref == 'refs/heads/codex/v0118-restart-sync'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -67,8 +67,19 @@ jobs:
           sudo apt-get install -y protobuf-compiler
 
       - name: Install macOS dependencies
-        if: runner.os == 'macOS'
+        if: matrix.platform == 'macos-arm64'
         run: brew install protobuf
+
+      - name: Install pinned Intel macOS protoc
+        if: matrix.platform == 'macos-x86_64'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v33.2/protoc-33.2-osx-x86_64.zip
+          echo 'dba51cfcc85076d56e7de01a647865c5a7f995c3dce427d5215b53e50b7be43f  protoc.zip' | shasum -a 256 -c -
+          unzip -q protoc.zip -d protobuf
+          "$RUNNER_TEMP/protobuf/bin/protoc" --version
+          echo "$RUNNER_TEMP/protobuf/bin" >> "$GITHUB_PATH"
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -262,6 +273,14 @@ jobs:
             --platform "$PLATFORM" --package "$archive" --package-sha256 "$(awk '{print $1}' "$archive.sha256")" \
             --previous-node "target/hegemon-node-$PLATFORM$EXE" --fixture-binary "$(cat target/fixture-path.txt)" \
             --out target/mixed-version
+
+      - name: Rehearse restart catch-up without RPC assistance after packaging
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p hegemon-node --lib --no-default-features --features asert-rehearsal -- asert_native_ --test-threads=2 | tee target/qualification/restart-asert.txt
+          grep -F 'test result: ok. 6 passed; 0 failed' target/qualification/restart-asert.txt
+          grep -F 'asert_native_restart_imports_first_page_and_announcement_without_rpc ... ok' target/qualification/restart-asert.txt
+          grep -F 'asert_native_cold_resolution_is_bounded_resumable_and_not_a_height_cutoff ... ok' target/qualification/restart-asert.txt
 
       - name: Retain qualified archive, checksums and receipts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

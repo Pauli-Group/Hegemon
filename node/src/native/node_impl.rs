@@ -1830,8 +1830,8 @@ impl std::error::Error for NativeAsertResolutionDeferred {}
 
 /// Memoized ancestry calculations only, never block/proof validity authority.
 /// A cache hit must match the exact parent projection and reread both anchor rows.
-/// Completed results and resumable walks are independently bounded and discarded
-/// on restart. Pending entries never authorize a target calculation.
+/// Both maps are volatile and independently bounded. Only the fully verified
+/// startup chain seeds fresh entries. Pending walks never authorize a target.
 #[derive(Default)]
 pub(super) struct NativeAsertAnchorCache {
     entries: BTreeMap<
@@ -1848,6 +1848,44 @@ pub(super) struct NativeAsertAnchorCache {
 }
 
 impl NativeAsertAnchorCache {
+    /// Reuse ancestry already checked by full canonical startup replay. A bare
+    /// height index, peer claim or stored checkpoint cannot supply this input.
+    fn seed_verified_tip(&mut self, snapshot: &ValidatedCanonicalChainSnapshot) -> Result<()> {
+        let chain = snapshot.blocks();
+        let tip = chain
+            .last()
+            .ok_or_else(|| anyhow!("missing verified canonical tip"))?;
+        let Some(activation) = native_asert_activation_height(&tip.chain_id, tip.height) else {
+            return Ok(());
+        };
+        let first = usize::try_from(activation)
+            .map_err(|_| anyhow!("native ASERT activation index overflow"))?;
+        let anchor_index = first
+            .checked_sub(1)
+            .ok_or_else(|| anyhow!("native ASERT activation missing anchor"))?;
+        let parent_index = anchor_index
+            .checked_sub(1)
+            .ok_or_else(|| anyhow!("native ASERT activation missing anchor parent"))?;
+        let projection = |index| {
+            chain
+                .get(index)
+                .map(NativePowMetaProjection::from)
+                .ok_or_else(|| anyhow!("missing verified ASERT ancestor at height {index}"))
+        };
+        let anchor = projection(anchor_index)?;
+        let anchor_parent = projection(parent_index)?;
+        validate_native_asert_anchor(tip.chain_id, activation, anchor, anchor_parent)?;
+
+        // Announcement admission also checks the tip's own parent. Keep the
+        // recent suffix for this and short backfills, oldest first. Normal
+        // cache hits still compare the exact parent and reread both anchors.
+        let start = first.max(chain.len().saturating_sub(MAX_NATIVE_ASERT_CACHE_ENTRIES));
+        for parent in chain.iter().skip(start) {
+            self.insert(parent.into(), anchor, anchor_parent);
+        }
+        Ok(())
+    }
+
     fn insert(
         &mut self,
         parent: NativePowMetaProjection,
@@ -2418,6 +2456,9 @@ impl NativeNode {
         });
         Self::ensure_ciphertext_archive_index(&node, &canonical_chain)?;
         node.sanitize_persisted_pending_smallwood_actions()?;
+        node.asert_anchor_cache
+            .lock()
+            .seed_verified_tip(&canonical_chain)?;
         // Apply repairable metadata only after every canonical PoW, miner,
         // state, bridge, index, pending-action, and proof startup gate above
         // has succeeded. A rejected open must not repair the genesis marker.

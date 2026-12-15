@@ -2646,6 +2646,16 @@ Scalar and header-only native RPCs read `best_height`, `best_hash`, `pow_bits`, 
 
 ### Native fork-sync recovery (August 30, 2026)
 
+On restart, allow local state reconstruction and canonical proof verification
+to finish before timing peer catch-up. The corrected v0.11.8 build reuses the
+verified ASERT anchor from that replay for recent canonical parents. It
+requires no stored cache, manual RPC requests or mining to calculate the
+first child's target. For a passive check, sample `hegemon_consensusStatus`
+at intervals after RPC opens and compare the first new local height and
+block hash with a synchronized peer. Reading `hegemon_miningStatus` also
+computes the next difficulty, which can advance a cold ancestry walk. A
+null `next_difficulty` alone does not identify the cause.
+
 For initial synchronization, compare `height` in `hegemon_consensusStatus`
 or `block_height` in `hegemon_miningStatus` across timed samples. Both
 return `sync_target_height`, the current scheduling target, and

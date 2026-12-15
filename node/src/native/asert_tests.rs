@@ -406,6 +406,58 @@ fn asert_native_cached_anchor_rechecks_storage_and_canonical_indexes() {
 }
 
 #[test]
+fn asert_native_restart_imports_first_page_and_announcement_without_rpc() {
+    assert_rehearsal_schedule();
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = rehearsal_config(temp.path());
+    config.seeds.push("127.0.0.1:30333".to_string());
+    let node = NativeNode::open(config.clone()).unwrap();
+    let mut chain = vec![node.best_meta()];
+    // Exceed both the bounded walk and the entire memoization capacity.
+    extend_empty(&mut chain, 606, 60_000);
+    for chunk in chain[1..=540].chunks(MAX_NATIVE_SYNC_IMPORT_BATCH_BLOCKS) {
+        assert_sync(&node, chunk);
+    }
+    node.db.flush().unwrap();
+    drop(node);
+
+    // A mirror of the first requested page after restart. No polling, retries
+    // or calls to the difficulty resolver before receiving this page.
+    let relay = NativeNode::reopen_after_sled_release_for_test(config.clone()).unwrap();
+    assert!(!relay.mining_sync_gate_allows_work());
+    assert_sync(&relay, &chain[541..=604]);
+    relay.db.flush().unwrap();
+    drop(relay);
+
+    // Direct announce admission also verifies the stored parent using the
+    // preceding block. Configuring a miner must not be needed to warm either.
+    config.mine = true;
+    config.miner_address = Some(
+        wallet::RootSecret::from_bytes([0x42; 32])
+            .derive()
+            .address(0)
+            .unwrap()
+            .shielded_address()
+            .encode()
+            .unwrap(),
+    );
+    let miner = NativeNode::reopen_after_sled_release_for_test(config.clone()).unwrap();
+    assert!(!miner.mining_sync_gate_allows_work());
+    assert!(miner.import_announced_block(chain[605].clone()).unwrap());
+    assert_eq!(miner.best_meta(), chain[605]);
+    miner.db.flush().unwrap();
+    drop(miner);
+
+    let restarted = NativeNode::reopen_after_sled_release_for_test(config).unwrap();
+    assert_eq!(
+        restarted.mining_status()["next_difficulty"],
+        json!(chain[606].pow_bits)
+    );
+    assert!(!restarted.mining_sync_gate_allows_work());
+    assert_sync(&restarted, &chain[606..]);
+}
+
+#[test]
 fn asert_native_cold_resolution_is_bounded_resumable_and_not_a_height_cutoff() {
     use super::node_impl::{
         NativeAsertResolutionDeferred, MAX_NATIVE_ASERT_ANCESTRY_HOPS_PER_CALL,
@@ -429,6 +481,16 @@ fn asert_native_cold_resolution_is_bounded_resumable_and_not_a_height_cutoff() {
     assert_eq!(node.best_meta(), *parent);
     let expected = native_expected_child_pow_bits_from_chain(&chain, EASY_BITS).unwrap();
     let candidate = empty_child(&chain, parent.timestamp_ms + 60_000);
+
+    node.reset_block_meta_load_counters();
+    assert_eq!(
+        node.expected_canonical_child_pow_bits(parent).unwrap(),
+        expected
+    );
+    assert!(node.block_meta_decode_count() <= 4);
+    assert_eq!(node.block_meta_load_counters().1, 0);
+    // Simulate eviction to preserve the cold, resumable ancestry coverage.
+    *node.asert_anchor_cache.lock() = Default::default();
 
     // Obvious invalidity must reject before any cold historical target walk.
     // Both cases carry their exact projected hash, rather than a stale hash.
