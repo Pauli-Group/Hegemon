@@ -14,7 +14,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("v0117_candidate_packager", ROOT / "scripts/package_v0117_candidate.py")
+spec = importlib.util.spec_from_file_location("v0118_candidate_packager", ROOT / "scripts/package_v0118_candidate.py")
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
@@ -48,7 +48,7 @@ def archive_files(archive):
 
 class CandidatePackagingTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="v0117-candidate-")
+        temporary = tempfile.TemporaryDirectory(prefix="v0118-candidate-")
         self.addCleanup(temporary.cleanup)
         self.area = Path(temporary.name).resolve()
         self.root = self.area / "source"
@@ -61,15 +61,15 @@ class CandidatePackagingTests(unittest.TestCase):
             "protocol/versioning/src/lib.rs",
             "config/release-launcher-policy.json",
             "config/testnet/0.11/network-manifest.json",
-            "config/testnet/0.11/release-v0116.json",
             "config/testnet/0.11/release-v0117.json",
+            "config/testnet/0.11/release-v0118.json",
             "scripts/v011_join.py",
             "runbooks/miner_wallet_quickstart.md",
         ):
             target = self.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
-        self.notes = self.root / "docs/releases/V0.11.7.md"
+        self.notes = self.root / "docs/releases/V0.11.8.md"
         self.notes.parent.mkdir(parents=True)
         self.notes.write_text("Fixture release notes.\n", encoding="ascii")
         self.git("add", ".")
@@ -107,7 +107,7 @@ class CandidatePackagingTests(unittest.TestCase):
                 self.make_manifest(selected)
                 archive = pack.package(self.root, selected, self.manifest, self.output / selected)
                 self.assertEqual(self.cli.call_args.args[1], selected)
-                prefix = f"hegemon-v0.11.7-{selected}"
+                prefix = f"hegemon-v0.11.8-{selected}"
                 windows = selected.startswith("windows")
                 self.assertEqual(archive.name, prefix + (".zip" if windows else ".tar.gz"))
                 files = archive_files(archive)
@@ -117,7 +117,7 @@ class CandidatePackagingTests(unittest.TestCase):
                 assets_bytes = files[f"provenance/hegemon-release-assets-{selected}.json"]
                 assets = json.loads(assets_bytes)
                 self.assertEqual(record["build_channel"], "release")
-                self.assertEqual(record["software_version"], "0.11.7")
+                self.assertEqual(record["software_version"], "0.11.8")
                 self.assertEqual(record["platform"], selected)
                 self.assertEqual(record["binary_build_source_head"], self.git("rev-parse", "HEAD"))
                 self.assertEqual(record["binary_build_index_tree"], self.git("rev-parse", "HEAD^{tree}"))
@@ -131,7 +131,7 @@ class CandidatePackagingTests(unittest.TestCase):
                 })
                 self.assertEqual(files["RELEASE_NOTES.md"], self.notes.read_bytes())
                 self.assertEqual(files["config/testnet/0.11/release.json"],
-                                 (self.root / "config/testnet/0.11/release-v0117.json").read_bytes())
+                                 (self.root / "config/testnet/0.11/release-v0118.json").read_bytes())
                 for row in assets["assets"]:
                     binary = row["binary"] + (".exe" if windows else "")
                     data = files["bin/" + binary]

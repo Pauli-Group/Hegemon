@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package one native v0.11.7 pre-mainnet release from a clean build checkout."""
+"""Package one native v0.11.8 pre-mainnet release from a clean build checkout."""
 from __future__ import annotations
 
 import argparse
@@ -28,9 +28,9 @@ previous = sibling("package_v0115_release")
 base = previous.base
 join = base.join
 artifacts = sibling("release_artifact_manifest")
-VERSION = "0.11.7"
+VERSION = "0.11.8"
 CONFIG = "config/testnet/0.11/"
-PREVIOUS_METADATA_SHA256 = "e93896f6c63c01c309435bfa7e5c73927ca49b1f46d284937892f9b1af4891bd"
+PREVIOUS_METADATA_SHA256 = "c538952e665972cd93b21f1624a9e459211df6666a1c6250b411c4ba4e90de41"
 
 
 def check_checkout(root):
@@ -38,15 +38,15 @@ def check_checkout(root):
         raise ValueError("candidate packaging requires a clean committed checkout")
     product = join.checked_bytes(root, "protocol/versioning/src/lib.rs").decode()
     if re.findall(r'^pub const RELEASE_VERSION: &str = "([^"]+)";$', product, re.M) != [VERSION]:
-        raise ValueError("candidate source product version differs from v0.11.7")
+        raise ValueError("candidate source product version differs from v0.11.8")
     if join.digest_file(root, "Cargo.lock") != previous.LOCK_SHA256:
         raise ValueError("candidate Cargo.lock differs from the frozen pre-mainnet lock")
-    old = join.checked_bytes(root, CONFIG + "release-v0116.json")
+    old = join.checked_bytes(root, CONFIG + "release-v0117.json")
     if base.sha(old) != PREVIOUS_METADATA_SHA256:
         raise ValueError("previous network release metadata changed")
     expected = json.loads(old)
     expected.update(software_release="v" + VERSION, software_version=VERSION)
-    if join.read_json(root, CONFIG + "release-v0117.json") != expected:
+    if join.read_json(root, CONFIG + "release-v0118.json") != expected:
         raise ValueError("candidate metadata differs from the deployed pre-mainnet identity")
     if join.digest_file(root, CONFIG + "network-manifest.json") != join.NETWORK_SHA256:
         raise ValueError("candidate pre-mainnet network manifest changed")
@@ -88,10 +88,10 @@ def archive_members(root, directory, selected, source_raw, asset_name, asset_man
         binaries[name] = {"asset_name": row["name"], "sha256": row["sha256"]}
 
     for name, source in {
-        CONFIG + "release.json": CONFIG + "release-v0117.json",
+        CONFIG + "release.json": CONFIG + "release-v0118.json",
         CONFIG + "network-manifest.json": CONFIG + "network-manifest.json",
         "operator-guide.md": "runbooks/miner_wallet_quickstart.md",
-        "RELEASE_NOTES.md": "docs/releases/V0.11.7.md",
+        "RELEASE_NOTES.md": "docs/releases/V0.11.8.md",
     }.items():
         entries[name] = (join.checked_bytes(root, source), 0o644)
     entries["start.py"] = (join.checked_bytes(root, "scripts/v011_join.py"), 0o755)
@@ -189,7 +189,7 @@ def main(argv=None):
     try:
         print(package(Path(__file__).resolve().parent.parent, args.platform, args.manifest, args.output))
     except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError, artifacts.ManifestError) as error:
-        parser.exit(1, f"v0.11.7 release: {error}\n")
+        parser.exit(1, f"v0.11.8 release: {error}\n")
 
 
 if __name__ == "__main__":

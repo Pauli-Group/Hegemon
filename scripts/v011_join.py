@@ -19,9 +19,9 @@ MAX_FILE = 1024 * 1024 * 1024
 SOFTWARE_VERSIONS = {
     "v0.11": "0.11.0", "v0.11.1": "0.11.1", "v0.11.2": "0.11.2",
     "v0.11.3": "0.11.3", "v0.11.4": "0.11.4", "v0.11.5": "0.11.5", "v0.11.6": "0.11.6",
-    "v0.11.7": "0.11.7",
+    "v0.11.7": "0.11.7", "v0.11.8": "0.11.8",
 }
-PUBLIC_SUBMIT_RELEASES = ("v0.11.3", "v0.11.4", "v0.11.5", "v0.11.6", "v0.11.7")
+PUBLIC_SUBMIT_RELEASES = ("v0.11.3", "v0.11.4", "v0.11.5", "v0.11.6", "v0.11.7", "v0.11.8")
 
 
 def fail(message: str) -> None:
@@ -178,7 +178,7 @@ def arguments(argv=None):
     parser.add_argument("--miner-address", help="public recipient only; never a key or seed")
     parser.add_argument("--solo-payout-schedule", metavar="PATH", help="public schedule exported by the wallet for this chain")
     parser.add_argument("--wallet-rpc", action="store_true", help="enable submission RPC on loopback only for your local native wallet")
-    parser.add_argument("--public-submit-rpc", action="store_true", help="opt in to bounded public PrivateSpend submission (v0.11.3 through v0.11.7 bundles); loopback unless --rpc-external is explicit")
+    parser.add_argument("--public-submit-rpc", action="store_true", help="opt in to bounded public PrivateSpend submission (v0.11.3 through v0.11.8 bundles); loopback unless --rpc-external is explicit")
     parser.add_argument("--rpc-external", action="store_true", help="bind public-submit RPC on all interfaces; requires --public-submit-rpc")
     parser.add_argument("--rpc-cors", help="one exact browser Origin for public-submit; omitted means closed browser access; no wildcard")
     parser.add_argument("--data-dir", help="deliberately selected v0.11 node database; never an old-chain directory")
@@ -200,7 +200,7 @@ def launch_command(root: Path, args, environment):
         bundle = read_json(root, "bundle.json")
         software_release = bundle.get("software_release")
         if software_release not in PUBLIC_SUBMIT_RELEASES or bundle.get("software_version") != SOFTWARE_VERSIONS[software_release]:
-            fail("public-submit requires an exact v0.11.3 through v0.11.7 bundle; other binaries cannot be relabeled")
+            fail("public-submit requires an exact v0.11.3 through v0.11.8 bundle; other binaries cannot be relabeled")
         if args.rpc_cors is not None:
             browser_origin(args.rpc_cors)
     env = dict(environment)

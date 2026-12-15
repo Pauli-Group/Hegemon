@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the packaged solo payout rotation rehearsal on disposable loopback nodes.
 
-Provide the candidate archive, its platform’s published v0.11.6 node, and
+Provide the candidate archive, its platform’s published v0.11.7 node, and
 the release-mode hegemon-node library test executable built with solo-payout-rehearsal.
 The output directory must be fresh. It contains disposable encrypted wallets,
 private operator logs, and a machine-readable compatibility receipt.
@@ -29,12 +29,12 @@ from package_v011_release import native as verify_native_header
 if os.name == "nt":
     import v0116_rotation_windows_io as windows_io
 
-# SHA-256 of each raw hegemon-node release asset published for v0.11.6.
+# SHA-256 of each raw hegemon-node release asset published for v0.11.7.
 PREVIOUS_SHA = {
-    "linux-x86_64": "bd16d369d2ba34ff0ac80d48fe7dc2f4bde44487811ff7953b4a7f6044d414be",
-    "macos-arm64": "afbbaeb81d39f1a6a385ddf4c3bf92b3b2a29f373853310391fd57e926299bee",
-    "macos-x86_64": "29ce48de5aa03bdf8930438c2c6b2945fe018c57a7984081aaf8de598e086673",
-    "windows-x86_64": "3955e6f297725075cb7c4ce0becc8f4186b101f245d678ccda0faccca43c5782",
+    "linux-x86_64": "160aeeebe42669c1cd7dd3d49e7b4c2b51a975d32b13b767b3a7397ed157ad9d",
+    "macos-arm64": "6e56be6a9f95ecbc3481842b98c01fa303e64ad77fd0fa235184cf013abcde0a",
+    "macos-x86_64": "f9149d37f341264cc8ff2bb9bed984f618ccee6c95ab8e38c5d150df1673e9ef",
+    "windows-x86_64": "2e41080846d86174354480975108fd9e24b99686c9351ac836667a6f2634704a",
 }
 MANIFEST_SHA = "386f21b8d9b474fce096c0691ec7d625f292e9aadf0cd5f06fb4088442ec6754"
 CHAIN = "0x7b7b0899d5444ffd92c38b38188e9ce4f891913ca7cca854fdcae0aa22ca1b49"
@@ -56,7 +56,7 @@ def executable_name(name, selected):
 
 def unpack(archive, out, expected_sha, selected):
     io.require(io.sha(archive) == expected_sha, "candidate archive SHA-256 mismatch")
-    prefix = f"hegemon-v0.11.7-{selected}"
+    prefix = f"hegemon-v0.11.8-{selected}"
     binaries = ["bin/" + executable_name(name, selected) for name in ["hegemon-node", "private-spend", "wallet"]]
     names = [*binaries, MANIFEST_PATH, "bundle.json"]
     with ExitStack() as stack:
@@ -95,7 +95,7 @@ def unpack(archive, out, expected_sha, selected):
                 path.chmod(0o700)
     io.require(sums[MANIFEST_PATH] == MANIFEST_SHA, "package network manifest differs from release")
     record = json.loads((out / "bundle.json").read_text(encoding="utf-8"))
-    io.require(record["platform"] == selected and record["software_version"] == "0.11.7"
+    io.require(record["platform"] == selected and record["software_version"] == "0.11.8"
                and record["build_channel"] == "release", "unexpected candidate bundle identity")
     io.require(all(record["binaries"][name]["sha256"] == sums[name] for name in binaries),
                "candidate binary inventory mismatch")
@@ -253,7 +253,7 @@ def run(a):
     for path in [previous, a.fixture_binary]:
         with path.open("rb") as executable:
             verify_native_header(executable.read(1024 * 1024 + 6), selected)
-    for binary, version in [(candidate, "0.11.7"), (previous, "0.11.6")]:
+    for binary, version in [(candidate, "0.11.8"), (previous, "0.11.7")]:
         io.require(subprocess.check_output([binary, "--version"], text=True).strip() == f"hegemon-node {version}",
                    "node version mismatch")
     report = {"candidate_archive_sha256": archive_sha, "candidate_members": artifacts,
@@ -351,7 +351,7 @@ def run(a):
         io.require(len(set(nullifiers)) == 2 and all(any(n) for n in nullifiers)
                    and int.from_bytes(carrier[136:144], "little") == 121
                    and "0x" + carrier[104:136].hex() == fixture["tip_hash"], "incorrect proof inputs or anchor")
-        wallet("submit-to-v0116", ["submit", ids[0]])
+        wallet("submit-to-v0117", ["submit", ids[0]])
         tx = "0x" + raw[:48].hex()
         io.require(tx in io.rpc(old, "author_pendingExtrinsics"), "old node did not accept the exact transaction")
         mine_one(old, 122, procs)

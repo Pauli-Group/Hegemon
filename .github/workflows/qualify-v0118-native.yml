@@ -1,8 +1,8 @@
-name: Qualify v0.11.7 native candidates
+name: Qualify v0.11.8 native candidates
 
 on:
   push:
-    branches: [codex/v0.11.7-immediate-forward]
+    branches: [codex/v0118-historical-sync]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   qualify:
     name: Qualify ${{ matrix.platform }}
-    if: github.ref == 'refs/heads/codex/v0.11.7-immediate-forward'
+    if: github.ref == 'refs/heads/codex/v0118-historical-sync'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -47,7 +47,7 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       TARGET_TRIPLE: ${{ matrix.triple }}
       EXE: ${{ matrix.exe }}
-      ARCHIVE: hegemon-v0.11.7-${{ matrix.platform }}.${{ matrix.archive }}
+      ARCHIVE: hegemon-v0.11.8-${{ matrix.platform }}.${{ matrix.archive }}
       CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: never
       CARGO_NET_RETRY: '10'
@@ -112,8 +112,8 @@ jobs:
       - name: Run candidate archive controls
         run: |
           set -euo pipefail
-          python3 -I -B scripts/test_package_v0117_candidate.py
-          python3 -I -B scripts/test_v0117_rotation_platforms.py
+          python3 -I -B scripts/test_package_v0118_candidate.py
+          python3 -I -B scripts/test_v0118_rotation_platforms.py
 
       - name: Run POSIX source and packaged launcher controls
         if: runner.os != 'Windows'
@@ -134,7 +134,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v0.11.6 --repo Pauli-Group/Hegemon \
+          gh release download v0.11.7 --repo Pauli-Group/Hegemon \
             --pattern private-spend-windows-x86_64.exe --dir target
           python3 -I -B - <<'PY'
           import hashlib, json, secrets, sys, tempfile
@@ -144,9 +144,9 @@ jobs:
           from v0116_rotation_windows_io import wallet_cli
 
           exe = Path('target/private-spend-windows-x86_64.exe').resolve()
-          if hashlib.sha256(exe.read_bytes()).hexdigest() != '0aee959a47da43ec1266119e80bfdc235b27e4f0e7aef0396289c5549710ce58':
-              raise SystemExit('wrong v0.11.6 wallet binary')
-          with tempfile.TemporaryDirectory(prefix='v0117-console-') as directory:
+          if hashlib.sha256(exe.read_bytes()).hexdigest() != '72357b0d97f52c039799add215f73f9ce37b9027095587b6867e35cc5586e8e0':
+              raise SystemExit('wrong v0.11.7 wallet binary')
+          with tempfile.TemporaryDirectory(prefix='v0118-console-') as directory:
               scratch = Path(directory)
               secret = secrets.token_hex(16)
               prompts = [(PASS_PROMPT, secret), (b'Confirm encrypted wallet passphrase: ', secret)]
@@ -162,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build_release_artifacts.sh
-          python3 -I -B scripts/package_v0117_candidate.py --platform "$PLATFORM" \
+          python3 -I -B scripts/package_v0118_candidate.py --platform "$PLATFORM" \
             --manifest target/release/hegemon-release-artifacts.json --output target/qualification/package
 
       - name: Verify the extracted candidate's launcher and complete file inventory
@@ -174,7 +174,7 @@ jobs:
           package = Path("target/qualification/package") / os.environ["ARCHIVE"]
           extract = Path("target/launcher-smoke")
           shutil.unpack_archive(package, extract)
-          start = extract / ("hegemon-v0.11.7-" + os.environ["PLATFORM"]) / "start.py"
+          start = extract / ("hegemon-v0.11.8-" + os.environ["PLATFORM"]) / "start.py"
           with Path("target/qualification/launcher.txt").open("wb") as out:
               subprocess.run([sys.executable, "-I", "-B", str(start), "--check-only"], check=True, stdout=out)
           PYTHON
@@ -233,19 +233,32 @@ jobs:
           grep -F 'test result: ok. 13 passed; 0 failed' target/qualification/sync-control.txt
           grep -F 'sync_control_immediate_forward_deduplicates_events_but_repeats_on_timer ... ok' target/qualification/sync-control.txt
 
-      - name: Download the published v0.11.6 node
+      - name: Check historical response packing, import, restart and target handling
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY' | tee target/qualification/historical-sync.txt
+          import subprocess
+          from pathlib import Path
+          fixture = Path("target/fixture-path.txt").read_text(encoding="utf-8").strip()
+          subprocess.run([fixture, "historical_sync_"], check=True)
+          PY
+          grep -F 'test result: ok. 8 passed; 0 failed' target/qualification/historical-sync.txt
+          grep -F 'historical_sync_mixed_page_imports_and_reopens_at_the_exact_tip ... ok' target/qualification/historical-sync.txt
+          grep -F 'historical_sync_mixed_spends_share_a_requested_page ... ok' target/qualification/historical-sync.txt
+
+      - name: Download the published v0.11.7 node
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v0.11.6 --repo Pauli-Group/Hegemon --pattern "hegemon-node-$PLATFORM$EXE" --dir target
+          gh release download v0.11.7 --repo Pauli-Group/Hegemon --pattern "hegemon-node-$PLATFORM$EXE" --dir target
           chmod +x "target/hegemon-node-$PLATFORM$EXE"
 
-      - name: Rehearse packaged rotation, restore and mature spending with v0.11.6
+      - name: Rehearse packaged rotation, restore and mature spending with v0.11.7
         run: |
           set -euo pipefail
           archive="target/qualification/package/$ARCHIVE"
-          python3 -B scripts/test_v0117_rotation_compatibility.py \
+          python3 -B scripts/test_v0118_rotation_compatibility.py \
             --platform "$PLATFORM" --package "$archive" --package-sha256 "$(awk '{print $1}' "$archive.sha256")" \
             --previous-node "target/hegemon-node-$PLATFORM$EXE" --fixture-binary "$(cat target/fixture-path.txt)" \
             --out target/mixed-version
@@ -253,7 +266,7 @@ jobs:
       - name: Retain qualified archive, checksums and receipts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: v0117-qualified-${{ matrix.platform }}
+          name: v0118-qualified-${{ matrix.platform }}
           if-no-files-found: error
           retention-days: 14
           path: |
