@@ -2,7 +2,7 @@ name: Qualify v0.11.8 native candidates
 
 on:
   push:
-    branches: [codex/v0118-restart-sync]
+    branches: [codex/v0118-telemetry-sync]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   qualify:
     name: Qualify ${{ matrix.platform }}
-    if: github.ref == 'refs/heads/codex/v0118-restart-sync'
+    if: github.ref == 'refs/heads/codex/v0118-telemetry-sync'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -256,6 +256,20 @@ jobs:
           grep -F 'test result: ok. 8 passed; 0 failed' target/qualification/historical-sync.txt
           grep -F 'historical_sync_mixed_page_imports_and_reopens_at_the_exact_tip ... ok' target/qualification/historical-sync.txt
           grep -F 'historical_sync_mixed_spends_share_a_requested_page ... ok' target/qualification/historical-sync.txt
+
+      - name: Check active mining telemetry and bounded launch verification
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import subprocess
+          from pathlib import Path
+          fixture = Path("target/fixture-path.txt").read_text(encoding="utf-8").strip()
+          for selection, count in (("mining_telemetry_", 4), ("launch_private_spend_window_preserves_rejections_and_serial_fallbacks", 1)):
+              out = subprocess.check_output([fixture, selection], text=True)
+              print(out)
+              if f"test result: ok. {count} passed; 0 failed" not in out:
+                  raise SystemExit("missing telemetry or launch verifier tests")
+          PY
 
       - name: Download the published v0.11.7 node
         env:
