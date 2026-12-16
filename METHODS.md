@@ -571,6 +571,35 @@ separately. The startup regressions require zero historical branch-verifier call
 one forward V8 application per canonical block, and rejection of an invalid
 historical V8 proof despite a matching persisted marker.
 
+#### Measuring historical verification and CPU mining (v0.11.8)
+
+Compare identical pre-mainnet pages in empty receivers with the same build
+settings. Match every canonical hash, the complete V8 key/value digest and
+the tip after a full reopen. Time receiver import separately from page
+construction, transport and restart. For a block containing multiple private
+spends, compare ordered serial and parallel decisions on the same parent.
+Mutate each proof independently and require the same rejection at its
+original index. State updates and block order remain sequential.
+
+In builds exposing `hashes_total`, `hegemon_miningStatus.hash_rate` measures
+completed native CPU SHA-256d nonce trials per second across all workers.
+It covers the current second and up to 59 preceding seconds of the current
+active session. `hash_rate_window_ms` is the actual elapsed window. Both
+are zero while mining is stopped or the sync gate is closed. Time starts
+when a worker is ready to mine and includes template preparation, retries
+and waiting to import solved work. Concurrent workers share one wall clock.
+A new block template does not reset it. The last worker pausing ends the
+session. `hash_rate_lifetime` divides total attempts by node uptime, including
+time spent syncing.
+
+For an independent interval calculation, sample `hashes_total` and
+`mining_active_ms` twice during uninterrupted mining on the same process.
+Use `1000 * (hashes_total_2 - hashes_total_1) / (mining_active_ms_2 - mining_active_ms_1)`
+with a positive elapsed interval. Use at least one minute to reduce batch
+boundary noise. Totals reset on process restart. A search already underway
+at shutdown of the miner can still credit its completed batch, so avoid
+samples across pauses or worker replacement. The CPU thread cap is unchanged.
+
 #### Wallet balance and history status (v0.11.2 maintenance)
 
 `private-spend notes` and `status` report a read-only balance snapshot after

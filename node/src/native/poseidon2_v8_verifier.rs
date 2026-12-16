@@ -1869,7 +1869,7 @@ fn receive_poseidon2_v8_proof_result(
 /// hosts and pool-initialization failures retain the original sequential path.
 /// Existing admission-lane permits remain separate; external leaf jobs enter
 /// this pool's FIFO injector, and later windows cannot be submitted early.
-fn poseidon2_v8_proof_verification_pool() -> Option<&'static rayon::ThreadPool> {
+pub(super) fn poseidon2_v8_proof_verification_pool() -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
     POOL.get_or_init(|| {
         let workers = std::thread::available_parallelism()

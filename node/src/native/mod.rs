@@ -4613,7 +4613,9 @@ pub struct NativeNode {
     mining: AtomicBool,
     mining_threads: AtomicU32,
     mining_round: AtomicU64,
-    mining_hashes: AtomicU64,
+    mining_telemetry: Arc<Mutex<mining_telemetry::MiningTelemetry>>,
+    #[cfg(test)]
+    mining_import_waits: AtomicU64,
     blocks_found: AtomicU64,
     canonical_state_generation: AtomicU64,
     last_announce_height: AtomicU64,
@@ -4759,6 +4761,7 @@ mod inactive_smallwood_v7;
 mod launch_reference;
 mod launch_v8_verifier;
 mod mining;
+mod mining_telemetry;
 mod native_proof_binding;
 pub mod network_profile;
 mod node_impl;

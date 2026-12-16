@@ -1332,6 +1332,21 @@ Stateful test verifiers keep the sequential default. Single-CPU hosts or pool
 initialization failure retain the legacy per-caller sequential fallback, not a
 claimed global worker bound. Proof bytes and verifier equations are unchanged.
 
+The v0.11.8 pre-mainnet launch verifier uses the same pool for windows of
+two to four private spends against one immutable set of canonical parent
+references. It joins the window before applying any result. Single leaves,
+mixed groups, assets and nested calls retain sequential verification. Only
+the digest of embedded HTLC relation sources is initialized once per process.
+Network identity, proof authority, reference checks and lifetimes are still
+evaluated for the selected chain and height.
+
+Native CPU mining records completed SHA-256d nonce trials once per batch.
+Workers share one elapsed clock while at least one worker is active. The
+current session keeps 60 one-second buckets. Stopping or replacing workers
+ends the session and advances a generation number. A late batch can still
+increase the process total, but it cannot enter a replacement session.
+Reading the mining RPC never starts a measurement or clears a bucket.
+
 RP05 CI now separates a source-only guard, bounded incremental theorem
 compilation/body audits, and scheduled/manual cold project replay. Supplemental
 roots preserve the four reviewed endpoint statements. The

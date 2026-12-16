@@ -81,7 +81,10 @@ impl LaunchStartup {
             return Err("launch startup has a zero network/genesis/manifest identity".into());
         }
         let rp06_relation = rp06_program_identity_sha512();
-        let htlc_relation = smallwood_htlc::relation_digest();
+        // The digest covers only immutable embedded source. Keep network,
+        // genesis, proof authority and lifetime validation per call.
+        static HTLC_RELATION: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
+        let htlc_relation = *HTLC_RELATION.get_or_init(smallwood_htlc::relation_digest);
         let private_spend_relation = private_spend::relation_digest();
         // The common spend source is independently authorized. Its startup
         // lifetime, roots and budgets must not depend on historical split-route
@@ -1317,10 +1320,72 @@ impl Poseidon2V8ExactLeafVerifier for NativeLaunchVerifier {
         self.references = Some(references);
         Ok(())
     }
+    fn verify_exact_v8_leaf_window(
+        &mut self,
+        block: Poseidon2V8BlockContext,
+        first_leaf_index: usize,
+        leaves: &[&[u8]],
+    ) -> Option<Vec<Result<Poseidon2V8PublicTransition, String>>> {
+        use super::poseidon2_v8_state::POSEIDON2_V8_PROOF_VERIFICATION_WINDOW;
+        use super::poseidon2_v8_verifier::poseidon2_v8_proof_verification_pool;
+
+        // Only private spends share an immutable reference set for this
+        // window. Leave mixed, asset and single-leaf batches on their
+        // original path, including their exact error ordering.
+        if !(2..=POSEIDON2_V8_PROOF_VERIFICATION_WINDOW).contains(&leaves.len())
+            || !leaves
+                .iter()
+                .all(|leaf| leaf.starts_with(&private_spend_transport::MAGIC))
+        {
+            return None;
+        }
+        let pool = poseidon2_v8_proof_verification_pool()?;
+        if pool.current_thread_index().is_some() {
+            return None;
+        }
+
+        // Scope the borrows to this block. Each worker has one distinct
+        // output slot. The state planner consumes them in canonical order,
+        // including reference, root, lifetime and nullifier checks.
+        let verifier = &*self;
+        let mut results = vec![None; leaves.len()];
+        pool.in_place_scope_fifo(|scope| {
+            for (offset, (&leaf, slot)) in leaves.iter().zip(&mut results).enumerate() {
+                scope.spawn_fifo(move |_| {
+                    *slot = Some(
+                        std::panic::catch_unwind(|| verifier.verify_launch_leaf(block, leaf))
+                            .unwrap_or_else(|_| {
+                                Err(format!(
+                                    "launch proof worker panicked at leaf {}",
+                                    first_leaf_index + offset
+                                ))
+                            }),
+                    );
+                });
+            }
+        });
+        Some(
+            results
+                .into_iter()
+                .map(|r| r.expect("joined proof worker"))
+                .collect(),
+        )
+    }
+
     fn verify_exact_v8_leaf(
         &mut self,
         block: Poseidon2V8BlockContext,
         _leaf_index: usize,
+        exact: &[u8],
+    ) -> Result<Poseidon2V8PublicTransition, String> {
+        self.verify_launch_leaf(block, exact)
+    }
+}
+
+impl NativeLaunchVerifier {
+    fn verify_launch_leaf(
+        &self,
+        block: Poseidon2V8BlockContext,
         exact: &[u8],
     ) -> Result<Poseidon2V8PublicTransition, String> {
         if !self.startup.active_at(block.height()) {
@@ -2221,6 +2286,48 @@ mod tests {
             .verify_exact_v8_leaf(stale, 0, view.exact_native_leaf())
             .unwrap_err();
         assert!(error.contains("stale for the selected application parent"));
+    }
+
+    #[test]
+    fn launch_private_spend_window_preserves_rejections_and_serial_fallbacks() {
+        use super::super::poseidon2_v8_verifier::poseidon2_v8_proof_verification_pool;
+        let (startup, _) = fixture();
+        let mut verifier = startup.connector();
+        verifier
+            .set_launch_references(reference_fixture(startup, 0))
+            .unwrap();
+        let block =
+            Poseidon2V8BlockContext::new(0, startup.activation_genesis_hash(), 1, [3; 32]).unwrap();
+        let short = private_spend_transport::MAGIC.as_slice();
+        let mut invalid = [0u8; 568];
+        invalid[..short.len()].copy_from_slice(short);
+        let leaves: [&[u8]; 4] = [short, &invalid, short, &invalid];
+        for excluded in [
+            &leaves[..0],
+            &leaves[..1],
+            &[short; 5][..],
+            &[short, b"unknown".as_slice()][..],
+            &[short, &transaction_circuit::asset_recovery_wire_v1::MAGIC][..],
+        ] {
+            assert!(verifier
+                .verify_exact_v8_leaf_window(block, 0, excluded)
+                .is_none());
+        }
+        let serial: Vec<_> = leaves
+            .iter()
+            .enumerate()
+            .map(|(i, leaf)| verifier.verify_exact_v8_leaf(block, 11 + i, leaf))
+            .collect();
+        assert!(serial.iter().all(Result::is_err));
+        let actual = verifier.verify_exact_v8_leaf_window(block, 11, &leaves);
+        if let Some(pool) = poseidon2_v8_proof_verification_pool() {
+            assert_eq!(actual.unwrap(), serial);
+            assert!(pool
+                .install(|| verifier.verify_exact_v8_leaf_window(block, 11, &leaves))
+                .is_none());
+        } else {
+            assert!(actual.is_none());
+        }
     }
 
     #[test]

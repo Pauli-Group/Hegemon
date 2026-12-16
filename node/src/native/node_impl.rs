@@ -2347,7 +2347,9 @@ impl NativeNode {
             mining: AtomicBool::new(false),
             mining_threads: AtomicU32::new(0),
             mining_round: AtomicU64::new(0),
-            mining_hashes: AtomicU64::new(0),
+            mining_telemetry: Arc::default(),
+            #[cfg(test)]
+            mining_import_waits: AtomicU64::new(0),
             blocks_found: AtomicU64::new(0),
             canonical_state_generation: AtomicU64::new(0),
             last_announce_height: AtomicU64::new(0),
@@ -4023,15 +4025,13 @@ impl NativeNode {
             self.mining_threads.store(threads, Ordering::Relaxed);
             return;
         }
+        self.mining_telemetry.lock().stop();
         for task in tasks.drain(..) {
             task.abort();
         }
         self.mining_threads.store(threads, Ordering::Relaxed);
         for _ in 0..threads {
-            let node = Arc::clone(self);
-            tasks.push(tokio::spawn(async move {
-                mining_loop(node).await;
-            }));
+            tasks.push(tokio::spawn(mining_loop(Arc::clone(self))));
         }
     }
 
@@ -4039,6 +4039,7 @@ impl NativeNode {
         self.mining.store(false, Ordering::SeqCst);
         self.mining_threads.store(0, Ordering::Relaxed);
         let mut tasks = self.mining_tasks.lock();
+        self.mining_telemetry.lock().stop();
         for task in tasks.drain(..) {
             task.abort();
         }
@@ -12980,10 +12981,18 @@ impl NativeNode {
             )
         };
         let (syncing, sync_target_height) = self.sync_status_fields();
+        let mining = self.mining.load(Ordering::SeqCst);
+        let gate_open = self.mining_sync_gate_allows_work();
+        let reporting = mining && gate_open;
+        let metrics = self.mining_telemetry.lock().snapshot(self.start_instant);
         json!({
-            "is_mining": self.mining.load(Ordering::SeqCst),
+            "is_mining": mining,
             "threads": self.mining_threads.load(Ordering::Relaxed),
-            "hash_rate": self.hash_rate(),
+            "hash_rate": if reporting { metrics.hash_rate } else { 0.0 },
+            "hashes_total": metrics.hashes_total,
+            "mining_active_ms": metrics.mining_active_ms,
+            "hash_rate_window_ms": if reporting { metrics.hash_rate_window_ms } else { 0 },
+            "hash_rate_lifetime": metrics.hash_rate_lifetime,
             "blocks_found": self.blocks_found.load(Ordering::Relaxed),
             "difficulty": difficulty,
             "next_difficulty": next_pow_bits,
@@ -12991,7 +13000,7 @@ impl NativeNode {
             "syncing": syncing,
             "sync_target_height": sync_target_height,
             "sync_highest_announced_height": self.sync_highest_announced_height(),
-            "mining_sync_gate_open": self.mining_sync_gate_allows_work(),
+            "mining_sync_gate_open": gate_open,
             "bootstrap_authoring": self.config.bootstrap_mining_authoring,
         })
     }
@@ -14985,14 +14994,6 @@ impl NativeNode {
         }
         publish_staged_proofs(&mut state, staged_proofs);
         Ok(Value::Array(results))
-    }
-
-    pub(crate) fn hash_rate(&self) -> f64 {
-        let elapsed = self.start_instant.elapsed().as_secs_f64();
-        if elapsed <= 0.0 {
-            return 0.0;
-        }
-        self.mining_hashes.load(Ordering::Relaxed) as f64 / elapsed
     }
 }
 

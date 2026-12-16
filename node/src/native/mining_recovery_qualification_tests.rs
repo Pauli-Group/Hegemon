@@ -443,7 +443,11 @@ async fn cpu_loop_does_no_hashing_until_durable_loser_resolution_then_mines() {
     node.mining.store(true, Ordering::SeqCst);
     let task = tokio::spawn(mining_loop(Arc::clone(&node)));
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(node.mining_hashes.load(Ordering::Relaxed), 0);
+    let waiting = node.mining_status();
+    assert_eq!(waiting["hashes_total"], 0);
+    assert_eq!(waiting["mining_active_ms"], 0);
+    assert_eq!(waiting["hash_rate_window_ms"], 0);
+    assert_eq!(waiting["hash_rate"], 0.0);
     assert_eq!(node.best_meta(), winner);
     assert!(!node.import_announced_block(loser.clone()).unwrap());
     let (_network, handle) = recovery_network(tmp.path());
@@ -454,7 +458,11 @@ async fn cpu_loop_does_no_hashing_until_durable_loser_resolution_then_mines() {
         .await
         .unwrap()
         .unwrap();
-    assert!(node.mining_hashes.load(Ordering::Relaxed) > 0);
+    let stopped = node.mining_status();
+    assert!(stopped["hashes_total"].as_u64().unwrap() > 0);
+    assert!(stopped["hash_rate_lifetime"].as_f64().unwrap() > 0.0);
+    assert_eq!(stopped["hash_rate"], 0.0);
+    assert_eq!(stopped["hash_rate_window_ms"], 0);
     let accepted = node.best_meta();
     assert!(native_seal_meets_target(
         &accepted.work_hash,
@@ -479,10 +487,13 @@ async fn cpu_solved_work_waiting_for_import_must_recheck_a_newly_closed_sync_gat
         .unwrap();
     node.mining.store(true, Ordering::SeqCst);
     let task = tokio::spawn(mining_loop(Arc::clone(&node)));
-    wait_for_recovery_condition(|| node.mining_hashes.load(Ordering::Relaxed) > 0).await;
-    // The default current-thread Tokio test cannot observe this counter until
-    // the loop has yielded at acquire_owned: there is no await between its
-    // completed easy-target search and that acquire. Our permit is still held.
+    // Completed batches are counted on the blocking worker. Wait for the
+    // async worker to reach the permit instead. It cannot yield between this
+    // test marker and queueing its acquire on the current-thread runtime.
+    wait_for_recovery_condition(|| node.mining_import_waits.load(Ordering::Relaxed) > 0).await;
+    let ready = node.mining_status();
+    assert!(ready["hashes_total"].as_u64().unwrap() > 0);
+    assert!(ready["hash_rate"].as_f64().unwrap() > 0.0);
     assert_eq!(node.block_import_semaphore.available_permits(), 0);
     assert_eq!(node.best_meta(), winner);
     assert_eq!(
@@ -491,6 +502,10 @@ async fn cpu_solved_work_waiting_for_import_must_recheck_a_newly_closed_sync_gat
     );
     node.observe_pending_sync_peer_tip(Some([0xc9; 32]), loser.height, Some(loser.hash));
     assert!(!node.mining_sync_gate_allows_work());
+    let gated = node.mining_status();
+    assert_eq!(gated["hash_rate"], 0.0);
+    assert_eq!(gated["hash_rate_window_ms"], 0);
+    assert_eq!(gated["hashes_total"], ready["hashes_total"]);
     drop(permit);
     // Tokio's FIFO semaphore queues this acquisition behind the already
     // waiting miner. Receiving it proves that miner's import attempt finished,

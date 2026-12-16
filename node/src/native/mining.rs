@@ -2,10 +2,49 @@
 
 use super::*;
 
-pub(crate) async fn mining_loop(node: Arc<NativeNode>) {
+// One guard per task. Cancellation must release exactly this worker's
+// participation in the aggregate active clock, including during an await.
+struct MiningWorker<'a> {
+    meter: &'a Mutex<mining_telemetry::MiningTelemetry>,
+    generation: u64,
+    active: bool,
+}
+
+impl MiningWorker<'_> {
+    fn set_active(&mut self, active: bool) {
+        if self.active != active {
+            self.meter
+                .lock()
+                .worker_transition(self.generation, active, Instant::now());
+            self.active = active;
+        }
+    }
+}
+
+impl Drop for MiningWorker<'_> {
+    fn drop(&mut self) {
+        self.set_active(false);
+    }
+}
+
+pub(crate) fn mining_loop(node: Arc<NativeNode>) -> impl std::future::Future<Output = ()> {
+    // Capture before spawning so even a late first poll belongs to the
+    // generation that created the task.
+    let generation = node.mining_telemetry.lock().generation();
+    run_mining_worker(node, generation)
+}
+
+async fn run_mining_worker(node: Arc<NativeNode>, generation: u64) {
+    let mut worker = MiningWorker {
+        meter: &node.mining_telemetry,
+        generation,
+        active: false,
+    };
     while node.mining.load(Ordering::SeqCst) {
         node.refresh_mining_sync_gate();
-        if !node.mining_sync_gate_allows_work() {
+        let ready = node.mining_sync_gate_allows_work();
+        worker.set_active(ready);
+        if !ready {
             tokio::time::sleep(Duration::from_millis(250)).await;
             continue;
         }
@@ -28,18 +67,23 @@ pub(crate) async fn mining_loop(node: Arc<NativeNode>) {
             .fetch_add(MINING_ROUNDS_PER_WORK, Ordering::Relaxed);
         let work_for_task = work.clone();
 
+        // An already running blocking search can outlive its cancelled
+        // async task. Credit it exactly once without retaining the node.
+        let meter = Arc::clone(&node.mining_telemetry);
         let mined = tokio::task::spawn_blocking(move || {
-            mine_native_rounds(work_for_task, start_round, MINING_ROUNDS_PER_WORK)
+            let result = mine_native_rounds(work_for_task, start_round, MINING_ROUNDS_PER_WORK);
+            meter
+                .lock()
+                .record(generation, result.hashes, Instant::now());
+            result.seal
         })
         .await;
 
         match mined {
-            Ok(result) => {
-                node.mining_hashes
-                    .fetch_add(result.hashes, Ordering::Relaxed);
-                let Some(seal) = result.seal else {
-                    continue;
-                };
+            Ok(None) => continue,
+            Ok(Some(seal)) => {
+                #[cfg(test)]
+                node.mining_import_waits.fetch_add(1, Ordering::Relaxed);
                 let import_permit = match Arc::clone(&node.block_import_semaphore)
                     .acquire_owned()
                     .await
