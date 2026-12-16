@@ -11,7 +11,9 @@ After hours of sync, a miner should see current completed nonce trials per secon
 - [x] 2026-12-16 18:27 UTC. Isolated the deployed source, read the design and traced both paths.
 - [x] 2026-12-16 18:30 UTC. Captured a private offline copy of the chain data and started the control import.
 - [x] 2026-12-16 18:41 UTC. Added active mining telemetry and bounded proof scheduling. Passed 85 focused tests and six two-worker search runs. Checked the 41 proof inputs and Cargo.lock against the release.
-- [ ] Compare identical historical imports, restart results and mining measurements. Record limits and keep the result local.
+- [x] 2026-12-16 18:44 UTC. Built the release node, passed the 1,036 default native tests and six ASERT rehearsals. Twelve tests were marked ignored.
+- [x] 2026-12-16 18:51 UTC. Exercised five minutes of the native worker loop with eight requested threads and two active workers. Seven archive and platform fixture checks also passed.
+- [x] 2026-12-16 19:18 UTC. Validated identical historical imports and full reopens. Recorded timing limits and kept all artifacts local.
 
 ## Surprises & Discoveries
 
@@ -57,4 +59,8 @@ Use the existing Rust standard library, parking_lot, rayon and sled. Keep proof 
 
 ## Outcomes & Retrospective
 
-Qualification is in progress. This initial plan records the baseline and conditions for accepting a change.
+The implementation is in 8fdc84197897824e50748617fbca0942a1893d17. The original hashrate followed lifetime uptime. Backdating the clock by 12,840 seconds and running 8,388,608 known nonce attempts exposed the dilution. Accurate recent readings now start with the first completed batch. The five-minute worker test counted all 585,105,408 scheduled trials after draining. Search behavior and the two-thread cap are unchanged.
+
+All 306 pages and 18,660 block hashes matched. The candidate imported in 685.45 seconds versus 976.48 and 1,037.19 seconds. The complete V8 digest was e0f1c353556684ef4188eea464f4a84beaca65f34c20671579dbfab1708086ed. Reopening took 770.50 seconds versus 1,046.42 and 1,031.78 seconds. At height 10,911 serial and parallel results matched on three valid spends and each of three individual mutations. The external report includes the harness, raw receipts, individual height bands and workload overlap. The results measure receiver work on a shared host. Transfer, peer pacing and sync to the current public tip remain outside this measurement.
+
+To repeat the local receiver measurement, use the artifact directory above. Run bash reproduce.sh with the absolute path of this implementation checkout and the absolute path of an offline pre-mainnet sled copy as its two arguments. The fresh sources come from the base commit with the implementation files overlaid for the candidate. Both test binaries use the same test-only importer. Run python3 -I -B compare.py . in the original artifact directory to validate the recorded checks and recompute the summaries. Across eight interleaved fixed-work comparisons per build after all replays finished, the candidate reported a median 1,844,966 attempts per second versus 1,844,970 independently measured. The released node reported 653 versus 1,868,171. The candidate's raw median was 1.24% lower with overlapping trial ranges. The rollout decision remains separate.
