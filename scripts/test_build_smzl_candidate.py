@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the offline SMZL wrapper using temporary mock outputs and no real child processes."""
+"""Exercise the offline SMZL wrapper using temporary outputs and a recording Cargo stub."""
 import contextlib
 import importlib.util
 import io
@@ -68,7 +68,7 @@ class CandidateTests(unittest.TestCase):
                         target_triple=self.host, artifacts=[])
         for pkg, binary in (("hegemon-node", "hegemon-node"), ("wallet", "wallet"),
                             ("walletd", "walletd"), ("wallet", "private-spend")):
-            path = "target/release/" + binary + (".exe" if "windows" in self.host else "")
+            path = (self.release / (binary + (".exe" if "windows" in self.host else ""))).relative_to(self.root).as_posix()
             raw = binary.encode()
             (self.root / path).write_bytes(raw)
             manifest["artifacts"].append(dict(package=pkg, binary=binary, path=path, size=len(raw),
@@ -88,7 +88,9 @@ class CandidateTests(unittest.TestCase):
             raw = ("\n".join(self.source) + "\n").encode()
         elif cmd == ["rustc", "-vV"]:
             raw = ("rustc test\nrelease: 1.91.1\nhost: " + self.host + "\n").encode()
-        elif cmd == ["bash", "scripts/build_release_artifacts.sh"]:
+        elif cmd[:2] == ["bash", "scripts/build_release_artifacts.sh"]:
+            target = ["--target", "x86_64-apple-darwin"] if self.host == "x86_64-apple-darwin" else []
+            self.assertEqual(cmd[2:], target)
             self.assertEqual(kw["cwd"], self.root)
             self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
             self.assertEqual(env["RUSTUP_AUTO_INSTALL"], "0")
@@ -103,7 +105,7 @@ class CandidateTests(unittest.TestCase):
             raw = b""
         elif "scripts/release_artifact_manifest.py" in cmd:
             self.assertEqual(cmd[1:7], ["-I", "-B", "scripts/release_artifact_manifest.py",
-                                        "verify", "--manifest", "target/release/hegemon-release-artifacts.json"])
+                                        "verify", "--manifest", self.artifact.relative_to(self.root).as_posix()])
             self.assertEqual(cmd.count("--expect"), 4)
             self.checks += 1
             raw = self.artifact.read_bytes()
@@ -165,6 +167,51 @@ class CandidateTests(unittest.TestCase):
         self.host = "x86_64-pc-windows-msvc"
         self.invoke(ok=True)
         self.assertEqual(sum(cmd[0].endswith(".exe") for cmd in self.calls), 5)
+
+    def intel_mac(self):
+        self.host = "x86_64-apple-darwin"
+        self.release = self.root / "target/x86_64-apple-darwin/release"
+        self.release.mkdir(parents=True)
+        self.receipt = self.release / self.receipt.name
+        self.artifact = self.release / self.artifact.name
+
+    def test_native_intel_command_and_manifest(self):
+        self.intel_mac()
+        with patch.dict(os.environ, CARGO_BUILD_TARGET="aarch64-apple-darwin"):
+            self.invoke(ok=True)
+        expected = ["bash", "scripts/build_release_artifacts.sh", "--target", "x86_64-apple-darwin"]
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["build_command"], expected)
+        self.assertEqual(self.calls.count(expected), 1)
+        self.assertFalse((self.root / "target/release/smzl-candidate.json").exists())
+        checks = [cmd for cmd in self.calls if "verify" in cmd]
+        self.assertEqual(len(checks), 2)
+        for command in checks:
+            self.assertEqual(command[7:], [arg for p, b in candidate.PRODUCTS for arg in
+                                            ("--expect", f"{p}:{b}:target/x86_64-apple-darwin/release/{b}")])
+
+    def test_native_arm_mac_keeps_default_directory(self):
+        self.host = "aarch64-apple-darwin"
+        self.invoke(ok=True)
+        self.assertEqual(json.loads(self.receipt.read_bytes())["build_command"],
+                         ["bash", "scripts/build_release_artifacts.sh"])
+
+    def test_native_intel_stale_output(self):
+        self.intel_mac()
+        for path in (self.release / "wallet", self.artifact, self.receipt):
+            path.write_bytes(b"preserve")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(candidate.main(self.argv), 1)
+            self.assertFalse(any(cmd[0] == "bash" for cmd in self.calls))
+            self.assertEqual(path.read_bytes(), b"preserve")
+            path.unlink()
+
+    @unittest.skipIf(os.name == "nt", "macOS symlink check")
+    def test_native_intel_rejects_linked_parent(self):
+        self.host = "x86_64-apple-darwin"
+        (self.root / "target" / self.host).symlink_to(self.root / "target", target_is_directory=True)
+        self.invoke()
+        self.assertFalse(any(cmd[0] == "bash" for cmd in self.calls))
 
     def test_no_default_or_overrides(self):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -282,6 +329,42 @@ class CandidateTests(unittest.TestCase):
         with patch("os.link", side_effect=FileExistsError("conflict")):
             self.invoke()
         self.assertFalse(any(p.name.startswith(".smzl-") for p in self.release.iterdir()))
+
+
+
+@unittest.skipIf(os.name == "nt", "POSIX shell producer integration")
+class OrdinaryBuilderTests(unittest.TestCase):
+    def test_only_reviewed_mappings_reach_cargo(self):
+        # Exercise the real shell producer and the real policy. The first
+        # cargo invocation records the flags, then stops before compilation.
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory(prefix="build with spaces ") as folder:
+            tmp = Path(folder)
+            record = tmp / "flags"
+            fake = tmp / "cargo"
+            fake.write_text('#!/bin/sh\nprintf %s "$CARGO_ENCODED_RUSTFLAGS" > "$RECORD"\nexit 73\n')
+            fake.chmod(0o700)
+            rust = tmp / "rustc"
+            rust.write_text('#!/bin/sh\necho "host: x86_64-unknown-linux-gnu"\n')
+            rust.chmod(0o700)
+            env = dict(HOME=str(tmp), PATH=str(tmp) + os.pathsep + os.environ["PATH"],
+                       RECORD=str(record), CARGO_NET_OFFLINE="true", RUSTUP_AUTO_INSTALL="0")
+            flags = candidate.source_path_flags(root, env)
+            for extra in ({}, {"CARGO_ENCODED_RUSTFLAGS": flags},
+                          {"RUSTFLAGS": "--cfg wrong"},
+                          {"CARGO_ENCODED_RUSTFLAGS": flags + "\x1f--cfg=wrong"}):
+                with self.subTest(keys=sorted(extra)):
+                    result = subprocess.run(["bash", "scripts/build_release_artifacts.sh"],
+                                            cwd=root, env=dict(env, **extra),
+                                            capture_output=True, timeout=30)
+                    if not extra or extra.get("CARGO_ENCODED_RUSTFLAGS") == flags:
+                        self.assertEqual(result.returncode, 73, result.stderr)
+                        self.assertEqual(record.read_bytes(), flags.encode())
+                        record.unlink()
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(b"requires the exact source path mappings", result.stderr)
+                        self.assertFalse(record.exists())
 
 
 if __name__ == "__main__":

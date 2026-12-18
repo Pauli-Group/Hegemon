@@ -44,7 +44,7 @@ MARKER = (b"UNPUBLISHED SMZL candidate awaiting approval. Do not distribute or d
 VERSION = "0.12.0"
 
 
-def inputs():
+def inputs(host):
     data = {name: build.read(ROOT / name) for name in (PINS, NETWORK, NOTES)}
     pins = build.parse(data[PINS])
     require(sha(data[PINS]) == PINS_SHA and pins["proof"] == "SMZL"
@@ -52,8 +52,8 @@ def inputs():
             and sha(data[NETWORK]) == pins["manifest_sha256"], "wrong release network inputs")
     require(build.parse(data[NETWORK])["profile"] == pins["network"] == "mainnet",
             "unexpected network profile")
-    data["provenance/hegemon-release-artifacts.json"] = build.read(ROOT / build.ARTIFACT_MANIFEST)
-    data["provenance/smzl-candidate.json"] = build.read(ROOT / build.RECEIPT)
+    data["provenance/hegemon-release-artifacts.json"] = build.read(ROOT / build.artifact_manifest(host))
+    data["provenance/smzl-candidate.json"] = build.read(ROOT / build.receipt_path(host))
     return data
 
 
@@ -63,7 +63,8 @@ def check_receipt(raw, manifest, manifest_hash, rustc, pins, versions, selection
     require(type(jobs) is int and 1 <= jobs <= 999, "invalid build job count")
     expected = dict(schema="hegemon.smzl-candidate.v1", mode="release", version=VERSION,
                     publishable=False, production_authorized=False, isolated=True,
-                    build_command=build.BUILD, cargo_net_offline=True, rustc=rustc,
+                    build_command=build.build_command(manifest["target_triple"]),
+                    cargo_net_offline=True, rustc=rustc,
                     cargo_build_jobs=jobs, rustup_toolchain=build.RUST, pins_sha256=PINS_SHA,
                     manifest_sha256=pins["manifest_sha256"], artifact_manifest_sha256=manifest_hash,
                     artifact_manifest=manifest, versions=versions, node_check=selection)
@@ -78,7 +79,8 @@ def native_assets(tmp, manifest, manifest_hash, host, platform):
     specs = build.products(host)
     expected = [":".join(spec) for spec in specs]
     assets = [f"{package}:{binary}:{Path(path).name}" for package, binary, path in specs]
-    result = stock.package_artifacts(ROOT, ROOT / build.ARTIFACT_MANIFEST, expected, assets, directory, name)
+    result = stock.package_artifacts(ROOT, ROOT / build.artifact_manifest(host),
+                                     expected, assets, directory, name)
     checked, files = stock._load_asset_bundle(ROOT, directory / name, require_exact_directory=True)
     require(checked == result and checked["source_manifest_sha256"] == manifest_hash,
             "asset and source manifests disagree")
@@ -120,7 +122,7 @@ def reconstruct():
     require(len(hosts) == 1 and hosts[0] in platforms and "release: " + build.RUST in rustc.splitlines(),
             "unsupported native toolchain or target")
     host = hosts[0]
-    data = inputs()
+    data = inputs(host)
     pins = build.parse(data[PINS])
     raw = data["provenance/smzl-candidate.json"]
     manifest, digest = build.verify(ROOT, env, host, source)
@@ -139,7 +141,7 @@ def reconstruct():
         versions, selection = build.check_products(ROOT, host, pins, ROOT / PINS, ROOT / NETWORK, check_home)
         check_receipt(raw, manifest, digest, rustc, pins, versions, selection)
     require(build.verify(ROOT, env, host, source) == (manifest, digest), "build changed during checks")
-    require(inputs() == data and build.clean(ROOT, env) == source, "source or inputs changed during checks")
+    require(inputs(host) == data and build.clean(ROOT, env) == source, "source or inputs changed during checks")
     record = dict(target_triple=host, source_head=source[0], source_index_tree=source[1],
                   source_tree_sha256=manifest["source_tree_sha256"], artifact_manifest_sha256=digest,
                   candidate_sha256=sha(raw), pins_sha256=PINS_SHA, manifest_sha256=sha(data[NETWORK]),

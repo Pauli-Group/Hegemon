@@ -52,6 +52,22 @@ elif [[ "$MANIFEST" != /* ]]; then
 fi
 
 cd "$ROOT"
+# The native workflow and the offline preview must review identical product
+# bytes. Share the path mapping recipe and reject any other compiler flags.
+CARGO_ENCODED_RUSTFLAGS="$(python3 -I -B - <<'PYTHON'
+import os
+from pathlib import Path
+import runpy
+
+builder = runpy.run_path("scripts/build_smzl_candidate.py")
+expected = builder["source_path_flags"](Path.cwd(), os.environ)
+if os.environ.get("RUSTFLAGS") or os.environ.get("CARGO_ENCODED_RUSTFLAGS") not in (None, "", expected):
+    raise SystemExit("release build requires the exact source path mappings")
+print(expected)
+PYTHON
+)"
+export CARGO_ENCODED_RUSTFLAGS
+
 build_release() {
   if [[ -n "$TARGET_TRIPLE" ]]; then
     CARGO_INCREMENTAL=0 cargo build --locked --release "$@" --target "$TARGET_TRIPLE"

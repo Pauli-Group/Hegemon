@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise local archive packaging with fake ELF bytes, real stock copying and no child processes."""
+"""Exercise local archive packaging with fake ELF and Mach-O bytes, real stock copying and no child processes."""
 import importlib.util
 import io
 import json
@@ -17,12 +17,18 @@ SPEC.loader.exec_module(pkg)
 
 
 class PackageTests(unittest.TestCase):
+    host = "x86_64-unknown-linux-gnu"
+    directory = "target/release"
+    flags = []
+    native_format = "elf"
+    header = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00" + bytes(44)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.output = self.root / "target/bundle"
-        self.release = self.root / "target/release"
+        self.release = self.root / self.directory
         self.release.mkdir(parents=True)
         for name in (pkg.NETWORK, pkg.PINS):
             path = self.root / name
@@ -32,7 +38,6 @@ class PackageTests(unittest.TestCase):
         notes.parent.mkdir(parents=True)
         notes.write_bytes(b"UNPUBLISHED candidate awaiting approval\n")
         self.pins = json.loads((self.root / pkg.PINS).read_bytes())
-        self.host = "x86_64-unknown-linux-gnu"
         self.rust = "rustc 1.91.1\nhost: " + self.host + "\nrelease: 1.91.1\n"
         self.source = ["a" * 40, "b" * 40]
         self.manifest = dict(schema_version=1, source_head=self.source[0], source_index_tree=self.source[1],
@@ -42,23 +47,23 @@ class PackageTests(unittest.TestCase):
         self.selection = dict(schema="hegemon.smzl-selection.v1", pins=self.pins, isolated=True,
                               production_authorized=False)
         for package, binary, path in pkg.build.products(self.host):
-            raw = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00" + bytes(44) + binary.encode()
+            raw = self.header + binary.encode()
             (self.root / path).write_bytes(raw)
             self.manifest["artifacts"].append(dict(package=package, binary=binary, path=path,
-                                                  size=len(raw), sha256=pkg.sha(raw), native_format="elf"))
+                                                  size=len(raw), sha256=pkg.sha(raw), native_format=self.native_format))
             self.versions[binary] = binary + " 0.12.0"
         source_raw = json.dumps(self.manifest, sort_keys=True).encode()
-        (self.root / pkg.build.ARTIFACT_MANIFEST).write_bytes(source_raw)
+        (self.release / "hegemon-release-artifacts.json").write_bytes(source_raw)
         self.digest = pkg.sha(source_raw)
         self.receipt = dict(schema="hegemon.smzl-candidate.v1", mode="release",
                             version="0.12.0", publishable=False, production_authorized=False,
-                            isolated=True, build_command=["bash", "scripts/build_release_artifacts.sh"],
+                            isolated=True, build_command=["bash", "scripts/build_release_artifacts.sh", *self.flags],
                             cargo_net_offline=True, rustc=self.rust, cargo_build_jobs=5,
                             rustup_toolchain="1.91.1", pins_sha256=pkg.sha((self.root / pkg.PINS).read_bytes()),
                             manifest_sha256=pkg.sha((self.root / pkg.NETWORK).read_bytes()),
                             artifact_manifest_sha256=self.digest, artifact_manifest=self.manifest,
                             versions=self.versions.copy(), node_check=self.selection.copy())
-        pkg.build.save(self.root / pkg.build.RECEIPT, self.receipt)
+        pkg.build.save(self.release / "smzl-candidate.json", self.receipt)
         self.mock(pkg, "ROOT", new=self.root)
         self.mock(pkg.build, "clean", return_value=self.source)
         self.mock(pkg.build, "output", return_value=self.rust.encode())
@@ -140,7 +145,7 @@ class PackageTests(unittest.TestCase):
                         {"production_authorized": True}, {"cargo_build_jobs": True},
                         {"cargo_build_jobs": 0}, {"versions": {}}, {"node_check": {}},
                         {"pins_sha256": "0" * 64}, {"artifact_manifest_sha256": "0" * 64}):
-            p = self.root / pkg.build.RECEIPT
+            p = self.release / "smzl-candidate.json"
             p.write_text(json.dumps(dict(self.receipt, **changes), indent=2, sort_keys=True) + "\n")
             with self.assertRaises(ValueError):
                 pkg.create(self.output)
@@ -181,6 +186,29 @@ class PackageTests(unittest.TestCase):
         archive.with_name(archive.name + ".sha256").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "sidecar"):
             pkg.verify(archive)
+
+
+class IntelPackageTests(PackageTests):
+    host = "x86_64-apple-darwin"
+    directory = "target/x86_64-apple-darwin/release"
+    flags = ["--target", host]
+    native_format = "mach-o"
+    header = bytes.fromhex("cffaedfe07000001") + bytes(56)
+
+    def test_rejects_host_layout_fallback(self):
+        other = self.root / "target/release"
+        self.release.rename(other)
+        with self.assertRaises(FileNotFoundError):
+            pkg.create(self.output)
+        self.native.assert_not_called()
+
+    def test_rejects_missing_explicit_target_in_receipt(self):
+        data = dict(self.receipt, build_command=["bash", "scripts/build_release_artifacts.sh"])
+        path = self.release / "smzl-candidate.json"
+        path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        with self.assertRaisesRegex(ValueError, "receipt differs"):
+            pkg.create(self.output)
+        self.native.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -18,10 +18,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE = Path("target/release")
-RECEIPT = RELEASE / "smzl-candidate.json"
-ARTIFACT_MANIFEST = RELEASE / "hegemon-release-artifacts.json"
-BUILD = ["bash", "scripts/build_release_artifacts.sh"]
+INTEL_MAC = "x86_64-apple-darwin"
 PRODUCTS = (("hegemon-node", "hegemon-node"), ("wallet", "wallet"),
             ("walletd", "walletd"), ("wallet", "private-spend"))
 VERSION = "0.12.0"
@@ -126,19 +123,41 @@ def clean(root, env):
     return output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], root, env).decode().splitlines()
 
 
+def release_dir(host):
+    # Match build-macos-intel in release.yml. Only the detected Intel Mac host
+    # builds with a target argument. There is no user-supplied cross target.
+    return Path("target") / INTEL_MAC / "release" if host == INTEL_MAC else Path("target/release")
+
+
+def build_command(host):
+    command = ["bash", "scripts/build_release_artifacts.sh"]
+    if host == INTEL_MAC:
+        command.extend(["--target", INTEL_MAC])
+    return command
+
+
+def artifact_manifest(host):
+    return release_dir(host) / "hegemon-release-artifacts.json"
+
+
+def receipt_path(host):
+    return release_dir(host) / "smzl-candidate.json"
+
+
 def products(host):
     suffix = ".exe" if "windows" in host else ""
-    return [(package, name, (RELEASE / (name + suffix)).as_posix()) for package, name in PRODUCTS]
+    return [(package, name, (release_dir(host) / (name + suffix)).as_posix()) for package, name in PRODUCTS]
 
 
 def verify(root, env, host, source):
-    raw = read(root / ARTIFACT_MANIFEST)
+    manifest = artifact_manifest(host)
+    raw = read(root / manifest)
     command = [sys.executable, "-I", "-B", "scripts/release_artifact_manifest.py", "verify",
-               "--manifest", ARTIFACT_MANIFEST.as_posix()]
+               "--manifest", manifest.as_posix()]
     for spec in products(host):
         command.extend(["--expect", ":".join(spec)])
     actual = parse(output(command, root, env, 600))
-    require(canonical(parse(raw)) == canonical(actual) and read(root / ARTIFACT_MANIFEST) == raw,
+    require(canonical(parse(raw)) == canonical(actual) and read(root / manifest) == raw,
             "artifact manifest changed during verification")
     require(actual["target_triple"] == host, "artifact manifest does not match the native host")
     require([actual["source_head"], actual["source_index_tree"]] == source,
@@ -177,11 +196,13 @@ def check_products(root, host, pins, pins_path, network_path, scratch):
     return versions, answer
 
 
-def fresh_output(root):
-    for directory in (root / "target", root / RELEASE):
+def fresh_output(root, host=None):
+    directory = root
+    for part in release_dir(host).parts:
+        directory /= part
         if os.path.lexists(directory):
             require(not directory.is_symlink() and directory.is_dir(), "invalid build directory")
-    require(not os.path.lexists(root / RECEIPT),
+    require(not os.path.lexists(root / receipt_path(host)),
             "prior SMZL receipt exists. Preserve it and use a fresh checkout or move it first")
 
 
@@ -213,29 +234,31 @@ def build(root, mode, pins_path, network_path):
     require(len(hosts) == 1, "missing native rustc host")
     require("release: " + RUST in rustc.splitlines(), "rustc release differs from pinned toolchain")
     host = hosts[0]
-    for path in [root / ARTIFACT_MANIFEST] + [root / item[2] for item in products(host)]:
+    fresh_output(root, host)
+    for path in [root / artifact_manifest(host)] + [root / item[2] for item in products(host)]:
         require(not os.path.lexists(path),
                 f"prior output at {path}. Preserve it and use a fresh checkout or move previous results first")
     # Limit remapping to the build. Absolute paths never enter the portable JSON receipt.
     compiler_env = dict(env, CARGO_ENCODED_RUSTFLAGS=source_path_flags(root, env))
-    subprocess.run(BUILD, cwd=root, env=compiler_env, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=True)
-    fresh_output(root)
+    command = build_command(host)
+    subprocess.run(command, cwd=root, env=compiler_env, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=True)
+    fresh_output(root, host)
     manifest, digest = verify(root, env, host, source)
     require(read(pins_path) == pins_raw and read(network_path) == network_raw, "inputs changed during build")
-    with tempfile.TemporaryDirectory(dir=root / RELEASE, prefix=".smzl-check-") as tmp:
+    with tempfile.TemporaryDirectory(dir=root / release_dir(host), prefix=".smzl-check-") as tmp:
         versions, check = check_products(root, host, pins, pins_path, network_path, Path(tmp))
     require(verify(root, env, host, source) == (manifest, digest), "artifact manifest changed after checks")
     require(clean(root, env) == source, "source changed during build")
     require(read(pins_path) == pins_raw and read(network_path) == network_raw, "inputs changed during checks")
-    fresh_output(root)
+    fresh_output(root, host)
     receipt = dict(schema="hegemon.smzl-candidate.v1", mode=mode, version=VERSION,
                    publishable=False, production_authorized=False, isolated=True,
-                   build_command=BUILD, cargo_net_offline=True, rustc=rustc,
+                   build_command=command, cargo_net_offline=True, rustc=rustc,
                    cargo_build_jobs=int(env["CARGO_BUILD_JOBS"]), rustup_toolchain=RUST,
                    pins_sha256=sha(pins_raw), manifest_sha256=sha(network_raw),
                    artifact_manifest_sha256=digest, artifact_manifest=manifest,
                    versions=versions, node_check=check)
-    save(root / RECEIPT, receipt)
+    save(root / receipt_path(host), receipt)
     return receipt
 
 

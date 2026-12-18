@@ -22,7 +22,7 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "284adc160afa95ae971a04f70c06706e8aa613bb69363431fe93a5bc7d4c3c31"
+CONTRACT_SHA256 = "18bb1f342d08aac9581445d6bca726eac291453de784acecd6570da8077f4660"
 FIXTURE = "release-evidence/v0.12-smzl-8773b738/manifest.json"
 LOCK = "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
 RELATION = "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411"
@@ -257,6 +257,20 @@ def evidence(out, name, obj):
         f.write("\n")
 
 
+def qualification_products(package, record):
+    # Select only the source-verified archive's native output tree. Reject any
+    # change since package verification before using the node or proof harness.
+    host = record["target_triple"]
+    labels = package.build.products(host)
+    path = ROOT / package.build.artifact_manifest(host)
+    raw = package.build.read(path)
+    manifest = package.build.parse(raw)
+    require(sha(raw) == record["artifact_manifest_sha256"] and manifest["target_triple"] == host
+            and [(row["package"], row["binary"], row["path"]) for row in manifest["artifacts"]] == labels,
+            "native qualification manifest differs from the bound package")
+    return ROOT / labels[0][2], path, manifest["artifacts"][0]["sha256"]
+
+
 def qualify(directory, destination):
     out = destination.absolute()
     require(not os.path.lexists(out), "new qualification directory required")
@@ -269,14 +283,12 @@ def qualify(directory, destination):
     evidence(out, "package.json", record)
     package = load_module("package_v012_candidate")
     host = record["target_triple"]
-    labels = package.build.products(host)
-    build = package.build.parse(package.build.read(ROOT / BUILD_MANIFEST))
-    node_sha = build["artifacts"][0]["sha256"]
+    built_node, artifact_manifest, node_sha = qualification_products(package, record)
     suite = load_module("test_smzl_launcher")
     with tempfile.TemporaryDirectory(dir=out, prefix="checked-") as tmp:
         root = Path(tmp)
         unpack_verified(record, root)
-        node = root / "bin" / Path(labels[0][2]).name
+        node = root / "bin" / built_node.name
         require(digest(node) == node_sha, "packaged executable mismatch")
         suite.PINS, suite.MANIFEST = root / PINS, root / MANIFEST
         report = dict(checks=[], smoke=None, production_authorized=False)
@@ -298,7 +310,7 @@ def qualify(directory, destination):
         evidence(out, "ordinary.json", direct)
     # Exact retained public proof cases. Ownership checks and negative controls stay intact.
     command = [sys.executable, "-I", "-B", "scripts/check_v0115_current_binary_proofs.py",
-               "--node-bin", str(ROOT / labels[0][2]), "--artifact-manifest", str(ROOT / BUILD_MANIFEST),
+               "--node-bin", str(built_node), "--artifact-manifest", str(artifact_manifest),
                "--fixture-manifest", str(ROOT / FIXTURE),
                "--output", str(out / "backend")]
     with (out / "backend.log").open("xb") as log:

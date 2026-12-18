@@ -94,6 +94,38 @@ class Controls(unittest.TestCase):
             self.assertEqual(child.returncode, 1)
             self.assertIn(b"SMZL release check failed", child.stderr)
 
+    def test_qualification_uses_authorized_platform_paths(self):
+        package = check.load_module("package_v012_candidate")
+        policy = check.load_module("v012_authorization")
+        for host in policy.TARGETS:
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as d, patch.object(check, "ROOT", Path(d)):
+                intel = host == "x86_64-apple-darwin"
+                prefix = "target/x86_64-apple-darwin/release" if intel else "target/release"
+                suffix = ".exe" if "windows" in host else ""
+                fmt = "pe" if suffix else ("mach-o" if "apple" in host else "elf")
+                directory = Path(d) / prefix
+                directory.mkdir(parents=True)
+                path = directory / "hegemon-release-artifacts.json"
+                rows = [dict(package=p, binary=b, path=f, size=1, native_format=fmt, sha256=check.sha(b.encode()))
+                        for p, b, f in package.build.products(host)]
+                data = dict(schema_version=1, target_triple=host, cargo_lock_sha256=check.LOCK, artifacts=rows)
+                policy.check_products(data, host, check.LOCK)
+                path.write_text(json.dumps(data))
+                record = dict(target_triple=host, artifact_manifest_sha256=check.digest(path))
+                node = directory / ("hegemon-node" + suffix)
+                self.assertEqual(check.qualification_products(package, record), (node, path, rows[0]["sha256"]))
+                path.write_text(json.dumps(data) + " ")
+                with self.assertRaisesRegex(ValueError, "qualification manifest"):
+                    check.qualification_products(package, record)
+                wrong = "target/release" if intel else "target/x86_64-apple-darwin/release"
+                rows[0]["path"] = wrong + "/" + node.name
+                path.write_text(json.dumps(data))
+                record["artifact_manifest_sha256"] = check.digest(path)
+                with self.assertRaisesRegex(ValueError, "qualification manifest"):
+                    check.qualification_products(package, record)
+                with self.assertRaisesRegex(ValueError, "wrong or aliased"):
+                    policy.check_products(data, host, check.LOCK)
+
     def test_failed_package_cannot_create_receipt(self):
         with tempfile.TemporaryDirectory() as d, patch.object(check,"source",return_value={}):
             output = Path(d)/"results"
