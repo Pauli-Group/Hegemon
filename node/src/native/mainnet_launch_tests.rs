@@ -108,7 +108,7 @@ fn v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_on
     );
     assert_eq!(author.best_meta(), relay.best_meta());
     drop(relay);
-    let reopened = NativeNode::open(relay_config).unwrap();
+    let reopened = NativeNode::reopen_after_sled_release_for_test(relay_config).unwrap();
     assert_eq!(reopened.best_meta(), author.best_meta());
 }
 
@@ -169,7 +169,22 @@ fn v012_paid_identity() {
         "25650fe1ceeb2ce946fbab2d3a3b5d7f0c624f4d9832879fdae2e60d8f6202b3"
     );
     assert_eq!(hex::encode(n.manifest_digest().unwrap()), "0e8fa5bcb81df5a4479e9b7004d2ee4eec5bc96c33a65436c30a28a52f48476c84315a64770e934af82f9cd9be006b99679a5e016ead8ac3227b946f0d221823");
-    assert_eq!(hex::encode(transaction_circuit::private_spend::relation_digest()), "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685");
+    assert_eq!(hex::encode(transaction_circuit::private_spend::relation_digest()), "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411");
+    // The predecessor relation must never authorize this new mainnet candidate.
+    let predecessor: [u8; 64] = hex::decode("b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert!(
+        protocol_versioning::launch_candidate::launch_source_capability(
+            protocol_versioning::launch_candidate::LaunchProofKind::PrivateSpend,
+            n.chain_id(),
+            g.hash,
+            n.manifest_digest().unwrap(),
+            predecessor,
+        )
+        .is_none()
+    );
     assert!(!consensus_light_client::is_provisional_smzl(&n.chain_id()));
     let startup = launch_v8_verifier::LaunchStartup::from_source(&n, g.hash)
         .unwrap()
@@ -218,7 +233,12 @@ fn v012_paid_block_one_reopens_and_extends() {
     c.miner_address =
         Some(include_str!("../../testdata/mainnet-launch-rehearsal/miner.public").to_owned());
     for h in 1..=2 {
-        let node = NativeNode::open(c.clone()).unwrap();
+        let node = if h == 1 {
+            NativeNode::open(c.clone())
+        } else {
+            NativeNode::reopen_after_sled_release_for_test(c.clone())
+        }
+        .unwrap();
         let w = node.prepare_work().unwrap();
         assert_eq!(w.height, h);
         if h == 1 {
@@ -237,7 +257,8 @@ fn v012_paid_block_one_reopens_and_extends() {
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0].action_id, 12);
     }
-    assert_eq!(NativeNode::open(c).unwrap().best_meta().height, 2);
+    let reopened = NativeNode::reopen_after_sled_release_for_test(c).unwrap();
+    assert_eq!(reopened.best_meta().height, 2);
 }
 
 #[path = "public_smzl_replay.rs"]

@@ -1186,7 +1186,11 @@ mod enabled {
                 validate_archive_choice(&r)?;
                 // Validate every supplied destination before RPC or issuing change.
                 address(&r.recipient)?;
-                for target in r.change_recipient.iter().chain(&r.delegate_credential_recipient) {
+                for target in r
+                    .change_recipient
+                    .iter()
+                    .chain(&r.delegate_credential_recipient)
+                {
                     address(target)?;
                 }
                 r.online.clone()

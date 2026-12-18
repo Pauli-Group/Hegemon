@@ -550,14 +550,17 @@ pub(crate) fn native_expected_child_pow_bits_from_chain(
         let anchor_parent = if activation == 1 {
             anchor
         } else {
-            anchor_index.checked_sub(1)
+            anchor_index
+                .checked_sub(1)
                 .and_then(|index| chain_to_parent.get(index))
                 .ok_or_else(|| anyhow!("native ASERT missing anchor-parent history"))?
         };
         if anchor.height != anchor_height
-            || (activation == 1 && (anchor.parent_hash != [0; 32] || anchor.hash != anchor.work_hash))
-            || (activation != 1 && (anchor_parent.height.checked_add(1) != Some(anchor_height)
-                || anchor.parent_hash != anchor_parent.hash))
+            || (activation == 1
+                && (anchor.parent_hash != [0; 32] || anchor.hash != anchor.work_hash))
+            || (activation != 1
+                && (anchor_parent.height.checked_add(1) != Some(anchor_height)
+                    || anchor.parent_hash != anchor_parent.hash))
             || anchor.chain_id != parent.chain_id
             || anchor_parent.chain_id != parent.chain_id
             || anchor.rules_hash

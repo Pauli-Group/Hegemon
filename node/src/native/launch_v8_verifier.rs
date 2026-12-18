@@ -148,7 +148,9 @@ impl LaunchStartup {
         {
             return Err("launch source capabilities disagree on lifetime or genesis roots".into());
         }
-        if rp06.deactivation_height_exclusive().is_none() || htlc.deactivation_height_exclusive().is_none() {
+        if rp06.deactivation_height_exclusive().is_none()
+            || htlc.deactivation_height_exclusive().is_none()
+        {
             return Err("historical paired routes require finite source expiry".into());
         }
         let startup = Self {
@@ -168,7 +170,14 @@ impl LaunchStartup {
                 .max_proof_actions_per_block()
                 .min(htlc.max_proof_actions_per_block()),
             // Charge every accepted launch proof against both budgets, conservatively.
-            max_total_proofs: Some(rp06.max_total_proofs().ok_or("historical RP06 proof limit absent")?.min(htlc.max_total_proofs().ok_or("historical HTLC proof limit absent")?)),
+            max_total_proofs: Some(
+                rp06.max_total_proofs()
+                    .ok_or("historical RP06 proof limit absent")?
+                    .min(
+                        htlc.max_total_proofs()
+                            .ok_or("historical HTLC proof limit absent")?,
+                    ),
+            ),
             max_proof_bytes: rp06.max_proof_bytes().min(htlc.max_proof_bytes()),
             development_candidate: false,
             private_spend_only: false,
@@ -260,10 +269,11 @@ impl LaunchStartup {
         Ok(())
     }
     pub(crate) const fn active_at(self, height: u64) -> bool {
-        height >= self.activation && match self.end {
-            Some(end) => height < end,
-            None => self.has_ongoing_hgn_authority(),
-        }
+        height >= self.activation
+            && match self.end {
+                Some(end) => height < end,
+                None => self.has_ongoing_hgn_authority(),
+            }
     }
     pub(crate) const fn activation_height(self) -> u64 {
         self.activation
@@ -290,8 +300,10 @@ impl LaunchStartup {
         self.max_proof_bytes
     }
     pub(crate) const fn has_ongoing_hgn_authority(self) -> bool {
-        self.private_spend_only && !self.development_candidate
-            && self.end.is_none() && self.max_total_proofs.is_none()
+        self.private_spend_only
+            && !self.development_candidate
+            && self.end.is_none()
+            && self.max_total_proofs.is_none()
     }
     pub(crate) const fn is_development_candidate(self) -> bool {
         self.development_candidate
@@ -664,7 +676,8 @@ impl LaunchStartup {
         genesis_hash: [u8; 32],
         stable_root: Poseidon2V8Root,
     ) -> Result<Self, String> {
-        let mut startup = Self::qualification_for_test(network, genesis_hash, stable_root, 1, 2, 1)?;
+        let mut startup =
+            Self::qualification_for_test(network, genesis_hash, stable_root, 1, 2, 1)?;
         startup.private_spend_only = true;
         startup.end = None;
         startup.max_total_proofs = None;
@@ -1185,11 +1198,13 @@ pub(crate) struct NativeLaunchVerifier {
     references: Option<CanonicalLaunchReferences>,
 }
 impl Poseidon2V8ExactLeafVerifier for NativeLaunchVerifier {
-    fn exact_leaf_proof_units(&self, exact: &[u8]) -> Result<usize,String> {
+    fn exact_leaf_proof_units(&self, exact: &[u8]) -> Result<usize, String> {
         use transaction_circuit::asset_recovery_wire_v1 as wire;
         if exact.starts_with(&wire::MAGIC) {
-            if wire::decode_spend_ref(exact).is_ok() { return Ok(wire::PROOF_UNITS); }
-            wire::decode_admin_ref(exact).map_err(|e|e.to_string())?;
+            if wire::decode_spend_ref(exact).is_ok() {
+                return Ok(wire::PROOF_UNITS);
+            }
+            wire::decode_admin_ref(exact).map_err(|e| e.to_string())?;
         }
         Ok(1)
     }
@@ -1838,9 +1853,14 @@ mod tests {
         assert_eq!(startup.connector().launch_proof_lifetime_limit(), None);
         for height in [100, 100_001, 621_730_875, (1_u64 << 48) - 1] {
             assert!(startup.active_at(height));
-            assert!(startup.require_route_authority(height,
-                launch_candidate::PRIVATE_SPEND_ACTION_ID,
-                ProofAuthorityClass::Transaction, 1).is_ok());
+            assert!(startup
+                .require_route_authority(
+                    height,
+                    launch_candidate::PRIVATE_SPEND_ACTION_ID,
+                    ProofAuthorityClass::Transaction,
+                    1
+                )
+                .is_ok());
         }
         let mut bad = startup;
         bad.development_candidate = true;
@@ -1859,7 +1879,10 @@ mod tests {
         assert!(bad.validate().is_err());
         // Qualification permits route checks only, never invalid proof bytes.
         let block = Poseidon2V8BlockContext::new(100_000, [7; 32], 100_001, [8; 32]).unwrap();
-        assert!(startup.connector().verify_exact_v8_leaf(block, 0, b"invalid proof").is_err());
+        assert!(startup
+            .connector()
+            .verify_exact_v8_leaf(block, 0, b"invalid proof")
+            .is_err());
     }
 
     #[test]

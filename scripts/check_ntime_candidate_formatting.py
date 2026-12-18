@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned rustfmt for v0.11.5, retaining byte-identical predecessor debt only.
+"""Pinned rustfmt for v0.11.5 and SMZL v0.12, retaining only identical debt.
 
 The 38 existing debt paths are the complete allowlist. Their permitted bytes
 come from the immutable pre-change Git commit, never a changed postimage. This
@@ -39,11 +39,33 @@ def git(root, *args):
     return result.stdout
 
 
-def policy(root):
+def verify_formatting_source(root):
+    # The historical nTime config is retained on the v0.12 branch. Authenticate
+    # the current release inputs before applying the same immutable debt rules.
+    product = root / 'protocol/versioning/src/lib.rs'
+    if ((root / 'config/mainnet/0.12').exists()
+            or (root / 'scripts/check_v012_release.py').exists()
+            or (product.is_file() and 'RELEASE_VERSION: &str = "0.12.' in product.read_text())):
+        release = module(source.proof_helper.safe_file(root, 'scripts/check_v012_release.py'),
+                         'smzl_formatting_source')
+        receipt = release.source()
+        require(receipt.get('schema') == 'hegemon.smzl-source.v1'
+                and receipt.get('production_authorized') is False
+                and receipt.get('publishable') is False
+                and isinstance(receipt.get('pins'), dict)
+                and receipt['pins'].get('version') == '0.12.0'
+                and receipt['pins'].get('proof') == 'SMZL'
+                and receipt['pins'].get('mode') == 'release',
+                'expected the unapproved v0.12 SMZL source receipt')
+        return
     receipt = source.verify_source(root)
     require(receipt.get('scope') == 'source-preparation-only'
             and all(receipt.get(name) is False for name in source.BOUNDARIES),
             'formatting source check cannot grant release or activation authority')
+
+
+def policy(root):
+    verify_formatting_source(root)
     require(git(root, 'rev-parse', BASELINE_COMMIT + '^{commit}').decode().strip()
             == BASELINE_COMMIT, 'immutable formatting baseline commit differs')
     git(root, 'merge-base', '--is-ancestor', BASELINE_COMMIT, 'HEAD')
@@ -76,7 +98,7 @@ def run(root, manifest):
     failures = old.parse_failure(root, result.returncode, result.stdout, result.stderr)
     old.verify_failures(root, failures, inherited)
     require(policy(root)[1] == inherited, 'formatting baseline changed during validation')
-    print(f'v0.11.5 formatting {manifest}: PASS; {len(failures)} byte-unchanged predecessor debt files; no changed-file exemptions')
+    print(f'Formatting {manifest}: PASS; {len(failures)} byte-unchanged predecessor debt files; no changed-file exemptions')
 
 
 def main(argv=None):
@@ -86,7 +108,7 @@ def main(argv=None):
     try:
         run(ROOT, args.manifest)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        print('v0.11.5 formatting rejected: ' + str(error), file=sys.stderr)
+        print('Formatting rejected: ' + str(error), file=sys.stderr)
         return 1
     return 0
 

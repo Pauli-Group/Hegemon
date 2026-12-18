@@ -62,7 +62,9 @@ impl LaunchWalletContext {
             ));
         }
         if self.deactivation_height_exclusive.is_none() {
-            return Err(invalid("ongoing wallet context lacks exact common HGN source authority"));
+            return Err(invalid(
+                "ongoing wallet context lacks exact common HGN source authority",
+            ));
         }
         let mut roots = None;
         for kind in [LaunchProofKind::Rp06, LaunchProofKind::Htlc] {
@@ -106,7 +108,8 @@ impl LaunchWalletContext {
             || genesis_hash == [0; 32]
             || manifest_digest == [0; 64]
             || activation_height == 0
-            || deactivation_height_exclusive.is_some_and(|end| activation_height >= end || end == u64::MAX)
+            || deactivation_height_exclusive
+                .is_some_and(|end| activation_height >= end || end == u64::MAX)
         {
             return Err(invalid("invalid launch wallet identity or finite lifetime"));
         }
@@ -174,7 +177,9 @@ impl LaunchWalletContext {
             .ok_or(invalid("launch parent height overflow"))?;
         if genesis_hash != self.genesis_hash
             || height < self.activation_height
-            || self.deactivation_height_exclusive.is_some_and(|end| height >= end)
+            || self
+                .deactivation_height_exclusive
+                .is_some_and(|end| height >= end)
         {
             return Err(invalid(
                 "launch parent differs from pinned chain or finite lifetime",
@@ -232,7 +237,9 @@ impl LaunchWalletContext {
     fn check_height(self, mirror: &Poseidon2V8WalletState, height: u64) -> Result<(), WalletError> {
         if mirror.canonical_hash(0) != Some(self.genesis_hash)
             || height < self.activation_height
-            || self.deactivation_height_exclusive.is_some_and(|end| height >= end)
+            || self
+                .deactivation_height_exclusive
+                .is_some_and(|end| height >= end)
         {
             return Err(invalid("launch block outside exact wallet chain/lifetime"));
         }
@@ -282,7 +289,11 @@ impl StoredNativeLaunchContext {
                 .try_into()
                 .map_err(|_| invalid("stored launch manifest length"))?,
             self.activation_height,
-            if self.deactivation_height_exclusive == 0 { None } else { Some(self.deactivation_height_exclusive) },
+            if self.deactivation_height_exclusive == 0 {
+                None
+            } else {
+                Some(self.deactivation_height_exclusive)
+            },
         )
     }
     pub(crate) fn require_match(&self, context: LaunchWalletContext) -> Result<(), WalletError> {
@@ -1013,27 +1024,38 @@ pub(crate) mod tests {
     fn ongoing_launch_context_preserves_finite_storage_and_canonical_bounds() {
         #[derive(Serialize)]
         struct FrozenFiniteContext {
-            chain_id: [u8; 32], genesis_hash: [u8; 32], manifest_digest: Vec<u8>,
-            rp06_relation_digest: Vec<u8>, htlc_relation_digest: Vec<u8>,
-            activation_height: u64, deactivation_height_exclusive: u64,
+            chain_id: [u8; 32],
+            genesis_hash: [u8; 32],
+            manifest_digest: Vec<u8>,
+            rp06_relation_digest: Vec<u8>,
+            htlc_relation_digest: Vec<u8>,
+            activation_height: u64,
+            deactivation_height_exclusive: u64,
         }
         let finite = StoredNativeLaunchContext::from_context(context());
         let old = FrozenFiniteContext {
-            chain_id: finite.chain_id, genesis_hash: finite.genesis_hash,
+            chain_id: finite.chain_id,
+            genesis_hash: finite.genesis_hash,
             manifest_digest: finite.manifest_digest.clone(),
             rp06_relation_digest: finite.rp06_relation_digest.clone(),
             htlc_relation_digest: finite.htlc_relation_digest.clone(),
             activation_height: finite.activation_height,
             deactivation_height_exclusive: 100,
         };
-        assert_eq!(bincode::serialize(&finite).unwrap(), bincode::serialize(&old).unwrap());
+        assert_eq!(
+            bincode::serialize(&finite).unwrap(),
+            bincode::serialize(&old).unwrap()
+        );
         let ongoing = LaunchWalletContext::new(CHAIN, GENESIS, [63; 64], 1, None).unwrap();
         let stored = StoredNativeLaunchContext::from_context(ongoing);
         assert_eq!(stored.deactivation_height_exclusive, 0);
-        let decoded: StoredNativeLaunchContext = bincode::deserialize(&bincode::serialize(&stored).unwrap()).unwrap();
+        let decoded: StoredNativeLaunchContext =
+            bincode::deserialize(&bincode::serialize(&stored).unwrap()).unwrap();
         assert_eq!(decoded.current_context().unwrap(), ongoing);
         assert!(ongoing.require_canonical_parent(GENESIS, 100_000).is_ok());
-        assert!(ongoing.require_canonical_parent(GENESIS, 621_730_874).is_ok());
+        assert!(ongoing
+            .require_canonical_parent(GENESIS, 621_730_874)
+            .is_ok());
         assert!(ongoing.require_canonical_parent([99; 32], 100_000).is_err());
         assert!(ongoing.require_canonical_parent(GENESIS, u64::MAX).is_err());
         // Data absence cannot create source authority; the registry stays empty.

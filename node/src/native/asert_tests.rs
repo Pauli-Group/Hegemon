@@ -451,9 +451,8 @@ fn asert_native_restart_imports_first_page_and_announcement_without_rpc() {
     // Direct announce admission also verifies the stored parent using the
     // preceding block. Configuring a miner must not be needed to warm either.
     config.mine = true;
-    config.miner_address = Some(
-        include_str!("../../testdata/mainnet-launch-rehearsal/miner.public").to_owned(),
-    );
+    config.miner_address =
+        Some(include_str!("../../testdata/mainnet-launch-rehearsal/miner.public").to_owned());
     let miner = NativeNode::reopen_after_sled_release_for_test(config.clone()).unwrap();
     assert!(!miner.mining_sync_gate_allows_work());
     assert!(miner.import_announced_block(chain[605].clone()).unwrap());

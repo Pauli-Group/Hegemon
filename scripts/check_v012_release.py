@@ -22,7 +22,7 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "ff71f81b480fde33d7b60f50bf4105cab939c2b12898c2f20faab6593ceb75e9"
+CONTRACT_SHA256 = "01c6a96378024bb081aad243c48c26582893805b198297555614e6999ffd6013"
 VERSION = "0.12.0"
 # No caller-controlled file or success receipt can supply release authority.
 INDEPENDENT_APPROVAL_SHA256 = None

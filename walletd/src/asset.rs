@@ -761,9 +761,9 @@ async fn current_snapshot(
 }
 
 async fn connect(ws_url: &str) -> WalletdResult<NodeRpcClient> {
-    NodeRpcClient::connect(ws_url)
-        .await
-        .map_err(|error| WalletdError::new(WalletdErrorCode::RpcConnectionFailed, error.to_string()))
+    NodeRpcClient::connect(ws_url).await.map_err(|error| {
+        WalletdError::new(WalletdErrorCode::RpcConnectionFailed, error.to_string())
+    })
 }
 
 async fn prepare(store: &WalletStore, params: Value) -> WalletdResult<Value> {

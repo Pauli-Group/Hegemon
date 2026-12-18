@@ -2187,9 +2187,7 @@ impl WalletStore {
     where
         F: FnOnce(&mut Poseidon2V8WalletState, Option<&DerivedKeys>) -> Result<T, WalletError>,
     {
-        self.with_poseidon2_v8_mutation(block, launch_context, |mirror, keys, _| {
-            func(mirror, keys)
-        })
+        self.with_poseidon2_v8_mutation(block, launch_context, |mirror, keys, _| func(mirror, keys))
     }
 
     fn with_poseidon2_v8_mutation<F, T>(
@@ -2199,7 +2197,11 @@ impl WalletStore {
         func: F,
     ) -> Result<T, WalletError>
     where
-        F: FnOnce(&mut Poseidon2V8WalletState, Option<&DerivedKeys>, bool) -> Result<T, WalletError>,
+        F: FnOnce(
+            &mut Poseidon2V8WalletState,
+            Option<&DerivedKeys>,
+            bool,
+        ) -> Result<T, WalletError>,
     {
         self.ensure_writable()?;
         let mut state = self
@@ -5503,12 +5505,21 @@ mod tests {
             assert_eq!(bincode::serialize(&tracked[0].note).unwrap(), data);
             assert!(tracked[0].note.address.current_address().is_none());
             if watch {
-                assert!(matches!(reopened.primary_address(), Err(WalletError::WatchOnly)));
+                assert!(matches!(
+                    reopened.primary_address(),
+                    Err(WalletError::WatchOnly)
+                ));
             } else {
                 assert_eq!(reopened.signing_seed().unwrap(), [71; 32]);
                 let full = reopened.full_viewing_key().unwrap().unwrap();
-                assert_eq!(full.decrypt_note(&ciphertext).unwrap().note_data.pk_auth, address.pk_auth);
-                assert_eq!(reopened.primary_address().unwrap(), keys.address(0).unwrap().shielded_address());
+                assert_eq!(
+                    full.decrypt_note(&ciphertext).unwrap().note_data.pk_auth,
+                    address.pk_auth
+                );
+                assert_eq!(
+                    reopened.primary_address().unwrap(),
+                    keys.address(0).unwrap().shielded_address()
+                );
             }
         }
     }
@@ -5905,7 +5916,10 @@ mod tests {
             .unwrap();
         let output = note.to_note_data(address.pk_recipient, address.pk_auth);
         let commitment = felts_to_bytes48(&output.commitment());
-        assert_eq!(commitment, felts_to_bytes48(&recovered.note_data.commitment()));
+        assert_eq!(
+            commitment,
+            felts_to_bytes48(&recovered.note_data.commitment())
+        );
         store.append_commitments(&[(0, commitment)]).unwrap();
 
         assert_eq!(

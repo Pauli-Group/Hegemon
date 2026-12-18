@@ -8,6 +8,7 @@ import importlib.util
 import json
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,21 +18,92 @@ spec = importlib.util.spec_from_file_location("release_dependency_scope", ROOT /
 scope = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scope)
 
+# Exact retired inputs from 3060bc67abbdad4eea66283e18c708bfe8e2aac2.
+# These are inert test data. Never install this policy or resolve this lock.
+HISTORY = ROOT / "scripts/tests/fixtures/expired-release-scope"
+HISTORICAL_POLICY_SHA256 = "d4a854163f99fed1d1d5b88adc15da13c3b2d71b2daa4eb3722c20a2367ee53c"
+# The successor also removed the affected serde_json and url versions.
+# They were never waived. These lock assertions complement the real audit.
+OTHER_AFFECTED = {("serde_json", "1.0.150"), ("url", "2.5.8")}
+
+
+class CurrentReleaseTests(unittest.TestCase):
+    def current_policy(self):
+        policy = json.loads((ROOT / "config/dependency-audit-waivers.json").read_bytes())
+        self.assertEqual(policy["waivers"], [])
+        self.assertNotIn(scope.BINDING_KEY, policy)
+        return policy
+
+    def test_current_release_has_neither_waivers_nor_affected_versions(self):
+        def forbidden(*args, **kwargs):
+            self.fail("no waiver requires a packaged graph exception")
+
+        self.assertEqual(scope.check(ROOT, self.current_policy(), runner=forbidden), 0)
+        with (ROOT / "Cargo.lock").open("rb") as stream:
+            locked = {(p["name"], p["version"]) for p in tomllib.load(stream)["package"]}
+        self.assertTrue(locked)
+        for advisory, name, version, _ in scope.FINDINGS:
+            with self.subTest(advisory=advisory):
+                self.assertNotIn((name, version), locked)
+        self.assertFalse(locked & OTHER_AFFECTED, locked & OTHER_AFFECTED)
+
+    def test_current_gate_rejects_all_four_historical_findings(self):
+        self.current_policy()
+        audit = {"vulnerabilities": {"list": []}, "warnings": {"unsound": []}}
+        for advisory, name, version, kind in scope.FINDINGS:
+            items = (audit["vulnerabilities"]["list"] if kind == "vulnerability"
+                     else audit["warnings"][kind])
+            items.append({"advisory": {"id": advisory},
+                          "package": {"name": name, "version": version}})
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "audit.json"
+            report.write_text(json.dumps(audit))
+            proc = subprocess.run(["bash", str(ROOT / "scripts/dependency-audit-gate.sh"),
+                                   "--audit-json", str(report)], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("4 blocking findings, 0 waived, 4 unwaived", proc.stdout)
+        for advisory, name, version, kind in scope.FINDINGS:
+            self.assertIn(f" - {kind} {advisory} {name} {version}", proc.stdout)
+
 
 class ReleaseDependencyReachabilityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="release-dependency-scope-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.policy = json.loads((ROOT / "config/dependency-audit-waivers.json").read_text())
+        raw = (HISTORY / "expired-policy.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), HISTORICAL_POLICY_SHA256)
+        self.policy = json.loads(raw)
+        historical = {"Cargo.lock": HISTORY / "Cargo.lock.txt",
+                      "tests/Cargo.toml": HISTORY / "tests-Cargo.toml.txt"}
         for name in self.policy[scope.BINDING_KEY]["source_sha256"]:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes((ROOT / name).read_bytes())
+            path.write_bytes(historical.get(name, ROOT / name).read_bytes())
         self.paths = set(self.policy[scope.BINDING_KEY]["source_sha256"])
         self.patch = patch.object(scope, "source_paths", return_value=self.paths)
         self.patch.start()
         self.addCleanup(self.patch.stop)
+
+    def test_historical_exception_is_expired_before_graph_resolution(self):
+        def forbidden(*args, **kwargs):
+            self.fail("expired policy reached graph resolution")
+
+        with self.assertRaisesRegex(scope.ReachabilityError, "expired or exceeds"):
+            scope.check(self.root, self.policy, runner=forbidden)
+
+    def exercise_graph_phase(self, runner):
+        # The former scope can no longer pass the real policy gate. Unit-test
+        # the graph loop in isolation using only its reviewed source binding.
+        # Both the initial validation and the post-resolution rehash are real.
+        binding = self.policy[scope.BINDING_KEY]
+        scope.validate_sources(self.root, binding)
+        with patch.object(scope, "validate_policy", return_value=binding) as policy_phase:
+            try:
+                return scope.check(self.root, self.policy, runner=runner)
+            finally:
+                policy_phase.assert_called_once_with(self.root, self.policy)
 
     @staticmethod
     def clean_runner(command, **kwargs):
@@ -43,7 +115,7 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
         def runner(command, **kwargs):
             seen.append(command)
             return self.clean_runner(command, **kwargs)
-        self.assertEqual(scope.check(self.root, self.policy, runner=runner), 12)
+        self.assertEqual(self.exercise_graph_phase(runner), 12)
         expected = {(t, p, flags) for t in scope.TARGETS for p, flags in scope.PACKAGES}
         actual = set()
         for command in seen:
@@ -62,31 +134,31 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
                     result.stdout += f"{name} v1.1.4\n"
                     return result
                 with self.assertRaisesRegex(scope.ReachabilityError, "dependency activated"):
-                    scope.check(self.root, self.policy, runner=runner)
+                    self.exercise_graph_phase(runner)
 
     def test_graph_resolution_failure_rejects(self):
         def runner(command, **kwargs):
             return subprocess.CompletedProcess(command, 101, "", "missing dependency")
         with self.assertRaisesRegex(scope.ReachabilityError, "failed dependency resolution"):
-            scope.check(self.root, self.policy, runner=runner)
+            self.exercise_graph_phase(runner)
 
     def test_empty_and_malformed_graphs_reject(self):
         for text in ("", "not a Cargo package", "wallet v0.10.0\n"):
             with self.subTest(text=text):
                 def runner(command, **kwargs):
                     return subprocess.CompletedProcess(command, 0, text, "")
-                with self.assertRaises(scope.ReachabilityError):
-                    scope.check(self.root, self.policy, runner=runner)
+                with self.assertRaisesRegex(scope.ReachabilityError, "malformed|missing selected"):
+                    self.exercise_graph_phase(runner)
 
     def test_lock_drift_rejects(self):
         (self.root / "Cargo.lock").write_text("changed proof relation")
         with self.assertRaisesRegex(scope.ReachabilityError, "source binding changed: Cargo.lock"):
-            scope.check(self.root, self.policy, runner=self.clean_runner)
+            scope.validate_sources(self.root, self.policy[scope.BINDING_KEY])
 
     def test_repinning_changed_lock_also_rejects(self):
         self.policy[scope.BINDING_KEY]["source_sha256"]["Cargo.lock"] = "0"*64
         with self.assertRaisesRegex(scope.ReachabilityError, "proof-bound Cargo.lock identity"):
-            scope.check(self.root, self.policy, runner=self.clean_runner)
+            scope.validate_sources(self.root, self.policy[scope.BINDING_KEY])
 
     def test_packaging_feature_drift_rejects_even_if_hash_rebound(self):
         name = "scripts/build_release_artifacts.sh"
@@ -94,7 +166,7 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
         path.write_text(path.read_text().replace("--features rpc-client", "--features rpc-client,http3"))
         self.policy[scope.BINDING_KEY]["source_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
         with self.assertRaisesRegex(scope.ReachabilityError, "packaging package/feature commands differ"):
-            scope.check(self.root, self.policy, runner=self.clean_runner)
+            scope.validate_sources(self.root, self.policy[scope.BINDING_KEY])
 
     def test_package_feature_matrix_drift_rejects(self):
         self.policy[scope.BINDING_KEY]["packages"][0]["feature_args"] = ["--all-features"]
@@ -113,7 +185,7 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
                 original = path.read_bytes()
                 path.write_bytes(original + b"\n# changed\n")
                 with self.assertRaisesRegex(scope.ReachabilityError, "source binding changed"):
-                    scope.check(self.root, self.policy, runner=self.clean_runner)
+                    scope.validate_sources(self.root, self.policy[scope.BINDING_KEY])
                 path.write_bytes(original)
 
     def test_removed_binding_cannot_turn_reviewed_exception_into_generic_waiver(self):
@@ -146,7 +218,8 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
                 (self.root / "Cargo.lock").write_text("concurrent lock edit")
             return self.clean_runner(command, **kwargs)
         with self.assertRaisesRegex(scope.ReachabilityError, "source binding changed: Cargo.lock"):
-            scope.check(self.root, self.policy, runner=runner)
+            self.exercise_graph_phase(runner)
+        self.assertEqual(len(seen), 12)
 
     def test_existing_generic_policy_does_not_invoke_cargo(self):
         def runner(*args, **kwargs):

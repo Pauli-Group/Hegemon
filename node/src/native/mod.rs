@@ -498,7 +498,9 @@ impl NativeConfig {
             }
         };
         if network.profile() == NativeNetworkProfile::Mainnet {
-            let manifest = network.manifest().expect("mainnet manifest validated above");
+            let manifest = network
+                .manifest()
+                .expect("mainnet manifest validated above");
             if manifest.rules_hash != hex32(&consensus_light_client::MAINNET_LAUNCH_RULES_HASH)
                 || !consensus_light_client::is_fresh_mainnet_launch(&network.chain_id())
             {
@@ -513,25 +515,36 @@ impl NativeConfig {
                 if cli.rpc_external {
                     return Err(anyhow!("mainnet requires local RPC"));
                 }
-                let listener = cli.listen_addr.as_deref()
+                let listener = cli
+                    .listen_addr
+                    .as_deref()
                     .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
                     .ok_or_else(|| anyhow!("mainnet requires an explicit --listen-addr"))?;
-                if listener.ip().is_loopback() && env_list("HEGEMON_SEEDS").iter().any(|v| {
-                    !v.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback() && a.port() != 0)
-                }) {
+                if listener.ip().is_loopback()
+                    && env_list("HEGEMON_SEEDS").iter().any(|v| {
+                        !v.parse::<std::net::SocketAddr>()
+                            .is_ok_and(|a| a.ip().is_loopback() && a.port() != 0)
+                    })
+                {
                     return Err(anyhow!("loopback mainnet requires loopback-only seeds"));
                 }
             }
             if consensus_light_client::is_provisional_smzl(&network.chain_id())
                 && (cli.rpc_external
-                    || !cli.listen_addr.as_deref()
+                    || !cli
+                        .listen_addr
+                        .as_deref()
                         .and_then(|addr| addr.parse::<std::net::SocketAddr>().ok())
                         .is_some_and(|addr| addr.ip().is_loopback())
                     || env_list("HEGEMON_SEEDS").iter().any(|seed| {
-                        !seed.parse::<std::net::SocketAddr>().is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+                        !seed
+                            .parse::<std::net::SocketAddr>()
+                            .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
                     }))
             {
-                return Err(anyhow!("PROVISIONAL mainnet requires explicit loopback-only listeners and seeds"));
+                return Err(anyhow!(
+                    "PROVISIONAL mainnet requires explicit loopback-only listeners and seeds"
+                ));
             }
         }
         if network.development_candidate().is_some() != development_candidate_opt_in {
@@ -586,7 +599,8 @@ impl NativeConfig {
         }
         let miner_address = match std::env::var("HEGEMON_MINER_ADDRESS") {
             Ok(raw) if !raw.is_empty() => {
-                ShieldedAddress::decode(&raw).context("expected a canonical v5 HEGEMON_MINER_ADDRESS")?;
+                ShieldedAddress::decode(&raw)
+                    .context("expected a canonical v5 HEGEMON_MINER_ADDRESS")?;
                 Some(raw)
             }
             Ok(_) | Err(std::env::VarError::NotPresent) => None,
@@ -4849,8 +4863,8 @@ mod public_rpc_http_tests;
 mod public_submit_fixture_tests;
 mod rpc;
 mod service;
-pub mod smzl;
 pub(crate) mod smallwood_v8_lifetime;
+pub mod smzl;
 mod solo_payout;
 mod storage;
 mod sync_chunks;

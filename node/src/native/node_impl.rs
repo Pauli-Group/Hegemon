@@ -2152,8 +2152,9 @@ fn validate_native_asert_anchor(
 ) -> Result<()> {
     if anchor.height.checked_add(1) != Some(activation)
         || (activation == 1 && (anchor != anchor_parent || anchor.parent_hash != [0; 32]))
-        || (activation != 1 && (anchor_parent.height.checked_add(1) != Some(anchor.height)
-            || anchor.parent_hash != anchor_parent.hash))
+        || (activation != 1
+            && (anchor_parent.height.checked_add(1) != Some(anchor.height)
+                || anchor.parent_hash != anchor_parent.hash))
         || anchor.chain_id != chain_id
         || anchor_parent.chain_id != chain_id
         || anchor.rules_hash != consensus_light_client::native_rules_hash(&chain_id, anchor.height)
@@ -2671,8 +2672,7 @@ impl NativeNode {
             #[cfg(test)]
             sync_chunk_record_decode_count: AtomicU64::new(0),
         });
-        let startup_checkpoints =
-            Self::ensure_ciphertext_archive_index(&node, &canonical_chain)?;
+        let startup_checkpoints = Self::ensure_ciphertext_archive_index(&node, &canonical_chain)?;
         node.sanitize_persisted_pending_smallwood_actions()?;
         *node.asert_anchor_cache.lock() =
             NativeAsertAnchorCache::from_verified_history(canonical_chain.blocks(), |meta| {
@@ -4160,7 +4160,9 @@ impl NativeNode {
                 || self.sync_target_height.load(Ordering::Relaxed) != 0
                 || target_hash.is_some()
                 || target_peer.is_some()
-                || self.sync_target_unverified_peer_hint.load(Ordering::Relaxed)
+                || self
+                    .sync_target_unverified_peer_hint
+                    .load(Ordering::Relaxed)
                 || !requests.is_empty()
                 || cursor.is_some()
                 || self.sync_import_in_flight()
@@ -4173,7 +4175,8 @@ impl NativeNode {
                 return Ok(false);
             }
             self.ensure_native_storage_healthy()?;
-            self.sync_target_height.store(best.height, Ordering::Relaxed);
+            self.sync_target_height
+                .store(best.height, Ordering::Relaxed);
             self.sync_target_observed.store(true, Ordering::SeqCst);
         }
         self.refresh_mining_sync_gate();
@@ -9761,7 +9764,14 @@ impl NativeNode {
                 return Err(anyhow!("native ASERT ancestor identity mismatch"));
             }
             if cursor.height == activation - 1 {
-                break (cursor, if activation == 1 { cursor } else { load(&cursor.parent_hash)? });
+                break (
+                    cursor,
+                    if activation == 1 {
+                        cursor
+                    } else {
+                        load(&cursor.parent_hash)?
+                    },
+                );
             }
             let cached = self.asert_anchor_cache.lock().lookup(&cursor.hash);
             if let Some((cached_parent, anchor, anchor_parent)) = cached {
@@ -9802,7 +9812,11 @@ impl NativeNode {
         };
         validate_native_asert_anchor(parent.chain_id, activation, anchor, anchor_parent)?;
         if activation == 1
-            && self.asert_genesis.as_ref().map(NativePowMetaProjection::from) != Some(anchor)
+            && self
+                .asert_genesis
+                .as_ref()
+                .map(NativePowMetaProjection::from)
+                != Some(anchor)
         {
             return Err(anyhow!("native ASERT anchor differs from manifest genesis"));
         }
@@ -10189,7 +10203,8 @@ impl NativeNode {
             let anchor_parent = if activation == 1 {
                 &anchor
             } else {
-                index.checked_sub(1)
+                index
+                    .checked_sub(1)
                     .and_then(|index| ancestry.get(index))
                     .ok_or_else(|| anyhow!("native ASERT projection missing anchor parent"))?
             };

@@ -179,7 +179,10 @@ pub(crate) fn native_rpc_router(node: Arc<NativeNode>) -> Router {
 fn isolated_smzl_transport(config: &NativeConfig) -> bool {
     consensus_light_client::is_provisional_smzl(&config.chain_id())
         || (config.chain_id() == consensus_light_client::SMZL_CHAIN_ID
-            && config.p2p_listen_addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_loopback()))
+            && config
+                .p2p_listen_addr
+                .parse::<SocketAddr>()
+                .is_ok_and(|a| a.ip().is_loopback()))
 }
 
 fn native_transport_identity(config: &NativeConfig) -> Result<PeerIdentity> {

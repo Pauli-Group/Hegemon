@@ -214,8 +214,14 @@ const PREMAINNET_SMZL: LaunchProofCapability = LaunchProofCapability {
 
 const AUTHORIZED_LAUNCH_PROOF_CAPABILITIES: &[LaunchProofCapability] = &[
     PREMAINNET_SMZL,
-    // Mainnet SMZL inherits only the unchanged relation, empty roots and proof limits.
+    // Mainnet uses its own proof relation. Keep the two historical tuples frozen.
     LaunchProofCapability {
+        relation_digest: [
+            135, 115, 183, 56, 41, 20, 197, 157, 52, 128, 54, 155, 99, 185, 161, 128, 249, 103,
+            103, 53, 162, 53, 96, 182, 178, 31, 84, 108, 100, 11, 4, 214, 160, 56, 101, 20, 41, 14,
+            92, 8, 19, 47, 188, 194, 140, 162, 220, 61, 252, 243, 236, 24, 127, 40, 119, 190, 248,
+            52, 52, 186, 217, 95, 132, 17,
+        ],
         chain_id: [
             111, 243, 213, 210, 105, 214, 113, 117, 247, 87, 43, 218, 30, 224, 225, 43, 211, 195,
             226, 133, 159, 106, 87, 168, 246, 104, 142, 82, 249, 168, 241, 28,

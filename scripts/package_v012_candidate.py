@@ -37,7 +37,7 @@ CONFIG = "config/mainnet/0.12/"
 PINS = CONFIG + "smzl.pins.json"
 NETWORK = CONFIG + "smzl.json"
 NOTES = "docs/releases/V0.12.md"
-PINS_SHA = "2df5ee82f2780bb7575b60e15bcf885425442bfe24e5d5313f84c4e9f19ff22c"
+PINS_SHA = "0761df1b7ec0c59924431ddd35f5898f8d5461b75d0f6a75185435f8a0f904e8"
 MARKER = (b"UNPUBLISHED SMZL candidate awaiting approval. Do not distribute or deploy.\n"
           b"Use only the explicit isolated selection in docs/releases/V0.12.md.\n"
           b"Production and publication are not authorized.\n")

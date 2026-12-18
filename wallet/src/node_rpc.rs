@@ -611,8 +611,11 @@ impl NodeRpcClient {
 
         if endpoint.starts_with("http://") {
             let mut builder = HttpClientBuilder::default().request_timeout(config.request_timeout);
-            if let Some(cap) = request_cap { builder = builder.max_request_size(cap); }
-            return builder.build(endpoint)
+            if let Some(cap) = request_cap {
+                builder = builder.max_request_size(cap);
+            }
+            return builder
+                .build(endpoint)
                 .map(|client| RpcTransport::Http(Box::new(client)))
                 .map_err(|e| {
                     WalletError::Rpc(format!("Failed to connect to {}: {}", endpoint, e))
@@ -622,7 +625,9 @@ impl NodeRpcClient {
         let mut builder = WsClientBuilder::default()
             .connection_timeout(config.connection_timeout)
             .request_timeout(config.request_timeout);
-        if let Some(cap) = request_cap { builder = builder.max_request_size(cap); }
+        if let Some(cap) = request_cap {
+            builder = builder.max_request_size(cap);
+        }
         builder.build(endpoint)
             .await
             .map(|client| RpcTransport::Ws(Box::new(client)))
@@ -816,21 +821,34 @@ impl NodeRpcClient {
     /// Read the canonical current recovery parameters/row and optional sparse
     /// target path. The caller validates it against its selected source token.
     pub async fn recovery_snapshot(
-        &self, asset_id: Option<u32>, position: Option<u32>,
+        &self,
+        asset_id: Option<u32>,
+        position: Option<u32>,
     ) -> Result<serde_json::Value, WalletError> {
         if asset_id == Some(0) || (position.is_some() && asset_id.is_none()) {
-            return Err(WalletError::InvalidState("recovery snapshot asset/position scope"));
+            return Err(WalletError::InvalidState(
+                "recovery snapshot asset/position scope",
+            ));
         }
         self.ensure_connected().await?;
         let client = self.client.read().await;
-        client.request("hegemon_assetRecoverySnapshot", rpc_params![asset_id, position])
-            .await.map_err(|error| WalletError::Rpc(format!("hegemon_assetRecoverySnapshot failed: {error}")))
+        client
+            .request(
+                "hegemon_assetRecoverySnapshot",
+                rpc_params![asset_id, position],
+            )
+            .await
+            .map_err(|error| {
+                WalletError::Rpc(format!("hegemon_assetRecoverySnapshot failed: {error}"))
+            })
     }
     pub async fn recovery_parameters(&self) -> Result<serde_json::Value, WalletError> {
         self.recovery_snapshot(None, None).await
     }
     pub async fn recovery_freeze_witness(
-        &self, asset_id: u32, position: u32,
+        &self,
+        asset_id: u32,
+        position: u32,
     ) -> Result<serde_json::Value, WalletError> {
         self.recovery_snapshot(Some(asset_id), Some(position)).await
     }
@@ -843,34 +861,53 @@ impl NodeRpcClient {
         token: &crate::private_spend_rpc::DevelopmentPrivateSpendAuthority,
         action_id: u16,
         body: &[u8],
-    ) -> Result<[u8;48], WalletError> {
+    ) -> Result<[u8; 48], WalletError> {
         if !token.recovery_enabled() || !matches!(action_id, 18 | 19) {
-            return Err(WalletError::InvalidState("recovery source/action not selected"));
+            return Err(WalletError::InvalidState(
+                "recovery source/action not selected",
+            ));
         }
         let metadata = self.get_chain_metadata().await?;
         let config = self.node_config().await?;
         let context = token.context();
-        let selected = serde_json::to_value(token.recovery_descriptor()
-            .ok_or(WalletError::InvalidState("recovery source absent"))?)
-            .map_err(|error| WalletError::Serialization(error.to_string()))?;
+        let selected = serde_json::to_value(
+            token
+                .recovery_descriptor()
+                .ok_or(WalletError::InvalidState("recovery source absent"))?,
+        )
+        .map_err(|error| WalletError::Serialization(error.to_string()))?;
         if metadata.genesis_hash != context.genesis_hash()
             || config["networkProfile"] != "development"
             || config["chainId"] != format!("0x{}", hex::encode(context.chain_id()))
-            || config["networkManifestDigest"] != format!("0x{}", hex::encode(context.manifest_digest()))
-            || config["networkManifest"]["development_candidate"]["recovery"] != selected {
-            return Err(WalletError::InvalidState("connected recovery source differs from selected authority"));
+            || config["networkManifestDigest"]
+                != format!("0x{}", hex::encode(context.manifest_digest()))
+            || config["networkManifest"]["development_candidate"]["recovery"] != selected
+        {
+            return Err(WalletError::InvalidState(
+                "connected recovery source differs from selected authority",
+            ));
         }
-        let height = metadata.block_number.checked_add(1)
-            .ok_or(WalletError::InvalidState("recovery inclusion height overflow"))?;
+        let height = metadata
+            .block_number
+            .checked_add(1)
+            .ok_or(WalletError::InvalidState(
+                "recovery inclusion height overflow",
+            ))?;
         let request = match action_id {
-            18 => crate::private_spend_rpc::prepare_recovery_spend_request_local_candidate(token, height, body)?,
-            19 => crate::private_spend_rpc::prepare_recovery_admin_request_local_candidate(token, height, body)?,
+            18 => crate::private_spend_rpc::prepare_recovery_spend_request_local_candidate(
+                token, height, body,
+            )?,
+            19 => crate::private_spend_rpc::prepare_recovery_admin_request_local_candidate(
+                token, height, body,
+            )?,
             _ => return Err(WalletError::InvalidState("unsupported recovery action")),
         };
         let encoded = serde_json::to_vec(&request)
             .map_err(|error| WalletError::Serialization(error.to_string()))?;
         if encoded.len() > MAX_NATIVE_RECOVERY_RPC_REQUEST_BYTES - 1024 {
-            return Err(WalletError::InvalidState("recovery request exceeds its exact transport budget"));
+            return Err(WalletError::InvalidState(
+                "recovery request exceeds its exact transport budget",
+            ));
         }
         drop(encoded);
         let cap = u32::try_from(MAX_NATIVE_RECOVERY_RPC_REQUEST_BYTES)
@@ -878,7 +915,11 @@ impl NodeRpcClient {
         // A dedicated bounded transport keeps generic methods at their previous
         // request limit. The node independently enforces the recovery grammar.
         let client = Self::build_client_for_endpoint_with_request_cap(
-            &self.config.endpoint, &self.config, Some(cap)).await?;
+            &self.config.endpoint,
+            &self.config,
+            Some(cap),
+        )
+        .await?;
         Self::send_native_asset_request(&client, request).await
     }
 
@@ -895,23 +936,30 @@ impl NodeRpcClient {
                 "native asset submit request must be a JSON object".to_owned(),
             ));
         }
-        if request["action_id"].as_u64().is_some_and(|id| matches!(id, 18 | 19)) {
-            return Err(WalletError::InvalidState("recovery submission requires its authenticated source token"));
+        if request["action_id"]
+            .as_u64()
+            .is_some_and(|id| matches!(id, 18 | 19))
+        {
+            return Err(WalletError::InvalidState(
+                "recovery submission requires its authenticated source token",
+            ));
         }
         self.submit_native_asset_request_inner(request).await
     }
 
     async fn submit_native_asset_request_inner(
-        &self, request: serde_json::Value,
-    ) -> Result<[u8;48], WalletError> {
+        &self,
+        request: serde_json::Value,
+    ) -> Result<[u8; 48], WalletError> {
         self.ensure_connected().await?;
         let client = self.client.read().await;
         Self::send_native_asset_request(&client, request).await
     }
 
     async fn send_native_asset_request(
-        client: &RpcTransport, request: serde_json::Value,
-    ) -> Result<[u8;48], WalletError> {
+        client: &RpcTransport,
+        request: serde_json::Value,
+    ) -> Result<[u8; 48], WalletError> {
         let response: SubmitActionResponse = client
             .request("hegemon_submitAction", rpc_params![request])
             .await

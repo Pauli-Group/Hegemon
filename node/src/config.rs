@@ -153,7 +153,10 @@ mod tests {
     #[test]
     fn default_payout_uses_full_v5_authority() {
         let address = NodeConfig::default().miner_payout_address;
-        assert_eq!(address.version, wallet::address::POSEIDON2_V8_ADDRESS_VERSION);
+        assert_eq!(
+            address.version,
+            wallet::address::POSEIDON2_V8_ADDRESS_VERSION
+        );
         assert_eq!(address.crypto_suite, protocol_versioning::CRYPTO_SUITE_ETA);
         assert_eq!(address.diversifier_index, 0);
         assert_eq!(
