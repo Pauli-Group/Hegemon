@@ -692,7 +692,12 @@ class Pool:
                 if not accepted:
                     return reply(False, reason)
             return reply(True)
-        if method in ("mining.extranonce.subscribe", "mining.suggest_difficulty"):
+        if method == "mining.extranonce.subscribe":
+            # extranonce1 never changes for a connection, so the subscription
+            # is satisfied without ever sending mining.set_extranonce. Some
+            # rental proxies drop the session when this is refused.
+            return reply(True)
+        if method == "mining.suggest_difficulty":
             return reply(False)
         return reply(error="unsupported method")
 

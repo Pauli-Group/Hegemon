@@ -191,6 +191,24 @@ class StratumTCPTest(unittest.TestCase):
         self.send(5, "mining.submit", ["miner.1", "job-1", ex2, notify[7], nonce])
         self.assertEqual(self.read()["error"][1], "duplicate share")
 
+    def test_extranonce_subscription_is_acknowledged(self):
+        # Rented S19j Pro hashrate on MiningRigRentals sends this right after
+        # subscribe, reusing the subscribe id, and reconnects on a false reply
+        # without ever authorizing. extranonce1 is fixed per connection, so no
+        # mining.set_extranonce can follow and acknowledging is accurate.
+        ex1 = self.subscribe()
+        self.send(2, "mining.extranonce.subscribe", [])
+        ack = self.read()
+        self.assertEqual(ack["id"], 2)
+        self.assertIs(ack["result"], True)
+        self.assertIsNone(ack["error"])
+        notify = self.authorize()
+        self.send(4, "mining.submit", self.solution_params(ex1, notify))
+        self.assertTrue(self.read()["result"])
+        self.assertEqual(len(self.rpc.submissions), 1)
+        self.send(5, "mining.suggest_difficulty", [1024])
+        self.assertIs(self.read()["result"], False)
+
     def test_wrong_password_and_malformed_submission(self):
         self.subscribe()
         self.authorize("wrong")
@@ -742,6 +760,38 @@ class VersionRollingTCPTest(unittest.TestCase):
                 params = ["miner.1", notify[0], ex2, notify[7], f"{candidate:08x}"]
                 return params + ([bits] if bits is not None else []), header
         self.fail("expected easy compact-target solution")
+
+    def test_extranonce_ack_preserves_rolling_and_requires_authorization(self):
+        self.assertEqual(self.configure("00002020", 2)["result"]["version-rolling.mask"],
+                         "00002020")
+        ex1 = self.subscribe()
+        self.send(2, "mining.extranonce.subscribe", [])
+        self.assertEqual(self.read(), {"id": 2, "result": True, "error": None})
+        self.send(3, "mining.submit", [])
+        self.assertEqual(self.read()["error"][1], "unauthorized")
+        self.assertEqual(self.rpc.submissions, [])
+        notify = self.authorize()
+        params, _ = self.solved_params(ex1, notify, "00000020")
+        self.send(4, "mining.submit", params)
+        self.assertIs(self.read()["result"], True)
+        self.assertEqual(len(self.rpc.submissions), 1)
+        self.assertEqual(self.rpc.submissions[0]["extranonce"], ex1 + params[2])
+        self.assertEqual(self.rpc.submissions[0]["mining_version"], "20000020")
+
+    def test_mask_without_minimum_keeps_fixed_version_fallback(self):
+        self.send(1, "mining.configure", [["version-rolling"], {
+            "version-rolling.mask": "1fffe000"}])
+        self.assertEqual(self.read(), {"id": 1, "result": {"version-rolling":
+            "version-rolling.min-bit-count must be a nonnegative integer"}, "error": None})
+        ex1 = self.subscribe()
+        notify = self.authorize()
+        params, _ = self.solved_params(ex1, notify)
+        self.send(4, "mining.submit", params + ["00002000"])
+        self.assertEqual(self.read()["error"][1], "invalid submit parameters")
+        self.assertEqual(self.rpc.submissions, [])
+        self.send(5, "mining.submit", params)
+        self.assertIs(self.read()["result"], True)
+        self.assertEqual(self.rpc.submissions[0]["mining_version"], "20000000")
 
     def test_intersection_below_minimum_keeps_connection_and_largest_mask(self):
         response = self.configure("e0002020", minimum=64)

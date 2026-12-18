@@ -77,7 +77,11 @@ between `nbits` and the node's expanded target.
 
 Each connection gets a unique extranonce1 and provides the extranonce2 size
 returned by `mining.subscribe` (20+8 by default, 24+4 with the compatibility
-option). The node provides a serialized Bitcoin-shaped synthetic
+option). The adapter returns `true` for `mining.extranonce.subscribe` and
+keeps extranonce1 fixed for the connection. It never sends
+`mining.set_extranonce`. The worker must still authorize. The adapter returns
+`false` for `mining.suggest_difficulty` and uses `--share-difficulty`.
+The node provides a serialized Bitcoin-shaped synthetic
 coinbase wrapper. Its bytes are
 `coinbase_prefix || extranonce1 || extranonce2 || coinbase_suffix`.
 Double SHA-256 of those bytes is the sole merkle root, so `mining.notify` has
@@ -88,7 +92,13 @@ Fixed-version clients continue to submit five fields. A client can negotiate
 the `version-rolling` extension through [BIP310](https://github.com/bitcoin/bips/blob/master/bip-0310.mediawiki)
 with `mining.configure`, providing its eight-character `version-rolling.mask`
 (default `ffffffff`) and required integer `version-rolling.min-bit-count`.
-The response gives the intersection of the device and current job masks. The
+If the minimum is omitted, the adapter returns an extension error string
+and does not enable rolling on a new connection. A client can still authorize
+and submit five fixed-version fields, or negotiate again with an explicit
+nonnegative integer. Check the configure response and subsequent submit
+traffic before attributing a lack of shares to the device.
+
+A successful response gives the intersection of the device and current job masks. The
 minimum bit count is diagnostic: a device requesting more bits than available
 stays connected and can choose degraded operation. A negotiated extension with
 zero available bits returns a zero mask; activation and reorganization changes
