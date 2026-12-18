@@ -548,7 +548,8 @@ HEGEMON_LEAN_ACTION_HASH_ADMISSION_VECTORS="$LEAN_ACTION_HASH_ADMISSION_VECTORS"
   cargo test -p hegemon-node lean_generated_action_hash_admission_vectors_match_production --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node block_actions_reject --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node load_pending_actions_ --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node reorg_pending_revalidation_prioritizes_existing_pending_over_orphaned_duplicate_nullifier --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::reorg_pending_legacy_conflict_preserves_first_index_owner_but_authorizes_neither --no-default-features
+run_exact_lib_test hegemon-node native::tests::reorg_pending_revalidation_quarantines_unauthorized_duplicate_nullifiers --no-default-features
 cargo test -p hegemon-node load_staged_sizes_ --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node load_staged_proofs_ --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node canonical_state_reload_ --lib --no-default-features -- --nocapture
@@ -763,23 +764,27 @@ cargo test -p hegemon-node action_block_commit_reloads_canonical_sled_state --li
 cargo test -p hegemon-node apply_planned_actions_rejects_commitment_batch_overflow_atomically --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node action_byte_drift --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node committed_sidecar_replay_materializes_ciphertext_from_archive --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node startup_rejects_committed_sidecar_archive_hash_drift --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node mixed_restart_reorg_rejects_sidecar_nullifier_bridge_replay_before_publication --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node reorg_preserves_valid_pending_sidecar_when_staged_ciphertext_survives --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::startup_rejects_retired_sidecar_without_repairing_hash_drifted_archive --no-default-features
+run_exact_lib_test hegemon-node native::tests::startup_rejects_committed_inactive_sidecar_before_archive_materialization --no-default-features
+run_exact_lib_test hegemon-node native::tests::restarted_reorg_rejects_both_mixed_route_orders_without_sidecar_or_bridge_writes --no-default-features
+run_exact_lib_test hegemon-node native::tests::heavier_reorg_preserves_hash_bound_staging_without_reviving_retired_sidecar --no-default-features
 HEGEMON_LEAN_BLOCK_COMMITMENT_ADMISSION_VECTORS="$LEAN_BLOCK_COMMITMENT_ADMISSION_VECTORS" \
   cargo test -p hegemon-node lean_generated_block_commitment_admission_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_TREASURY_BATCH_SUPPLY_VECTORS="$LEAN_TREASURY_BATCH_SUPPLY_VECTORS" \
   run_exact_lib_test hegemon-node native::treasury_formal_tests::lean_generated_treasury_batch_supply_vectors_match_production --no-default-features
 HEGEMON_LEAN_BLOCK_REPLAY_REFINEMENT_VECTORS="$LEAN_BLOCK_REPLAY_REFINEMENT_VECTORS" \
   cargo test -p hegemon-node lean_generated_block_replay_refinement_vectors_match_production --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node announced_block_replay_commitment_mismatch_precedes_payload_validation --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::announced_smzl_replay_state_root_mismatch_precedes_private_spend_metadata_binding --no-default-features
+run_exact_lib_test hegemon-node native::tests::announced_block_proof_authority_precedes_replay_and_payload_validation --no-default-features
 HEGEMON_LEAN_CANDIDATE_ARTIFACT_ADMISSION_VECTORS="$LEAN_CANDIDATE_ARTIFACT_ADMISSION_VECTORS" \
   cargo test -p hegemon-node lean_generated_candidate_artifact_admission_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_CANDIDATE_ARTIFACT_SCALE_WIRE_VECTORS="$LEAN_CANDIDATE_ARTIFACT_SCALE_WIRE_VECTORS" \
   cargo test -p hegemon-node lean_generated_candidate_artifact_scale_wire_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_CANDIDATE_ARTIFACT_COUPLING_ADMISSION_VECTORS="$LEAN_CANDIDATE_ARTIFACT_COUPLING_ADMISSION_VECTORS" \
   cargo test -p hegemon-node lean_generated_candidate_artifact_coupling_admission_vectors_match_production --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node shielded_transfer_rejects_candidate_da_chunk_count_mismatch --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::historical_candidate_binding_checks_encoded_inline_da_chunk_count --no-default-features
+run_exact_lib_test hegemon-node native::tests::announced_empty_block_da_count_rejected_before_publication_and_corrected_body_imports --no-default-features
+run_exact_lib_test hegemon-node native::tests::shielded_transfer_rejects_inactive_candidate_before_da_count_coupling --no-default-features
 HEGEMON_LEAN_CANONICAL_REORG_CHAIN_ADMISSION_VECTORS="$LEAN_CANONICAL_REORG_CHAIN_ADMISSION_VECTORS" \
   cargo test -p hegemon-node lean_generated_canonical_reorg_chain_admission_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_CANONICAL_REORG_PERSISTENCE_ADMISSION_VECTORS="$LEAN_CANONICAL_REORG_PERSISTENCE_ADMISSION_VECTORS" \
@@ -796,7 +801,8 @@ cargo test -p hegemon-node consensus_route_scale_exact_decoders_match_raw_decode
 cargo test -p hegemon-node native_block_meta_bincode_budget --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node native_block_meta_exact_decode_matches_bincode_oracle_on_mutation_corpus --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node block_action_byte_budget --lib --no-default-features -- --nocapture
-cargo test -p block-circuit commitment_block_proof_decode_rejects --lib -- --nocapture
+run_exact_lib_test block-circuit native_commitment::tests::retired_commitment_verifier_rejects_empty_and_populated_wrappers
+run_exact_lib_test block-circuit native_commitment::tests::retired_provers_reject_without_mutating_tree_while_statement_commitment_remains_available
 HEGEMON_LEAN_COINBASE_ACCOUNTING_ADMISSION_VECTORS="$LEAN_COINBASE_ACCOUNTING_ADMISSION_VECTORS" \
   cargo test -p hegemon-node lean_generated_coinbase_accounting_admission_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_COINBASE_ACTION_PAYLOAD_ADMISSION_VECTORS="$LEAN_COINBASE_ACTION_PAYLOAD_ADMISSION_VECTORS" \
@@ -845,7 +851,8 @@ HEGEMON_LEAN_SIDECAR_UPLOAD_ADMISSION_VECTORS="$LEAN_SIDECAR_UPLOAD_ADMISSION_VE
 HEGEMON_LEAN_SIDECAR_UPLOAD_RAW_JSON_PROJECTION_VECTORS="$LEAN_SIDECAR_UPLOAD_RAW_JSON_PROJECTION_VECTORS" \
   cargo test -p hegemon-node lean_generated_sidecar_upload_raw_json_projection_vectors_match_production --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node mixed_batch_atomically --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node submit_sidecar_action_consumes_embedded_staged_proof_atomically --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::inactive_sidecar_submission_preserves_staged_bytes_across_reopen --no-default-features
+run_exact_lib_test hegemon-node native::tests::submit_sidecar_action_rejects_before_consuming_embedded_staged_proof --no-default-features
 HEGEMON_LEAN_STAGED_CIPHERTEXT_RELOAD_VECTORS="$LEAN_STAGED_CIPHERTEXT_RELOAD_VECTORS" \
   cargo test -p hegemon-node lean_generated_staged_ciphertext_reload_vectors_match_production --lib --no-default-features -- --nocapture
 HEGEMON_LEAN_STAGED_PROOF_RELOAD_VECTORS="$LEAN_STAGED_PROOF_RELOAD_VECTORS" \
@@ -989,7 +996,8 @@ HEGEMON_LEAN_SYNC_BLOCK_RANGE_PUBLICATION_ADMISSION_VECTORS="$LEAN_SYNC_BLOCK_RA
 cargo test -p hegemon-node native_sync_response_count_uses_bounded_request_item_gate --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node native_sync_response_range_caps_overwide_response_with_bounded_request_item_facts --lib --no-default-features -- --nocapture
 cargo test -p hegemon-node block_range_rejects --lib --no-default-features -- --nocapture
-cargo test -p hegemon-node materialized_sidecar_observer_projection_ignores_received_time --lib --no-default-features -- --nocapture
+run_exact_lib_test hegemon-node native::tests::sidecar_observer_rejects_timestamped_wires_and_preserves_canonical_projection --no-default-features
+run_exact_lib_test hegemon-node native::tests::materialized_sidecar_observer_projection_is_deterministic_for_one_v3_body --no-default-features
 cargo test -p network --lib pq_connection_info_and_relay_config_do_not_change_wire_or_consensus_payload_projection -- --nocapture
 cargo test -p network oversized_handshake_frame_is_rejected --lib -- --nocapture
 cargo test -p network record_addresses_filters_and_caps_per_peer_entries --lib -- --nocapture

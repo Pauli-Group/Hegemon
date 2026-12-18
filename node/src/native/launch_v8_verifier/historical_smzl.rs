@@ -23,6 +23,17 @@ fn append(h: &mut Sha512, name: &str, bytes: &[u8]) {
 }
 
 fn reconstruct(original: &[u8], active: &[u8]) -> Result<Programs, String> {
+    #[cfg(all(
+        feature = "combined-upgrade-rehearsal",
+        feature = "development-candidate"
+    ))]
+    if hex::encode(sha2::Sha256::digest(original))
+        != "1c243bf3858f4ee22fa4441c7a2ee6d49b16d264147b0f3a2de845e760821719"
+        || hex::encode(sha2::Sha256::digest(active))
+            != "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
+    {
+        return Err("combined rehearsal archived or active lock mismatch".into());
+    }
     // Original order and raw relative labels from private_spend::relation_digest.
     // Reconstructing the active hash, too, detects any drift in this list.
     let mut h = Sha512::new();

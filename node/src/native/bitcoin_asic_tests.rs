@@ -387,6 +387,12 @@ fn combined_asic_test_config(path: &Path) -> NativeConfig {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("testdata/combined-upgrade-rehearsal/manifest.json")
         });
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        hex::encode(Sha256::digest(std::fs::read(&manifest).unwrap())),
+        "fe959df819c6d2dfcb086eba4d509e5a973155bbc08a10ffee60fd3ec03c7b61",
+        "the combined rehearsal requires the archived manifest bytes"
+    );
     let mut config = asic_test_config(path);
     config.network =
         NativeNetworkIdentity::load(&manifest, NativeNetworkProfile::Development).unwrap();
@@ -539,6 +545,7 @@ fn combined_mining_version_boundary_import_restart_reorg_and_fresh_sync() {
             .unwrap();
     assert_eq!(response["accepted"], true);
     let rolled = node.best_meta();
+    assert_combined_issued_rewards(&node, 120);
     assert_eq!(rolled.mining_version, Some(version));
     assert_eq!(
         pow_header_from_meta(&rolled).mining_version().unwrap(),
@@ -619,6 +626,7 @@ fn combined_mining_version_boundary_import_restart_reorg_and_fresh_sync() {
         .unwrap();
     }
     assert_eq!(fresh.best_meta(), fork.best_meta());
+    assert_combined_issued_rewards(&fresh, 120);
 }
 
 #[cfg(feature = "combined-upgrade-rehearsal")]
@@ -786,6 +794,7 @@ fn ntime_rolling_boundary_solved_offsets_clock_rollback_expiry_restart_sync_and_
             .unwrap();
     assert_eq!(response["block_hash"], hex32(&forward_hash));
     let forward = node.best_meta();
+    assert_combined_issued_rewards(&node, 180);
     assert_eq!(forward.timestamp_ms, u64::from(next_ntime + 70) * 1_000);
     with_native_admission_time(next_now, || peer.import_announced_block(forward.clone())).unwrap();
     assert_eq!(peer.best_meta(), forward);
@@ -841,6 +850,7 @@ fn ntime_rolling_boundary_solved_offsets_clock_rollback_expiry_restart_sync_and_
     let fresh_reopened =
         with_native_admission_time(genesis_time, || NativeNode::open(fresh_config)).unwrap();
     assert_eq!(fresh_reopened.best_meta(), forward);
+    assert_combined_issued_rewards(&fresh_reopened, 180);
     assert_eq!(
         fresh_reopened
             .header_by_hash(&backward_hash)
@@ -932,4 +942,104 @@ fn ntime_rolling_boundary_solved_offsets_clock_rollback_expiry_restart_sync_and_
     drop(reopened);
     let restarted = NativeNode::open(config).unwrap();
     assert_eq!(restarted.best_meta(), winner);
+    assert_combined_issued_rewards(&restarted, 180);
+}
+
+#[cfg(all(
+    feature = "combined-upgrade-rehearsal",
+    feature = "development-candidate"
+))]
+#[test]
+fn combined_asic_fixture_binds_original_source_and_rejects_identity_drift() {
+    use launch_v8_verifier::{wire_relation, LaunchStartup};
+    let dir = tempfile::tempdir().unwrap();
+    let config = combined_asic_test_config(dir.path());
+    let network = &config.network;
+    let manifest = network.manifest().unwrap();
+    let source = manifest.development_candidate.as_ref().unwrap();
+    let original = wire_relation(network.chain_id()).unwrap();
+    assert_ne!(
+        original,
+        transaction_circuit::private_spend::relation_digest()
+    );
+    assert_eq!(
+        source
+            .private_spend_source
+            .as_ref()
+            .unwrap()
+            .relation_digest,
+        hex::encode(original)
+    );
+    assert!(source.validate_private_spend_source(None).is_err());
+    let mut genesis = genesis_meta_for_network(config.pow_bits, network)
+        .unwrap()
+        .hash;
+    let startup = LaunchStartup::from_source(network, genesis)
+        .unwrap()
+        .unwrap();
+    assert!(startup.is_development_candidate() && startup.is_private_spend_only());
+    assert!(!startup.has_ongoing_hgn_authority());
+    assert!(startup.active_at(1) && startup.active_at(10_000));
+    assert!(!startup.active_at(0) && !startup.active_at(10_001));
+    genesis[0] ^= 1;
+    assert!(LaunchStartup::from_source(network, genesis).is_err());
+    for which in 0..4 {
+        let mut changed = manifest.clone();
+        let candidate = changed.development_candidate.as_mut().unwrap();
+        match which {
+            0 => changed.genesis_timestamp_ms += 1_000,
+            1 => candidate.max_total_proofs += 1,
+            2 => {
+                candidate
+                    .private_spend_source
+                    .as_mut()
+                    .unwrap()
+                    .transport_identity[0] ^= 1
+            }
+            _ => candidate
+                .private_spend_source
+                .as_mut()
+                .unwrap()
+                .relation_digest
+                .push('0'),
+        }
+        assert!(NativeNetworkIdentity::from_manifest(changed).is_err());
+    }
+}
+
+#[cfg(feature = "combined-upgrade-rehearsal")]
+fn assert_combined_issued_rewards(node: &NativeNode, through: u64) {
+    assert!(matches!(through, 120 | 180));
+    assert_eq!(node.treasury_reward_policy().activation_height(), Some(120));
+    let cases: [(u64, Option<u64>); 6] = [
+        (1, Some(100_000_000)),
+        (119, Some(100_000_000)),
+        (120, None),
+        (178, None),
+        (179, Some(6_000_000_000)),
+        (180, None),
+    ];
+    for (h, funding) in cases {
+        if h > through {
+            continue;
+        }
+        let prev = node.load_canonical_sync_block_at_height(h - 1).unwrap();
+        let block = node.load_canonical_sync_block_at_height(h).unwrap();
+        assert_eq!(block.height, h);
+        assert_eq!(block.parent_hash, prev.hash);
+        let actions = decode_block_actions(&block).unwrap();
+        assert_eq!(actions.len(), 1, "H{h}");
+        let action = &actions[0];
+        assert_eq!(action.action_id, 12);
+        assert!(is_poseidon2_v8_coinbase_action(action));
+        let args: MintPoseidon2V8RewardsArgs =
+            decode_scale_exact(&action.public_args, "combined reward").unwrap();
+        assert_eq!(args.miner_note.opening.value, 400_000_000);
+        assert_eq!(args.funding_note.map(|n| n.opening.value), funding);
+        let delta = 400_000_000u64 + funding.unwrap_or(0);
+        assert_eq!(
+            block.supply_digest.checked_sub(prev.supply_digest),
+            Some(u128::from(delta))
+        );
+    }
 }

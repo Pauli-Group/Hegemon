@@ -159,3 +159,95 @@ fn hashes_to_fields(hashes: &[Commitment]) -> Vec<Goldilocks> {
     }
     fields
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_retired<T>(result: Result<T, BlockError>) {
+        assert!(matches!(
+            result,
+            Err(BlockError::CommitmentProofVerification(reason))
+                if reason == "retired commitment proof backend is not executable"
+        ));
+    }
+
+    #[test]
+    fn retired_commitment_verifier_rejects_empty_and_populated_wrappers() {
+        // Same empty compatibility fields as native block construction. An
+        // absent historical payload is not an executable proof.
+        let zero = [Goldilocks::ZERO; 6];
+        let mut wrapper = CommitmentBlockProof {
+            proof_bytes: Vec::new(),
+            proof_hash: [0; 48],
+            public_inputs: CommitmentBlockPublicInputs {
+                tx_statements_commitment: zero,
+                starting_state_root: zero,
+                ending_state_root: zero,
+                starting_kernel_root: zero,
+                ending_kernel_root: zero,
+                nullifier_root: zero,
+                da_root: zero,
+                tx_count: 0,
+                perm_alpha: Goldilocks::ZERO,
+                perm_beta: Goldilocks::ZERO,
+                nullifiers: Vec::new(),
+                sorted_nullifiers: Vec::new(),
+            },
+        };
+        assert_retired(verify_block_commitment(&wrapper));
+
+        // The removed P3 decoder capped bytes at 64 MiB. Exercise both sides
+        // as test data only. The current verifier must always report retirement.
+        const FORMER_CAP: usize = 64 * 1024 * 1024;
+        wrapper.proof_hash = [1; 48];
+        wrapper.public_inputs.tx_count = 1;
+        wrapper.public_inputs.tx_statements_commitment = [Goldilocks::ONE; 6];
+        wrapper.public_inputs.perm_alpha = Goldilocks::ONE;
+        wrapper.public_inputs.perm_beta = Goldilocks::new(2);
+        wrapper.public_inputs.nullifiers = vec![[Goldilocks::ONE; 6], zero];
+        wrapper.public_inputs.sorted_nullifiers = vec![zero, [Goldilocks::ONE; 6]];
+        wrapper.proof_bytes = vec![0; FORMER_CAP + 1];
+        for len in [FORMER_CAP + 1, FORMER_CAP, 1, 0] {
+            wrapper.proof_bytes.truncate(len);
+            assert_retired(verify_block_commitment(&wrapper));
+        }
+    }
+
+    #[test]
+    fn retired_provers_reject_without_mutating_tree_while_statement_commitment_remains_available() {
+        let prover = CommitmentBlockProver::new();
+        let hash = [1; 48];
+        let commitment = CommitmentBlockProver::commitment_from_statement_hashes(&[hash])
+            .expect("the statement commitment remains available");
+        assert_ne!(
+            commitment,
+            CommitmentBlockProver::commitment_from_statement_hashes(&[[2; 48]])
+                .expect("a second nonempty statement")
+        );
+        assert!(matches!(
+            CommitmentBlockProver::commitment_from_statement_hashes(&[]),
+            Err(BlockError::CommitmentProofEmptyBlock)
+        ));
+
+        let mut tree = CommitmentTree::new(2).expect("valid test depth");
+        tree.append(hash).expect("first leaf");
+        let history = tree.root_history().to_vec();
+        assert_retired(prover.prove_block_commitment(&[]));
+        assert_retired(prover.prove_block_commitment_with_tree(&mut tree, &[], commitment));
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree.root_history(), history.as_slice());
+        assert_retired(prover.prove_from_statement_hashes(&[hash]));
+        assert_retired(prover.prove_from_statement_hashes_with_inputs(
+            &[hash],
+            history[0],
+            history[1],
+            [0; 48],
+            [0; 48],
+            [0; 48],
+            commitment,
+            vec![hash, [0; 48]],
+            vec![[0; 48], hash],
+        ));
+    }
+}

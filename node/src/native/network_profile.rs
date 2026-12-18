@@ -328,9 +328,49 @@ impl DevelopmentAssetsV1 {
     }
 }
 impl DevelopmentCandidateManifest {
-    pub(crate) fn validate_private_spend_source(&self) -> Result<()> {
+    pub(crate) fn validate_private_spend_source(
+        &self,
+        #[cfg(all(
+            test,
+            feature = "combined-upgrade-rehearsal",
+            feature = "development-candidate"
+        ))]
+        manifest: Option<&NativeNetworkManifest>,
+    ) -> Result<()> {
+        // In ordinary builds the expected descriptor is always the current one.
+        // Only the exact, source-pinned Development rehearsal can select the
+        // archived wire program in a combined native unit-test build.
+        #[cfg(all(
+            test,
+            feature = "combined-upgrade-rehearsal",
+            feature = "development-candidate"
+        ))]
+        let expected = || -> Result<DevelopmentPrivateSpendSource> {
+            if let Some(manifest) = manifest {
+                let canonical = serde_json::to_vec(manifest)?;
+                let chain = hash32_with_parts(&[NETWORK_ID_DOMAIN, &canonical]);
+                if chain == consensus_light_client::COMBINED_REHEARSAL_CHAIN_ID {
+                    anyhow::ensure!(
+                        manifest.profile == NativeNetworkProfile::Development
+                            && manifest.development_candidate.as_ref() == Some(self),
+                        "combined rehearsal manifest and source disagree"
+                    );
+                    let digest = super::launch_v8_verifier::wire_relation(chain)
+                        .map_err(anyhow::Error::msg)?;
+                    return Ok(DevelopmentPrivateSpendSource {
+                        relation_digest: hex::encode(digest),
+                        transport_identity:
+                            protocol_shielded_pool::private_spend_transport::IDENTITY,
+                    });
+                }
+            }
+            Ok(DevelopmentPrivateSpendSource::compiled())
+        };
         match (self.private_spend_only, &self.private_spend_source) {
             (false, None) => Ok(()),
+            #[cfg(all(test, feature = "combined-upgrade-rehearsal", feature = "development-candidate"))]
+            (true, Some(source)) if *source == expected()? => Ok(()),
+            #[cfg(not(all(test, feature = "combined-upgrade-rehearsal", feature = "development-candidate")))]
             (true, Some(source)) if *source == DevelopmentPrivateSpendSource::compiled() => Ok(()),
             _ => Err(anyhow!("private-spend-only selection requires its exact compiled source and transport identity; mixed profiles must omit this pin")),
         }?;
@@ -487,7 +527,10 @@ impl NativeNetworkIdentity {
                 #[cfg(feature = "development-candidate")]
                 {
                     let source = manifest.development_candidate.as_ref().unwrap();
-                    source.validate_private_spend_source()?;
+                    source.validate_private_spend_source(
+                        #[cfg(all(test, feature = "combined-upgrade-rehearsal"))]
+                        Some(&manifest),
+                    )?;
                     if let Some(recovery) = &source.recovery {
                         recovery.require_qualified_geometry()?;
                     }
@@ -1431,7 +1474,10 @@ mod action_scope_tests {
             .development_candidate
             .as_ref()
             .unwrap()
-            .validate_private_spend_source()
+            .validate_private_spend_source(
+                #[cfg(feature = "combined-upgrade-rehearsal")]
+                None,
+            )
             .is_err());
         selected.profile = NativeNetworkProfile::Mainnet;
         assert!(NativeNetworkIdentity::from_manifest(selected).is_err());

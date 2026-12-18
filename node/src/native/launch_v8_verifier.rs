@@ -36,6 +36,14 @@ mod historical_smzl;
 /// Framing alone conveys no authority. The full tuple is checked by the
 /// registry at startup and for each action. Never try multiple relations.
 pub(super) fn wire_relation(chain: [u8; 32]) -> Result<[u8; 64], String> {
+    #[cfg(all(
+        test,
+        feature = "combined-upgrade-rehearsal",
+        feature = "development-candidate"
+    ))]
+    if chain == consensus_light_client::COMBINED_REHEARSAL_CHAIN_ID {
+        return historical_smzl::wire_relation();
+    }
     if consensus_light_client::is_provisional_smzl(&chain) {
         #[cfg(test)]
         return historical_smzl::wire_relation();
@@ -242,14 +250,27 @@ impl LaunchStartup {
             .manifest_digest()
             .ok_or("development candidate requires an explicit manifest")?;
         source
-            .validate_private_spend_source()
+            .validate_private_spend_source(
+                #[cfg(all(test, feature = "combined-upgrade-rehearsal"))]
+                network.manifest(),
+            )
             .map_err(|e| e.to_string())?;
+        #[cfg(all(test, feature = "combined-upgrade-rehearsal"))]
+        if network.chain_id() == consensus_light_client::COMBINED_REHEARSAL_CHAIN_ID
+            && hex::encode(actual_genesis_hash)
+                != "699b1ae50930ac9f0c37ba9ad3d88804f6300aef21ac16bca6c9196c52688e82"
+        {
+            return Err("combined rehearsal genesis mismatch".into());
+        }
         let mut startup = Self {
             chain_id: network.chain_id(),
             genesis_hash: actual_genesis_hash,
             manifest_digest,
             rp06_relation: rp06_program_identity_sha512(),
             htlc_relation: smallwood_htlc::relation_digest(),
+            #[cfg(all(test, feature = "combined-upgrade-rehearsal"))]
+            private_spend_relation: wire_relation(network.chain_id())?,
+            #[cfg(not(all(test, feature = "combined-upgrade-rehearsal")))]
             private_spend_relation: private_spend::relation_digest(),
             activation: source.activation_height,
             end: Some(source.deactivation_height_exclusive),

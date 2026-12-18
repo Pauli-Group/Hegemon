@@ -9,6 +9,9 @@ on:
       - 'node/src/native/**'
       - 'protocol/versioning/**'
       - 'scripts/*ntime*'
+      - 'scripts/*v012*'
+      - 'config/mainnet/0.12/**'
+      - 'config/ntime-rolling-candidate-v0115.json'
       - 'scripts/check-core.sh'
       - 'scripts/test_check_qualified_formatting.py'
       - 'scripts/*bitcoin_asic*'
@@ -49,10 +52,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check source preparation and unchanged transaction-proof identity
+      - name: Check v0.12 source and replay frozen v0.11.5 proof and source checks
         run: |
-          python3 -I -B scripts/test_check_ntime_rolling_source.py
-          python3 -I -B scripts/check_ntime_rolling_source.py
+          python3 -I -B scripts/check_v012_release.py source
+          python3 -I -B scripts/check_v012_ntime_source.py
+          python3 -I -B scripts/test_check_v012_ntime_source.py
+          python3 -I -B scripts/test_check_v012_ntime_candidate.py
+          python3 -I -B scripts/check_v012_ntime_inventory.py
+          python3 -I -B scripts/test_check_v012_ntime_inventory.py
+          python3 -I -B scripts/check_v012_ntime_history.py \
+            scripts/test_check_ntime_rolling_source.py scripts/check_ntime_rolling_source.py \
+            scripts/test_check_ntime_rolling_candidate.py
       - name: Verify v0.11.5 proof execution source and attribution
         shell: bash
         run: python3 -I -B scripts/test_check_v0115_current_binary_proofs.py
