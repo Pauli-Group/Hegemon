@@ -589,3 +589,58 @@ async fn v012_paid_replay_seeded_readiness_and_checkpoint_controls() {
     assert!(err.to_string().contains("not verified in this process"));
     eprintln!("verified equal compact H126, rejected corrupt and missing H125 with genuine disk checkpoint");
 }
+
+// Read-only replay of the existing actions. Never reconstruct or submit them.
+#[test]
+#[ignore = "requires the public H126 store and pinned action bytes"]
+fn v012_read_paid_history_without_submission() {
+    let public = fixture_dir("V012_PUBLIC_ACTIONS");
+    let spends = [
+        pinned(
+            &public.join("sender.action"),
+            "23fc9faacfb6b62df079ceb18bb57783ca3c75a82f901145d33dd8fc94214ad9",
+        ),
+        pinned(
+            &public.join("treasury.action"),
+            "50b9f97d0dc7a3f4d8fc08d4cfaf726accff8d5e9e3e726f85214466208a0867",
+        ),
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = paid_config(tmp.path());
+    cfg.rpc_methods = "unsafe".into();
+    assert!(cfg.rpc_addr.ip().is_loopback());
+    copy_public_chain(&cfg.db_path);
+    let source = NativeNode::open(cfg).unwrap();
+    let tip = source.best_meta();
+    assert_eq!(hex32(&tip.hash), OLD_TIP);
+    check_tip(&source, &tip, &spends);
+    let fresh = tempfile::tempdir().unwrap();
+    let receiver = NativeNode::open(paid_config(fresh.path())).unwrap();
+    import_prefix(&source, &receiver, 126);
+    check_tip(&receiver, &receiver.best_meta(), &spends);
+    assert!(v8_store(&receiver)
+        .exact_rows_equal(&v8_store(&source))
+        .unwrap());
+    for raw in &spends {
+        let action = decode_pending_action_v3_exact(raw, "public history").unwrap();
+        assert_eq!(action.action_id, 15);
+        let hash = hex48(action.tx_hash.as_bytes());
+        let read = dispatch_rpc_method(&source, "hegemon_pendingActionChunk", json!([hash, 0, 64]))
+            .unwrap();
+        assert!(read.is_null());
+        let args = action.public_args;
+        native_proof_binding::preflight_private_spend_args(&args).unwrap();
+        let mut mixed = args.clone();
+        mixed[24..72].copy_from_slice(&transaction_circuit::private_spend::relation_digest()[..48]);
+        assert!(native_proof_binding::preflight_private_spend_args(&mixed).is_err());
+        let mut foreign = args.clone();
+        foreign[72..104].copy_from_slice(&consensus_light_client::SMZL_CHAIN_ID);
+        assert!(native_proof_binding::preflight_private_spend_args(&foreign).is_err());
+        eprintln!(
+            "confirmed action {hash} sha256={} bytes={}",
+            hex::encode(Sha256::digest(raw)),
+            raw.len()
+        );
+    }
+    eprintln!("verified H126 {OLD_TIP}, 2 proofs, exact V8 rows, H60/H120 payouts and mixed-profile rejection");
+}

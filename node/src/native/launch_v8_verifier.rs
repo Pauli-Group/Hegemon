@@ -31,7 +31,6 @@ use transaction_circuit::{
 use transaction_core::hashing_pq::ciphertext_hash_bytes;
 
 #[cfg(test)]
-#[path = "historical_smzl.rs"]
 mod historical_smzl;
 
 /// Framing alone conveys no authority. The full tuple is checked by the

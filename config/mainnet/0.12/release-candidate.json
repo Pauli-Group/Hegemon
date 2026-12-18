@@ -20,7 +20,7 @@
     "Makefile": "64f7ae218ccc2a9d582ec406072798c05f9b162f0e383442594c62eacb050393",
     "config/dependency-audit-waivers.json": "153e5a9eb8dbd2315fbb4eb13a4e99773f7a19e0c2fd607d8a15223e82a909fb",
     "config/mainnet/0.12/smzl-PROVISIONAL.pins.json": "e3c55cccfc7f55d84739eb32d5b41ea7b7aa06d1de194e88a3b03c74d12a27f6",
-    "config/mainnet/0.12/smzl-build-inputs.sha256": "72557f958a9373cd061045733f6198b7677446e6aa6c987ed69159789ef2f3ad",
+    "config/mainnet/0.12/smzl-build-inputs.sha256": "65c46ca9416a7e2c188ce521ed3da64b37f459a5db1b859cc387314b9ab42820",
     "config/mainnet/0.12/smzl.json": "e5981d97b0e1cbde0bdf399e68f36b0fc6ea7bcf94ba069ea95d13f5a445e788",
     "config/mainnet/0.12/smzl.pins.json": "0761df1b7ec0c59924431ddd35f5898f8d5461b75d0f6a75185435f8a0f904e8",
     "config/release-launcher-policy.json": "111895a388c334c69c03f55b93ee96a9d6a271d3a759a9c59af25ca99a7fd859",

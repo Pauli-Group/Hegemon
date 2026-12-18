@@ -2423,6 +2423,7 @@ impl NativeNode {
     pub fn open(config: NativeConfig) -> Result<Arc<Self>> {
         let chain = config.chain_id();
         if chain == consensus_light_client::PREMAINNET_CHAIN_ID
+            || consensus_light_client::is_provisional_smzl(&chain)
             || consensus_light_client::is_fresh_mainnet_launch(&chain)
         {
             let genesis = genesis_meta_for_network(config.pow_bits, &config.network)?;

@@ -6,8 +6,8 @@ use sha2::{Digest, Sha512};
 use transaction_circuit::private_spend;
 
 const ORIGINAL_LOCK: &[u8] =
-    include_bytes!("../../../scripts/tests/fixtures/expired-release-scope/Cargo.lock.txt");
-const ACTIVE_LOCK: &[u8] = include_bytes!("../../../Cargo.lock");
+    include_bytes!("../../../../scripts/tests/fixtures/expired-release-scope/Cargo.lock.txt");
+const ACTIVE_LOCK: &[u8] = include_bytes!("../../../../Cargo.lock");
 
 #[derive(Clone, Copy)]
 struct Programs {
@@ -30,7 +30,7 @@ fn reconstruct(original: &[u8], active: &[u8]) -> Result<Programs, String> {
     h.update(private_spend::RELATION_ID.as_bytes());
     macro_rules! shared {
         ($($name:literal),+ $(,)?) => {
-            $(append(&mut h, $name, include_bytes!(concat!("../../../circuits/transaction/src/", $name)));)+
+            $(append(&mut h, $name, include_bytes!(concat!("../../../../circuits/transaction/src/", $name)));)+
         };
     }
     shared!(
