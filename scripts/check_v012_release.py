@@ -22,7 +22,7 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "fc4251c2f0f3b77176f31aa33172fb37b26446d0f08925c4dbccde87237b73d9"
+CONTRACT_SHA256 = "f921cbc7238470c31289e4a0a88d671df8f90daa951911644cc0c72352172cd6"
 FIXTURE = "release-evidence/v0.12-smzl-8773b738/manifest.json"
 LOCK = "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
 RELATION = "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411"
@@ -137,6 +137,7 @@ def source():
             == sha("Au nom de la liberté".encode())
             and network["genesis_timestamp_ms"] == 1797606000000
             and network["pow_bits"] == 0x1903130f, "release genesis or treasury differs")
+    load_module("v012_authorization").proposal(ROOT, pins)
     product = (ROOT / "protocol/versioning/src/lib.rs").read_text()
     require(re.findall(r'^pub const RELEASE_VERSION: &str = "([^"]+)";$', product, re.M)
             == [VERSION], "wrong release label")
@@ -342,35 +343,84 @@ def authorize(args):
         path = Path(artifact).absolute()
         require(path in (ROOT / BUILD_MANIFEST, ROOT / "target/x86_64-apple-darwin/release" / path.name)
                 and path.name == "hegemon-release-artifacts.json", "wrong release artifact path")
-        raw = package.build.parse(package.build.read(path))
+        manifest_bytes = package.build.read(path)
+        original = sha(manifest_bytes)
+        raw = package.build.parse(manifest_bytes)
+        gate = load_module("v012_authorization")
+        gate.exact(raw, ("schema_version", "artifacts", "target_triple", "cargo_lock_sha256",
+                         "source_head", "source_tree_sha256", "source_index_tree"), "release manifest")
         expected = [":".join((p, b, (path.parent.relative_to(ROOT) / Path(f).name).as_posix()))
                     for p, b, f in package.build.products(raw["target_triple"])]
         verified = package.stock.verify_manifest(ROOT, path, expected)
-        require(verified == raw and verified["source_head"] == result["source_head"]
+        require(original == digest(path) and verified == raw and verified["source_head"] == result["source_head"]
                 and verified["source_tree_sha256"] == result["source_tree_sha256"],
                 "artifact not tied to this source")
     # Compare actual source-owned authority with the proposed tuple. Historical
     # approvals cannot be promoted even when a field or platform happens to match.
-    registry = json.loads((ROOT / "scripts/private_spend_launch_authorized_registry.json").read_bytes())
-    identity = registry["release"]["identity"]
-    mismatch = [k for k in ("chain_id", "genesis_hash", "manifest_digest", "relation_digest")
-                if not result.get("pins") or identity.get(k) != result["pins"][k]]
-    if identity.get("network_profile") != "mainnet":
-        mismatch.append("network_profile")
-    # An exact routing record is necessary but cannot substitute for G1-G7 and
-    # the actual manifest-bound platform lifecycle and independent review.
-    require(INDEPENDENT_APPROVAL_SHA256 is None,
-            "repinning requires independent launch validation")
-    denial = (f"v0.12 SMZL {phase} authorization denied. "
-              "Independent production approval absent. ")
-    require(not mismatch, denial + "Source registry mismatch in " + ", ".join(mismatch))
-    raise ValueError(denial + "Reviewed SMZL source and lifecycle verifier required.")
+        platforms = {info[0]: key for key, info in package.previous.base.PLATFORMS.items()}
+        for item in verified["artifacts"]:
+            body = (ROOT / item["path"]).read_bytes()
+            require(sha(body) == item["sha256"], "binary changed during architecture check")
+            package.previous.base.native(body, platforms[raw["target_triple"]])
+    gate = load_module("v012_authorization")
+    if INDEPENDENT_APPROVAL_SHA256 is None:
+        old = gate.parse((ROOT / gate.HISTORICAL).read_bytes())["release"]["identity"]
+        current = result.get("pins", {})
+        mismatch = [k for k in ("chain_id", "genesis_hash", "manifest_digest", "relation_digest")
+                    if old.get(k) != current.get(k)]
+        if old.get("network_profile") != "mainnet":
+            mismatch.append("network_profile")
+        detail = (" Historical authority only. Source registry mismatch in " + ", ".join(mismatch)
+                  if mismatch else "")
+        raise ValueError(f"v0.12 SMZL {phase} authorization denied. "
+                         "Independent production approval absent." + detail)
+    # A pin alone cannot approve the product. Re-run source, history and
+    # lifecycle validation against the complete source-owned decision graph.
+    policy = load_module("check_private_spend_launch_authorization")
+    before = original if artifact is not None else None
+    receipt = gate.verify(ROOT, result, policy, INDEPENDENT_APPROVAL_SHA256,
+                          verified if artifact is not None else None, before)
+    load_module("check_v012_scope").verify_source(ROOT)
+    require(result == source(), "source changed during authorization")
+    if artifact is not None:
+        require(verified == package.stock.verify_manifest(ROOT, path, expected)
+                and before == digest(path), "native artifacts changed during authorization")
+    return receipt
+
+
+def checked_profile(authorization):
+    require(authorization.get("schema") == "hegemon.smzl.authorization.v1"
+            and authorization.get("artifact_authorized") is True
+            and authorization.get("source_authorized") is True,
+            "reviewed production receipt verifier requires final authorization")
+    return dict(passed=True, mode="executed-smzl-release",
+                authorization_scope="v0.12-smzl-reviewed-source-and-native-lifecycle",
+                production_authority=False, private_spend_launch_authority=True,
+                public_cutover_authorized=False, receipt=authorization)
 
 
 def main(argv):
     if argv[:1] == ["authorize"]:
-        authorize(argv[1:])
-        raise RuntimeError("production authorization unavailable")
+        print(json.dumps(authorize(argv[1:]), sort_keys=True))
+        return
+    if argv[:1] == ["verify-profile"]:
+        require(len(argv) == 2, "one native manifest required")
+        gate = load_module("v012_authorization")
+        content = sys.stdin.buffer.read(65537)
+        require(len(content) <= 65536, "oversized profile")
+        received = gate.parse(content)
+        expected = checked_profile(authorize(["--require-authorized", "--artifact-manifest", argv[1]]))
+        require(gate.encode(received) == gate.encode(expected), "private profile does not match evidence")
+        print(json.dumps(expected, sort_keys=True))
+        return
+    if argv == ["review-inputs"]:
+        info = source()
+        subject, _ = load_module("v012_authorization").material(
+            ROOT, info, load_module("check_private_spend_launch_authorization"))
+        scope = load_module("check_v012_scope").snapshot(ROOT)
+        require(info == source(), "source changed during measurement")
+        print(json.dumps(dict(subject=subject, scope=scope, production_authorized=False), sort_keys=True))
+        return
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="stage", required=True)
     commands.add_parser("source", allow_abbrev=False)
@@ -385,5 +435,5 @@ def main(argv):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError) as exc:
         sys.exit(f"SMZL release check failed. {exc}")

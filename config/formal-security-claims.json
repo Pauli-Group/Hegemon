@@ -23,8 +23,8 @@
       "command": "cargo test --quiet --manifest-path scripts/hegemon_formal_core/Cargo.toml governance_",
       "status": "passed",
       "exit_code": 0,
-      "executed_at": "2026-11-14T16:16:26Z",
-      "policy_inputs_blake3": "17f4f6ad824329e00f9f91d041b2f2a6ba0576c34aac22f13521f67dfed68f2d",
+      "executed_at": "2026-12-18T06:49:44Z",
+      "policy_inputs_blake3": "d7df793d78827981db4a4ad18b5e949acdc8f3a071614f73a0492311495d6ce7",
       "report": {
         "passed": true,
         "test_filter": "governance_",

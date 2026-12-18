@@ -1,0 +1,32 @@
+{
+  "schema": "hegemon.smzl.review-subject.v1",
+  "network_profile": "mainnet",
+  "predecessor_sha256": "c37455302ad34f631df1938b0ee7980af8bb8a57930ba38c05a6fe86941c145f",
+  "identity": {
+    "schema": "hegemon.smzl-pins.v1",
+    "mode": "release",
+    "network": "mainnet",
+    "proof": "SMZL",
+    "version": "0.12.0",
+    "manifest_sha256": "e5981d97b0e1cbde0bdf399e68f36b0fc6ea7bcf94ba069ea95d13f5a445e788",
+    "chain_id": "6ff3d5d269d67175f7572bda1ee0e12bd3c3e2859f6a57a8f6688e52f9a8f11c",
+    "genesis_hash": "25650fe1ceeb2ce946fbab2d3a3b5d7f0c624f4d9832879fdae2e60d8f6202b3",
+    "manifest_digest": "0e8fa5bcb81df5a4479e9b7004d2ee4eec5bc96c33a65436c30a28a52f48476c84315a64770e934af82f9cd9be006b99679a5e016ead8ac3227b946f0d221823",
+    "funding_sha256": "9976d32422c470f04b19ec66bf1ccc7ece0a640314ac48fd66c349d5dbcb0ce0",
+    "relation_digest": "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411",
+    "genesis_message_sha256": "6e0e9a10bf240fcaced1a58c33d7a00a8a5a72ee36de4dc88bc88372e772730a"
+  },
+  "review_path": "release-evidence/v0.12-production/review.json",
+  "targets": [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu"
+  ],
+  "products": [
+    "hegemon-node",
+    "wallet",
+    "walletd",
+    "private-spend"
+  ]
+}

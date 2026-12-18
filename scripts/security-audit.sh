@@ -352,7 +352,7 @@ fi
 echo "=== Step 3: Native Binary Symbol Scan ==="
 echo ""
 
-# The v0.12 private profile has no reviewed positive receipt consumer yet.
+# v0.12 requires the independently pinned source and native lifecycle decision.
 # Keep the historical paths separate, including their diagnostic mode.
 release_crypto_profile() {
     local legacy_output private_output
@@ -363,11 +363,22 @@ release_crypto_profile() {
             printf '%s\n' "v0.12 release audit requires production authorization" >&2
             return 1
         fi
-        if python3 -I -B "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" \
-            --manifest "$BINARY_MANIFEST" --require-executed --private-spend-launch >/dev/null; then
-            printf '%s\n' "v0.12 production receipt consumption requires independent review" >&2
+        if ! private_output=$(python3 -I -B "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" \
+            --manifest "$BINARY_MANIFEST" --require-executed --private-spend-launch); then
+            return 1
         fi
-        return 1
+        if [ -z "$private_output" ] || [ "$(type -t python3)" != file ]; then
+            printf '%s\n' "v0.12 requires independent review and a verified receipt" >&2
+            return 1
+        fi
+        local rechecked
+        if ! rechecked=$(python3 -I -B "$PROJECT_ROOT/scripts/check_v012_release.py" \
+            verify-profile "$BINARY_MANIFEST" <<< "$private_output") || [ "$private_output" != "$rechecked" ]; then
+            printf '%s\n' "v0.12 independent review or profile mismatch" >&2
+            return 1
+        fi
+        printf '%s\n' "$rechecked"
+        return 0
     fi
     if legacy_output=$(python3 "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" "${PROFILE_ARGS[@]}" 2>&1); then
         printf '%s\n' "$legacy_output"
@@ -409,6 +420,15 @@ if p.get("passed") is not True:
     raise SystemExit("release profile did not pass")
 if p.get("production_authority") is True and p.get("mode") == "executed":
     print("legacy")
+elif (p.get("mode") == "executed-smzl-release"
+      and p.get("authorization_scope") == "v0.12-smzl-reviewed-source-and-native-lifecycle"
+      and p.get("production_authority") is False and p.get("public_cutover_authorized") is False
+      and p.get("private_spend_launch_authority") is True
+      and p.get("receipt", {}).get("schema") == "hegemon.smzl.authorization.v1"
+      and p["receipt"].get("artifact_authorized") is True
+      and p["receipt"].get("source_authorized") is True
+      and p["receipt"].get("public_cutover_authorized") is False):
+    print("private")
 elif (p.get("production_authority") is False and p.get("private_spend_launch_authority") is True
       and p.get("mode") == "executed-private-spend-launch"
       and p.get("authorization_scope") == "source-owned-current86-private-spend-launch"):

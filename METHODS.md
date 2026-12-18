@@ -573,6 +573,8 @@ forks with a new reader process, without a cache priming helper. Keep failed
 startup, missing checkpoint and altered body controls. Requalify every
 identity-dependent result after changing initial difficulty.
 
+Use `python3 -I -B scripts/check_v012_release.py review-inputs` to measure the clean checkout for independent review. The historical registry is retained as predecessor evidence. The SMZL registry identifies the subject only. The production commands require an independently pinned decision and exact native results. See [the verification procedure](docs/releases/SMZL_REVIEW.md).
+
 The selected source tuple is the circuit-12, 86-word PrivateSpend SMZL/q38
 pre-mainnet identity in [the v0.11 successor configuration](config/v011-release-successor.json).
 Current exact-source/backend checks and isolated height-zero startup do not

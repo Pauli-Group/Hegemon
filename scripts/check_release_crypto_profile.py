@@ -449,6 +449,8 @@ def sha256_file(file: Path) -> str:
 
 
 V012_CONTROLS = (
+    "scripts/v012_authorization.py", "config/mainnet/0.12/production-registry.json",
+    "scripts/check_v012_scope.py", "scripts/check_v012_inherited.py",
     "scripts/check_release_crypto_profile.py", "scripts/security-audit.sh",
     "scripts/check_private_spend_launch_authorization.py", "scripts/check_v012_release.py",
     "scripts/release_artifact_manifest.py", "protocol/versioning/src/lib.rs",
@@ -779,9 +781,25 @@ def private_launch_profile(root: Path, manifest_path: Path) -> dict:
         if completed.returncode or completed.stderr:
             fail("v0.12 private launch authorization failed: "
                  + (completed.stderr.strip() or str(completed.returncode)))
-        # No independently reviewed v0.12 receipt schema or trust root is installed.
-        fail("v0.12 requires independent review of the exact source, artifacts and lifecycle "
-             "and a reviewed production receipt verifier")
+        # Do not trust the child's exit status, exported booleans or legacy scope.
+        # Reconstruct the only allowed result against this checkout and manifest.
+        try:
+            value = json.loads(completed.stdout)
+            if not isinstance(value, dict) or value.get("schema") != "hegemon.smzl.authorization.v1":
+                fail("v0.12 requires a reviewed production receipt verifier and exact receipt")
+            import types
+            checker = types.ModuleType("_smzl_release")
+            checker.__file__ = str(root / "scripts/check_v012_release.py")
+            exec(compile(Path(checker.__file__).read_bytes(), checker.__file__, "exec"), checker.__dict__)
+            expected = checker.authorize(["--require-authorized", "--artifact-manifest", command[-1]])
+            gate = checker.load_module("v012_authorization")
+            if (gate.encode(gate.parse(completed.stdout.encode())) != gate.encode(expected)
+                    or expected["artifact_manifest_sha256"] != manifest_digest
+                    or private_launch_snapshot(root, manifest_path) != before):
+                fail("v0.12 authorization receipt or native products changed")
+            return checker.checked_profile(expected)
+        except (ValueError, TypeError, KeyError, OSError, AttributeError, NameError, RuntimeError) as exc:
+            fail("v0.12 reviewed production receipt verifier rejected evidence: " + str(exc))
     ntime_selected = (root / NTIME_CONFIG).is_file()
     if ntime_selected:
         ntime_helper(root)
