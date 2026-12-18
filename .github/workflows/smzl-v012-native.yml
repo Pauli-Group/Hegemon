@@ -1,0 +1,122 @@
+name: Native SMZL v0.12.0 builds
+
+on:
+  push:
+    branches: [codex/v012-native-539c6c30]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-x86_64
+            runner: macos-15-intel
+            triple: x86_64-apple-darwin
+            products: target/x86_64-apple-darwin/release
+          - label: windows-x86_64
+            runner: windows-2025
+            triple: x86_64-pc-windows-msvc
+            products: target/release
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: 539c6c30def0f287e53eba093bc313dddbd3da48
+      SOURCE_TREE: ee1e20aae9884f8a1b48c0c16cfffe5beeae1f9d
+      PLATFORM: ${{ matrix.label }}
+      NATIVE_TRIPLE: ${{ matrix.triple }}
+      PRODUCTS: ${{ matrix.products }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+      RUSTUP_TOOLCHAIN: '1.91.1'
+      RUSTUP_AUTO_INSTALL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+      HEGEMON_SEEDS: ''
+      HEGEMON_MINE: '0'
+      HEGEMON_BOOTSTRAP_AUTHORING: '0'
+    steps:
+      - name: Check out only the immutable v0.12.0 source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 539c6c30def0f287e53eba093bc313dddbd3da48
+          persist-credentials: false
+      - name: Verify source, native host and locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          echo "Driver $GITHUB_SHA, build source $SOURCE_SHA, platform $PLATFORM"
+          python3 -I -B - <<'PY'
+          import hashlib, pathlib, platform, sys
+          assert platform.machine().lower() in ('x86_64', 'amd64')
+          assert sys.version_info >= (3, 10)
+          assert hashlib.sha256(pathlib.Path('Cargo.lock').read_bytes()).hexdigest() == '8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d'
+          PY
+          rustup toolchain install 1.91.1 --profile minimal --no-self-update
+          rustc -vV
+          test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "$NATIVE_TRIPLE"
+          test "$(rustc -vV | sed -n 's/^release: //p' | tr -d '\r')" = 1.91.1
+          cargo fetch --locked --target "$NATIVE_TRIPLE"
+          test -z "$(git status --porcelain)"
+      - name: Build four locked binaries and check versions and network selection
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export PATH="/c/Program Files/Git/bin:$PATH"
+          fi
+          python3 -I -B scripts/build_smzl_candidate.py --mode release --pins config/mainnet/0.12/smzl.pins.json --network-manifest config/mainnet/0.12/smzl.json
+          test -z "$(git status --porcelain)"
+      - name: Verify and package the exact release bytes
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys
+          base = pathlib.Path(os.environ['PRODUCTS'])
+          manifest = base / 'hegemon-release-artifacts.json'
+          m = json.loads(manifest.read_bytes())
+          assert (m['source_head'], m['source_index_tree'], m['target_triple']) == (os.environ['SOURCE_SHA'], os.environ['SOURCE_TREE'], os.environ['NATIVE_TRIPLE'])
+          assert m['source_tree_sha256'] == '6e207be51142c570a6f6e95c235d131ee8ad2aa2c4ab039107ed75a1558492b1'
+          label = os.environ['PLATFORM']
+          suffix = '.exe' if os.name == 'nt' else ''
+          argv = [sys.executable, '-B', 'scripts/release_artifact_manifest.py', 'package', '--manifest', manifest.as_posix(), '--output-dir', 'target/distribution', '--asset-manifest-name', 'hegemon-release-assets-'+label+'.json']
+          for package, name in [('hegemon-node','hegemon-node'), ('wallet','wallet'), ('walletd','walletd'), ('wallet','private-spend')]:
+              path = (base / (name + suffix)).as_posix()
+              argv += ['--expect', f'{package}:{name}:{path}', '--asset', f'{package}:{name}:{name}-{label}{suffix}']
+          subprocess.run(argv, check=True)
+          PY
+          python3 -I -B scripts/package_v012_candidate.py create --output-dir target/v012-package
+      - name: Test the packaged launcher, isolated genesis and retained SMZL proofs
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check_v012_release.py qualify --package-dir target/v012-package --output-dir target/v012-qualification
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Retain build evidence and checksummed products for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: smzl-539c6c30-${{ matrix.label }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            target/distribution/
+            ${{ matrix.products }}/hegemon-release-artifacts.json
+            ${{ matrix.products }}/smzl-candidate.json
+            target/v012-qualification/qualification.json
+            target/v012-qualification/ordinary.json
+            target/v012-qualification/launcher.json
+            target/v012-qualification/backend/receipt.json
