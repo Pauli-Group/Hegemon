@@ -67,23 +67,39 @@ jobs:
           CARGO_NET_OFFLINE: 'true'
         run: |
           set -euo pipefail
-          # Windows CreateProcess searches its current directory before System32.
-          # Start the unmodified Python builder from Git's bin directory to select
-          # Git Bash instead of the WSL launcher. The build itself runs at ROOT.
-          source_dir="$(pwd -W)"
-          git_bin="/c/Program Files/Git/bin"
-          test -x "$git_bin/bash.exe"
-          (
-            cd "$git_bin"
-            export PATH="$git_bin:$PATH"
-            python3 -I -B - "$source_dir" <<'PY'
-          import subprocess, sys
-          version = subprocess.check_output(["bash", "--version"], cwd=sys.argv[1])
-          assert version.startswith(b"GNU bash")
-          print(version.splitlines()[0].decode())
+          # Resolve Git's native Bash before Windows' WSL shim. The builder
+          # passes only PATH, INCLUDE, LIB and other approved environment keys.
+          python3 -I -B - <<'PY'
+          import os, pathlib, subprocess, sys
+          path = pathlib.Path
+          root = path.cwd()
+          vswhere = path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+          vs = subprocess.check_output([str(vswhere), '-latest', '-products', '*', '-requires',
+               'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], text=True).strip()
+          assert vs
+          vcvars = path(vs) / 'VC/Auxiliary/Build/vcvars64.bat'
+          assert vcvars.is_file()
+          raw = subprocess.check_output('cmd.exe /d /s /c ""' + str(vcvars) + '" >nul && set"', text=True, errors='replace')
+          env = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line and not line.startswith('='))
+          env = {k.upper(): v for k, v in env.items()}
+          for key in ('INCLUDE', 'LIB', 'PATH'):
+              assert env.get(key)
+              os.environ[key] = env[key]
+          git = path(os.environ['ProgramFiles']) / 'Git'
+          shell = git / 'usr/bin'
+          assert (shell / 'bash.exe').is_file()
+          os.environ['PATH'] += os.pathsep + str(git/'mingw64/bin') + os.pathsep + str(shell)
+          os.chdir(shell)
+          version = subprocess.check_output(['bash', '--version'], cwd=root)
+          assert version.startswith(b'GNU bash')
+          linker = subprocess.check_output(['bash', '-c', 'cygpath -aw "$(command -v link.exe)"'], cwd=root, text=True).strip()
+          print('Native linker', linker, flush=True)
+          assert path(linker).is_relative_to(path(vs)) and path(linker).name.lower()=='link.exe'
+          cmd = [sys.executable, '-I', '-B', str(root/'scripts/build_smzl_candidate.py'), '--mode', 'release',
+                 '--pins', str(root/'config/mainnet/0.12/smzl.pins.json'),
+                 '--network-manifest', str(root/'config/mainnet/0.12/smzl.json')]
+          subprocess.run(cmd, check=True)
           PY
-            python3 -I -B "$source_dir/scripts/build_smzl_candidate.py" --mode release --pins "$source_dir/config/mainnet/0.12/smzl.pins.json" --network-manifest "$source_dir/config/mainnet/0.12/smzl.json"
-          )
           test -z "$(git status --porcelain)"
       - name: Verify and package the exact release bytes
         env:
