@@ -367,7 +367,7 @@ impl Poseidon2V8ExactLeafVerifier for NativeExactLeafVerifier {
     }
 }
 
-/// Syntax preflight pins the compiled relation while borrowing the advertised
+/// Syntax preflight pins one wire relation while borrowing the advertised
 /// chain solely for framing. This does not authenticate that chain: contextual
 /// decoding under LaunchStartup checks the actual immutable network later.
 pub(crate) fn preflight_private_spend_args(bytes: &[u8]) -> Result<(), String> {
@@ -377,7 +377,7 @@ pub(crate) fn preflight_private_spend_args(bytes: &[u8]) -> Result<(), String> {
         .ok_or("private spend preamble is truncated")?
         .try_into()
         .map_err(|_| "private spend chain width")?;
-    let relation = transaction_circuit::private_spend::relation_digest();
+    let relation = super::launch_v8_verifier::wire_relation(chain)?;
     let expected = ExpectedContext::new(chain, relation[..48].try_into().expect("digest prefix"))
         .map_err(|e| e.to_string())?;
     let decoded =

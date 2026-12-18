@@ -738,7 +738,24 @@ fn dispatch_rpc_method_admitted(
             }))
         }
         "hegemon_consensusStatus" => Ok(node.consensus_status()),
-        "hegemon_privateSpendParameters" => super::service::private_spend_parameters(),
+        "hegemon_privateSpendParameters" => {
+            #[cfg(test)]
+            if consensus_light_client::is_provisional_smzl(&node.config.chain_id()) {
+                let genesis = node.load_canonical_block_at_height_unverified(0)?.hash;
+                super::launch_v8_verifier::LaunchStartup::require_smzl_source(
+                    &node.config.network,
+                    genesis,
+                )
+                .map_err(|e| anyhow!(e))?;
+                let relation = super::launch_v8_verifier::wire_relation(node.config.chain_id())
+                    .map_err(|e| anyhow!(e))?;
+                let mut parameters = super::service::private_spend_parameters()?;
+                parameters["verifier_relation_digest"] = parameters["relation_digest"].clone();
+                parameters["relation_digest"] = json!(hex::encode(relation));
+                return Ok(parameters);
+            }
+            super::service::private_spend_parameters()
+        }
         "hegemon_assetSnapshot" => {
             let values = params
                 .as_array()
@@ -1175,7 +1192,7 @@ fn pending_action_observation_capability(
         node.config.chain_id(),
         genesis_hash,
         manifest_digest,
-        transaction_circuit::private_spend::relation_digest(),
+        super::launch_v8_verifier::wire_relation(node.config.chain_id()).map_err(|e| anyhow!(e))?,
     )
     .ok_or_else(|| {
         anyhow!("pending action observation lacks exact source-owned PrivateSpend authority")
@@ -1265,7 +1282,8 @@ fn pending_action_chunk(node: &NativeNode, params: Value) -> Result<Value> {
             "pending action is not a current PrivateSpend action"
         ));
     }
-    let relation = transaction_circuit::private_spend::relation_digest();
+    let relation =
+        super::launch_v8_verifier::wire_relation(node.config.chain_id()).map_err(|e| anyhow!(e))?;
     let context = protocol_shielded_pool::private_spend_transport::ExpectedContext::new(
         node.config.chain_id(),
         relation[..48].try_into().expect("digest prefix"),

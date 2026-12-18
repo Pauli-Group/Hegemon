@@ -151,6 +151,8 @@ policy and genuine unchanged-carrier lifecycle checks.
 
 The [v0.12 SMZL identity](docs/releases/V0.12.md) binds the release target, timestamp, public treasury and proof route. H0 is the immutable ASERT anchor and the combined rules apply at H1. Ordinary launch requires explicit mainnet selection, the registered manifest and a listener. Omission keeps Legacy. The CPU identity is restricted to the historical test graph. The isolated launcher checks supplied pins before startup. Production and publication approval are separate and remain closed.
 
+For a known SMZL network, require the exact H1 mint and spend routes before opening any node store. An incompatible historical source must fail at startup. In CPU tests only, verify the original and current source digests against the same 40 program files and each respective lock. Use the original wire context and registry for the CPU chain and the current implementation to verify proofs. This test path grants no production authority.
+
 On fresh-chain restart, reconstruct up to 512 recent post-states from the
 canonical bodies. Stage them privately until forward V8 replay, exact state
 and index checks, pending validation, ASERT reconstruction and checkpoint

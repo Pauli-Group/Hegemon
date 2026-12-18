@@ -30,6 +30,22 @@ use transaction_circuit::{
 };
 use transaction_core::hashing_pq::ciphertext_hash_bytes;
 
+#[cfg(test)]
+#[path = "historical_smzl.rs"]
+mod historical_smzl;
+
+/// Framing alone conveys no authority. The full tuple is checked by the
+/// registry at startup and for each action. Never try multiple relations.
+pub(super) fn wire_relation(chain: [u8; 32]) -> Result<[u8; 64], String> {
+    if consensus_light_client::is_provisional_smzl(&chain) {
+        #[cfg(test)]
+        return historical_smzl::wire_relation();
+        #[cfg(not(test))]
+        return Err("CPU rehearsal identity is not enabled".into());
+    }
+    Ok(private_spend::relation_digest())
+}
+
 /// Startup data derives from the exact validated network and source registry.
 /// No caller interval, historical capability, or manifest enables this value.
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +88,29 @@ impl LaunchStartup {
         };
         Self::from_source_identity(network.chain_id(), actual_genesis_hash, manifest_digest)
     }
+    /// Never open an unsupported known SMZL store or silently forfeit its mint.
+    /// This is an early check only. Canonical replay still checks the stored H0.
+    pub(crate) fn require_smzl_source(
+        network: &NativeNetworkIdentity,
+        genesis: [u8; 32],
+    ) -> Result<(), String> {
+        let source = Self::from_source(network, genesis)?
+            .filter(|s| s.has_ongoing_hgn_authority() && s.activation_height() == 1)
+            .ok_or("no compatible SMZL source for this network, genesis and manifest")?;
+        source.require_route_authority(
+            1,
+            launch_candidate::ALLOCATED_REWARD_ACTION_ID,
+            ProofAuthorityClass::MintSource,
+            0,
+        )?;
+        source.require_route_authority(
+            1,
+            launch_candidate::PRIVATE_SPEND_ACTION_ID,
+            ProofAuthorityClass::Transaction,
+            private_spend_transport::MAX_CARRIER_BYTES,
+        )
+    }
+
     pub(crate) fn from_source_identity(
         chain_id: [u8; 32],
         genesis_hash: [u8; 32],
@@ -85,7 +124,7 @@ impl LaunchStartup {
         // genesis, proof authority and lifetime validation per call.
         static HTLC_RELATION: std::sync::OnceLock<[u8; 64]> = std::sync::OnceLock::new();
         let htlc_relation = *HTLC_RELATION.get_or_init(smallwood_htlc::relation_digest);
-        let private_spend_relation = private_spend::relation_digest();
+        let private_spend_relation = wire_relation(chain_id)?;
         // The common spend source is independently authorized. Its startup
         // lifetime, roots and budgets must not depend on historical split-route
         // capabilities, even when those also exist for this exact network.
@@ -459,6 +498,10 @@ impl LaunchStartup {
             }
             _ => return Err("unknown launch source route".into()),
         };
+        if kind == LaunchProofKind::PrivateSpend && relation_digest != wire_relation(self.chain_id)?
+        {
+            return Err("launch relation differs from selected verifier profile".into());
+        }
         let correct_class = match action_id {
             launch_candidate::RP06_ACTION_ID
             | launch_candidate::HTLC_ACTION_ID

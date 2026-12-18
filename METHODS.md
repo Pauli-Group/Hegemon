@@ -556,6 +556,13 @@ packaging commit. Each statement must match the historical test corpus. The
 source-bound harness verifies the fresh proofs and 30 negative cases using
 the actual node. This leaves historical carrier compatibility, chain
 admission and independent production approval open.
+On the historical CPU test chain, check nonzero issuance and action 12 at
+each of the first four heights. Test both archived and active lock mutations.
+Verify the pinned public H126 history by copying only the listed public sled
+files. Run the writer and readers in separate processes. Keep the original
+wire digest and the current verifier digest separate in test RPC readback.
+The ordinary node must refuse an incompatible pinned pre-mainnet source
+before opening its database.
 Reject wrong profiles, altered identities and foreign stores in both
 directions. Use scoped tests and disposable state. Keep all listeners and
 seeds on numeric loopback, use private transport, and start with separate

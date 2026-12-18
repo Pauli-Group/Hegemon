@@ -52,6 +52,23 @@ fn v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_on
     let relay_config = config(relay_dir.path());
     let author = NativeNode::open(author_config).unwrap();
     let relay = NativeNode::open(relay_config.clone()).unwrap();
+    let parameters = dispatch_rpc_method(
+        &author,
+        "hegemon_privateSpendParameters",
+        serde_json::json!([]),
+    )
+    .unwrap();
+    assert_eq!(
+        parameters["relation_digest"],
+        hex::encode(launch_v8_verifier::wire_relation(author.config.chain_id()).unwrap())
+    );
+    let compiled = hex::encode(transaction_circuit::private_spend::relation_digest());
+    assert_eq!(parameters["verifier_relation_digest"], compiled);
+    assert_eq!(
+        service::private_spend_parameters().unwrap()["relation_digest"],
+        compiled
+    );
+    assert_eq!(parameters["production_authorized"], false);
     let genesis = author.best_meta();
     assert_eq!(relay.best_meta(), genesis);
     assert_eq!(genesis.rules_hash, HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE);
@@ -86,6 +103,10 @@ fn v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_on
             child.rules_hash,
             consensus_light_client::MAINNET_LAUNCH_RULES_HASH
         );
+        assert_eq!(child.supply_digest, 400_000_000 * u128::from(h));
+        let actions = decode_block_actions(&child).unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action_id, 12);
         assert_eq!(child.timestamp_ms % 1000, 0);
         assert!(child.mining_version.is_some());
         verify_native_pow_meta(parent, &child, expected).unwrap();
@@ -110,6 +131,85 @@ fn v012_mainnet_mining_batch_import_light_client_and_restart_agree_from_block_on
     drop(relay);
     let reopened = NativeNode::reopen_after_sled_release_for_test(relay_config).unwrap();
     assert_eq!(reopened.best_meta(), author.best_meta());
+    assert_eq!(reopened.best_meta().supply_digest, 1_600_000_000);
+}
+
+#[test]
+fn v012_historical_smzl_binds_exactly_one_program_per_network() {
+    use launch_v8_verifier::{wire_relation, LaunchStartup};
+    use protocol_versioning::launch_candidate::{launch_source_capability, LaunchProofKind};
+    let cpu =
+        NativeNetworkIdentity::load(Path::new(manifest()), NativeNetworkProfile::Mainnet).unwrap();
+    let main = paid_network();
+    let current = transaction_circuit::private_spend::relation_digest();
+    let old = wire_relation(cpu.chain_id()).unwrap();
+    assert_ne!(old, current);
+    for (net, expected, forbidden) in [
+        (&main, current, old),
+        (&cpu, old, current),
+        (&main, current, old),
+    ] {
+        let chain = net.chain_id();
+        let genesis = genesis_meta_for_network(net.manifest().unwrap().pow_bits, net)
+            .unwrap()
+            .hash;
+        let digest = net.manifest_digest().unwrap();
+        LaunchStartup::require_smzl_source(net, genesis).unwrap();
+        assert_eq!(wire_relation(chain).unwrap(), expected);
+        let registered = |r| {
+            launch_source_capability(LaunchProofKind::PrivateSpend, chain, genesis, digest, r)
+                .is_some()
+        };
+        assert!(registered(expected));
+        assert!(!registered(forbidden));
+        let mut suffix = expected;
+        suffix[63] ^= 1;
+        assert!(!registered(suffix));
+        let mut wrong_h0 = genesis;
+        wrong_h0[0] ^= 1;
+        assert!(LaunchStartup::require_smzl_source(net, wrong_h0).is_err());
+        let mut wrong_manifest = digest;
+        wrong_manifest[63] ^= 1;
+        assert!(
+            LaunchStartup::from_source_identity(chain, genesis, wrong_manifest)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn v012_historical_smzl_unavailable_before_store_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("pre");
+    let cli = NativeCli::try_parse_from([
+        "hegemon-node",
+        "--network",
+        "pre-mainnet",
+        "--network-manifest",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../config/testnet/0.11/network-manifest.json"
+        ),
+        "--base-path",
+        dir.to_str().unwrap(),
+        "--listen-addr",
+        "127.0.0.1:0",
+        "--rpc-port",
+        "0",
+    ])
+    .unwrap();
+    let pre = NativeConfig::from_cli(cli).unwrap();
+    assert_eq!(pre.chain_id(), consensus_light_client::PREMAINNET_CHAIN_ID);
+    assert!(!dir.exists());
+    let err = NativeNode::open(pre)
+        .err()
+        .expect("unsupported historical verifier");
+    assert!(
+        err.to_string().contains("no compatible SMZL source"),
+        "{err}"
+    );
+    assert!(!dir.exists());
 }
 
 #[test]

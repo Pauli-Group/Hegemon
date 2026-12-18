@@ -2421,6 +2421,14 @@ fn inspect_native_pow_metadata_bincode_exact(
 
 impl NativeNode {
     pub fn open(config: NativeConfig) -> Result<Arc<Self>> {
+        let chain = config.chain_id();
+        if chain == consensus_light_client::PREMAINNET_CHAIN_ID
+            || consensus_light_client::is_fresh_mainnet_launch(&chain)
+        {
+            let genesis = genesis_meta_for_network(config.pow_bits, &config.network)?;
+            launch_v8_verifier::LaunchStartup::require_smzl_source(&config.network, genesis.hash)
+                .map_err(|e| anyhow!("launch startup source binding rejected: {e}"))?;
+        }
         let solo_payout = solo_payout::SoloPayoutFile::from_config(&config)?;
         validate_public_rpc_cors(
             config.rpc_methods.trim().to_ascii_lowercase().as_str(),
