@@ -116,7 +116,7 @@ def material(root, source, policy):
                    external_gates=sorted(policy.EXTERNAL_GATES | {"reward_maturity_wait"}),
                    bridge_roles=sorted(policy.BRIDGE_ROLES),
                    evidence_contract_sha256=sha((root / policy.CONTRACT).read_bytes()),
-                   proof_cases=list(policy.CASES))
+                   proof_cases=list(policy.CASES), action_cases=action_cases(policy))
     return subject, records
 
 
@@ -221,6 +221,89 @@ def source_gates(evidence, rows, subject, policy):
         check_decision(gate["review"], sha(encode(core)), subject["producer"], evidence)
 
 
+def action_cases(policy):
+    # Two fee actions, two locks and two approvals each share a proof kind.
+    cases = dict(policy.CURRENT_ACTION_CASES, approval1="approval", approval2="approval", final="final")
+    require(len(cases) == 9 and set(cases.values()) == set(policy.CASES)
+            and all({name, name + "_reorg_rollback", name + "_unchanged_resubmission"}
+                    <= policy.LIFECYCLE_GATES for name in cases), "lifecycle policy differs")
+    return cases
+
+
+def body_actions(body):
+    """Decode the canonical SCALE Vec<Vec<u8>> from the native chunk readback."""
+    position = 0
+
+    def length():
+        nonlocal position
+        require(position < len(body), "missing body length")
+        mode = body[position] & 3
+        size = (1, 2, 4, 5)[mode]
+        require(position + size <= len(body) and (mode < 3 or body[position] == 3),
+                "invalid body length")
+        data = body[position:position + size]
+        position += size
+        n = int.from_bytes(data[1:], "little") if mode == 3 else int.from_bytes(data, "little") >> 2
+        require(n >= (0, 64, 16384, 1 << 30)[mode], "noncanonical body length")
+        return n
+
+    count = length()
+    require(count <= 10000, "action count exceeds readback bound")
+    actions = []
+    for _ in range(count):
+        size = length()
+        require(0 < size <= len(body) - position, "truncated action")
+        actions.append(body[position:position + size])
+        position += size
+    require(position == len(body), "trailing canonical body bytes")
+    return actions
+
+
+def action_evidence(evidence, run, pins, scope, policy):
+    """Join all nine retained action wires to final canonical bodies and proof references."""
+    cases = action_cases(policy)
+    exact(run["proofs"], cases, "action proof inventory")
+    blocks, seen, inclusions = ["0x" + pins["genesis_hash"]], set(), {}
+    for height, descriptor in enumerate(run["canonical_bodies"], 1):
+        # Bind the block context even when two heights have identical empty bodies.
+        row = evidence.read(descriptor)
+        exact(row, ("scope_sha256", "height", "block_hash", "parent_hash", "body_hex", "body_sha256"),
+              "canonical block")
+        block = row["block_hash"]
+        require(row["scope_sha256"] == scope and type(row["height"]) is int and row["height"] == height
+                and re.fullmatch("0x[0-9a-f]{64}", block) and block not in seen and block != blocks[0]
+                and row["parent_hash"] == blocks[-1], "canonical block linkage differs")
+        body = bytes.fromhex(row["body_hex"])
+        require(body.hex() == row["body_hex"] and sha(body) == row["body_sha256"], "body digest differs")
+        for action in body_actions(body):
+            inclusions.setdefault(sha(action), []).append(height)
+        seen.add(block)
+        blocks.append(block)
+    for name, case in cases.items():
+        item = run["proofs"][name]
+        exact(item, ("case", "proof", "carrier", "action", "height", "block_hash",
+                     "reference_parent_height", "reference_parent_hash", "wallet_local_proof_verify"), name)
+        require(item["case"] == case and item["wallet_local_proof_verify"] is True,
+                "wrong action case or missing wallet verification " + name)
+        raw = evidence.read(item["proof"], ".bin")
+        carrier = evidence.read(item["carrier"], ".bin")
+        action = evidence.read(item["action"], ".bin")
+        require(len(raw) == 171281 and raw.startswith(b"SMZL")
+                and len(carrier) == 177065 and carrier[5784:] == raw
+                and carrier[:24] == b"HGPSLC02" + bytes.fromhex("01000c00070001000f000800020c0100")
+                and carrier[24:72] == bytes.fromhex(pins["relation_digest"])[:48]
+                and carrier[72:104] == bytes.fromhex(pins["chain_id"])
+                and policy.current_action_carrier(action) == carrier, "wrong SMZL proof, carrier or action")
+        ref = int.from_bytes(carrier[136:144], "little")
+        height = item["height"]
+        require(type(height) is int and ref < height < len(blocks) and ref < 1 << 48
+                and item["block_hash"] == blocks[height] and inclusions.get(sha(action)) == [height]
+                and type(item["reference_parent_height"]) is int and ref == item["reference_parent_height"]
+                and "0x" + carrier[104:136].hex() == item["reference_parent_hash"] == blocks[ref],
+                "action inclusion or reference differs " + name)
+
+
+
 def lifecycle(evidence, record, subject, platform, policy):
     exact(record, ("products", "h0", "lifecycle", "observations", "review"), "platform review")
     products = record["products"]
@@ -247,18 +330,7 @@ def lifecycle(evidence, record, subject, platform, policy):
     require(type(run["canonical_bodies"]) is list and type(run["proofs"]) is dict,
             "missing canonical body or proof inventory")
     policy.lifecycle_checks(run)
-    require(len(run["proofs"]) == len(policy.CASES), "duplicated lifecycle proof")
-    for body in run["canonical_bodies"]:
-        evidence.read(body, ".bin")
-    for proof in run["proofs"].values():
-        raw = evidence.read(proof["proof"], ".bin")
-        carrier = evidence.read(proof["carrier"], ".bin")
-        require(len(raw) == 171281 and raw.startswith(b"SMZL")
-                and len(carrier) == 177065 and carrier[5784:] == raw
-                and carrier[:24] == b"HGPSLC02" + bytes.fromhex("01000c00070001000f000800020c0100")
-                and carrier[24:72] == bytes.fromhex(pins["relation_digest"])[:48]
-                and carrier[72:104] == bytes.fromhex(pins["chain_id"]),
-                "wrong SMZL proof or carrier")
+    action_evidence(evidence, run, pins, scope, policy)
     observations(evidence, record["observations"], set(subject["lifecycle"]) | set(subject["composite_obligations"])
                  | set(subject["external_gates"])
                  | {"actual_backend_verification", "address_migration", "legacy_isolation"}, scope)

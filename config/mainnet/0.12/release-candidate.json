@@ -51,11 +51,11 @@
     "config/mainnet/0.12/production-registry.json": "c1efbd53fcbbb40542fe57ce38212dba224353bddab1f6e5c36d361600602c06",
     "config/private-spend-launch-evidence-contract.json": "c2c5bee993ed87b5ab28c5f8ed058153db55748d869442ceae8d462fd05e405b",
     "docs/crypto/RP05_INDEPENDENT_REVIEW_RESOLUTIONS.md": "a2386a76dadcb843c4e661327ee03c03ef357e14070c64384e6f340a9bda8952",
-    "docs/releases/SMZL_REVIEW.md": "f4c212ad97724eed8a60612be4ef4f5f73e61e93233cb0f803e6bd542a64de50",
+    "docs/releases/SMZL_REVIEW.md": "59f41ddc0659cce5a738649a45859415c508e8a0752910107a7759caadf3824a",
     "scripts/check_v012_inherited.py": "4f9db68299d39056bb8d806f2e829d1a66ec68bb2bdc67098151d93ba394cd3e",
     "scripts/check_v012_scope.py": "935eed0824dfea04235dc01ad48334b1614549da59897ab856b804196c59def5",
     "scripts/prepare_v012_companion.py": "827b2226cdbc42fbc498bf4bd4010df12e311c72df4ba512be1390038a8c7a2a",
-    "scripts/v012_authorization.py": "e5263112c3c5c63791d88ae901fb77aa807af3308064028e985f7efc870f6754"
+    "scripts/v012_authorization.py": "61f3746cbe95e3695aeb435bc9a5f6668a32b962ffd5a124bbbc46575a64261e"
   },
   "proof_fixture": "release-evidence/v0.12-smzl-8773b738/manifest.json",
   "production_authorized": false,
