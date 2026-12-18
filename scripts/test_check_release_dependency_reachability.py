@@ -59,6 +59,27 @@ class CurrentReleaseTests(unittest.TestCase):
                 self.assertNotIn((name, version), locked)
         self.assertFalse(locked & OTHER_AFFECTED, locked & OTHER_AFFECTED)
 
+    def test_current_producer_and_historical_scope_remain_distinct(self):
+        self.current_policy()
+        producer = "scripts/build_release_artifacts.sh"
+        contract = json.loads((ROOT / "config/mainnet/0.12/release-candidate.json").read_bytes())
+        current = ROOT / producer
+        self.assertFalse(current.is_symlink())
+        digest = hashlib.sha256(current.read_bytes()).hexdigest()
+        self.assertEqual(digest, "02fd3a7b29d6a56c5b611dfe482790c77f3a8a811eaf94d8235357d9f8511534")
+        self.assertEqual(digest, contract["controls"][producer])
+        commands = tuple(line.strip() for line in current.read_text().splitlines()
+                         if line.strip().startswith("build_release "))
+        self.assertEqual(commands, scope.BUILD_COMMANDS)
+        # A new release input must be accounted for explicitly, even if its
+        # historical counterpart is retained for the expired policy tests.
+        historical = json.loads((HISTORY / "expired-policy.json").read_bytes())
+        inputs = historical[scope.BINDING_KEY]["source_sha256"]
+        self.assertEqual(scope.source_paths(ROOT), set(inputs))
+        self.assertEqual({name for name, expected in inputs.items()
+                          if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != expected},
+                         {"Cargo.lock", "tests/Cargo.toml", producer})
+
     def test_current_gate_rejects_all_four_historical_findings(self):
         self.current_policy()
         audit = {"vulnerabilities": {"list": []}, "warnings": {"unsound": []}}
@@ -88,7 +109,8 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(raw).hexdigest(), HISTORICAL_POLICY_SHA256)
         self.policy = json.loads(raw)
         historical = {"Cargo.lock": HISTORY / "Cargo.lock.txt",
-                      "tests/Cargo.toml": HISTORY / "tests-Cargo.toml.txt"}
+                      "tests/Cargo.toml": HISTORY / "tests-Cargo.toml.txt",
+                      "scripts/build_release_artifacts.sh": HISTORY / "build_release_artifacts.sh.txt"}
         for name in self.policy[scope.BINDING_KEY]["source_sha256"]:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +119,12 @@ class ReleaseDependencyReachabilityTests(unittest.TestCase):
         self.patch = patch.object(scope, "source_paths", return_value=self.paths)
         self.patch.start()
         self.addCleanup(self.patch.stop)
+
+    def test_current_producer_rejected_by_expired_source_binding(self):
+        name = "scripts/build_release_artifacts.sh"
+        (self.root / name).write_bytes((ROOT / name).read_bytes())
+        with self.assertRaisesRegex(scope.ReachabilityError, "source binding changed: " + name):
+            scope.validate_sources(self.root, self.policy[scope.BINDING_KEY])
 
     def test_historical_exception_is_expired_before_graph_resolution(self):
         def forbidden(*args, **kwargs):
