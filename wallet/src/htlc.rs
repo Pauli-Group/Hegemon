@@ -181,7 +181,7 @@ impl HtlcOffer {
 fn address_fields(address: &crate::ShieldedAddress) -> Result<([u64; 4], [u64; 7]), WalletError> {
     use transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_words_from_canonical_bytes;
 
-    let checked = crate::ShieldedAddress::from_bytes(&address.to_bytes())?;
+    let checked = crate::ShieldedAddress::from_bytes(&address.to_bytes()?)?;
     if checked.version != crate::address::POSEIDON2_V8_ADDRESS_VERSION
         || checked.crypto_suite != protocol_versioning::CRYPTO_SUITE_ETA
     {

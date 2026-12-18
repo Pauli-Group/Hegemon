@@ -503,6 +503,19 @@ pub(crate) fn native_asert_expected_pow_bits(
     parent_timestamp_ms: u64,
     anchor: consensus_light_client::AsertAnchor,
 ) -> Result<u32> {
+    if anchor.height == 0 {
+        // At a fresh launch the anchor's reference field carries the actual
+        // genesis timestamp; the light-client helper derives the virtual prior interval.
+        return consensus_light_client::asert_next_bits_from_genesis(
+            anchor.parent_timestamp_ms,
+            anchor.pow_bits,
+            parent_height,
+            parent_timestamp_ms,
+            consensus_light_client::ASERT_TARGET_SPACING_MS,
+            consensus_light_client::ASERT_HALF_LIFE_MS,
+        )
+        .map_err(|error| anyhow!("native fresh-genesis ASERT schedule rejected: {error:?}"));
+    }
     consensus_light_client::asert_next_bits(
         anchor,
         parent_height,
@@ -534,20 +547,24 @@ pub(crate) fn native_expected_child_pow_bits_from_chain(
             .and_then(|index| index.checked_sub(1))
             .ok_or_else(|| anyhow!("native ASERT missing anchor history"))?;
         let anchor = &chain_to_parent[anchor_index];
-        let anchor_parent = anchor_index
-            .checked_sub(1)
-            .and_then(|index| chain_to_parent.get(index))
-            .ok_or_else(|| anyhow!("native ASERT missing anchor-parent history"))?;
+        let anchor_parent = if activation == 1 {
+            anchor
+        } else {
+            anchor_index.checked_sub(1)
+                .and_then(|index| chain_to_parent.get(index))
+                .ok_or_else(|| anyhow!("native ASERT missing anchor-parent history"))?
+        };
         if anchor.height != anchor_height
-            || anchor_parent.height.checked_add(1) != Some(anchor_height)
-            || anchor.parent_hash != anchor_parent.hash
+            || (activation == 1 && (anchor.parent_hash != [0; 32] || anchor.hash != anchor.work_hash))
+            || (activation != 1 && (anchor_parent.height.checked_add(1) != Some(anchor_height)
+                || anchor.parent_hash != anchor_parent.hash))
             || anchor.chain_id != parent.chain_id
             || anchor_parent.chain_id != parent.chain_id
             || anchor.rules_hash
                 != consensus_light_client::native_rules_hash(&parent.chain_id, anchor_height)
             || anchor_parent.rules_hash
                 != consensus_light_client::native_rules_hash(&parent.chain_id, anchor_parent.height)
-            || anchor.timestamp_ms <= anchor_parent.timestamp_ms
+            || (activation != 1 && anchor.timestamp_ms <= anchor_parent.timestamp_ms)
         {
             return Err(anyhow!("native ASERT anchor ancestry mismatch"));
         }

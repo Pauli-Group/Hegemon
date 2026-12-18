@@ -1,0 +1,14 @@
+{
+  "schema": "hegemon.smzl-pins.v1",
+  "mode": "provisional",
+  "network": "mainnet",
+  "proof": "SMZL",
+  "version": "0.12.0-PROVISIONAL",
+  "manifest_sha256": "f64fdb4bc9a00989bbb49683508cabcf87e91a08ada3b82577acf63ea8587ab5",
+  "chain_id": "10dec4e00678c9e0f5d00a86cf5f820965f6efa2085d19f4dae820cd5d087941",
+  "genesis_hash": "2e409dc98fa26e44f4be3bd868f707ca478556d408f9bf2a46a75d7429c80ee0",
+  "manifest_digest": "a8d40cdf609adb951535b2cfeaee8ec29955a101bb2175a55ad75400e360cbc52e398e57c4dbd2965d09b16df063faaf588f85c5969ec65eaa891647b3515e6a",
+  "funding_sha256": "9976d32422c470f04b19ec66bf1ccc7ece0a640314ac48fd66c349d5dbcb0ce0",
+  "relation_digest": "b9d22c2f0cb49df519b34620c138d7f2d74fa135a76c7b526cd73a60bb5cd6cec2f910dde83b1a848684e123d02ab0bbc8bdb384b1bcaff1b489fd8794c14685",
+  "genesis_message_sha256": "6e0e9a10bf240fcaced1a58c33d7a00a8a5a72ee36de4dc88bc88372e772730a"
+}

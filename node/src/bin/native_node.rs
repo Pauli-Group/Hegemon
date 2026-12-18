@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context};
 use clap::{Parser, Subcommand};
-use hegemon_node::native::{run, NativeCli};
+use hegemon_node::native::{run, smzl, NativeCli};
 use std::{fs, io::Read, path::Path};
 use transaction_circuit::private_spend::{self, PrivateSpendPublic};
 
@@ -12,13 +12,36 @@ use transaction_circuit::private_spend::{self, PrivateSpendPublic};
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Option<OfflineCommand>,
+    command: Option<Command>,
     #[command(flatten)]
     node: NativeCli,
 }
 
 #[derive(Subcommand)]
-enum OfflineCommand {
+enum Command {
+    /// Select v0.12 SMZL explicitly. Require matching source pins. No Legacy fallback.
+    LaunchSmzl {
+        #[arg(long, value_enum)]
+        mode: smzl::Mode,
+        /// Exact public mainnet manifest supplied for this build.
+        #[arg(long, value_name = "PATH")]
+        network_manifest: std::path::PathBuf,
+        /// Independently supplied v0.12 SMZL identity pins.
+        #[arg(long, value_name = "PATH")]
+        pins: std::path::PathBuf,
+        /// Verify and print selection, without opening a database or listener.
+        #[arg(long, conflicts_with_all = ["data_root", "port", "rpc_port"])]
+        check: bool,
+        /// Empty private parent for a new isolated chain-specific store.
+        #[arg(long, required_unless_present = "check")]
+        data_root: Option<std::path::PathBuf>,
+        /// Isolated loopback P2P port.
+        #[arg(long, required_unless_present = "check")]
+        port: Option<u16>,
+        /// Isolated loopback safe RPC port.
+        #[arg(long, required_unless_present = "check")]
+        rpc_port: Option<u16>,
+    },
     /// Verify local proof bytes only; does not accept a transaction or open node state.
     VerifyPrivateSpend {
         #[arg(long, value_name = "PATH")]
@@ -160,9 +183,36 @@ fn verify_offline(statement: &Path, proof: &Path) -> anyhow::Result<()> {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    if let Some(OfflineCommand::VerifyPrivateSpend { statement, proof }) = cli.command {
-        return verify_offline(&statement, &proof);
-    }
+    let launch = match cli.command {
+        None => None,
+        Some(Command::VerifyPrivateSpend { statement, proof }) => {
+            return verify_offline(&statement, &proof)
+        }
+        Some(Command::LaunchSmzl {
+            mode,
+            network_manifest,
+            pins,
+            check,
+            data_root,
+            port,
+            rpc_port,
+        }) => {
+            let manifest = read_regular_bounded(&network_manifest, 16 * 1024)
+                .context("read --network-manifest")?;
+            let pins = read_regular_bounded(&pins, 8 * 1024).context("read --pins")?;
+            let selection = smzl::select(mode, &manifest, &pins)?;
+            if check {
+                println!("{}", selection.receipt());
+                return Ok(());
+            }
+            Some((
+                selection,
+                data_root.context("--data-root required")?,
+                rpc_port.context("--rpc-port required")?,
+                port.context("--port required")?,
+            ))
+        }
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -173,5 +223,12 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()
         .context("build native node tokio runtime")?
-        .block_on(run(cli.node))
+        .block_on(async move {
+            match launch {
+                Some((selection, root, rpc_port, port)) => {
+                    selection.launch_isolated(&root, rpc_port, port).await
+                }
+                None => run(cli.node).await,
+            }
+        })
 }

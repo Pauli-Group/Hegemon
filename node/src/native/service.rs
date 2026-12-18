@@ -117,7 +117,13 @@ pub(super) async fn run_with_config(config: NativeConfig) -> Result<()> {
         network_profile = config.network.profile().label(),
         chain_id = %hex32(&config.chain_id()),
         seeds = ?config.seeds,
-        miner_address = ?config.miner_address,
+        miner_address = ?config.miner_address.as_deref().map(|address| {
+            if isolated_smzl_transport(&config) {
+                "[rehearsal payout]"
+            } else {
+                address
+            }
+        }),
         solo_payout_rotation = config.solo_payout_schedule.is_some(),
         "starting native Hegemon node"
     );
@@ -168,6 +174,63 @@ pub(crate) fn native_rpc_router(node: Arc<NativeNode>) -> Router {
     app.with_state(node)
 }
 
+// The operator path keeps the normal persistent identity. Explicit loopback
+// selection restricts discovery as well as the listener and uses no seed file.
+fn isolated_smzl_transport(config: &NativeConfig) -> bool {
+    consensus_light_client::is_provisional_smzl(&config.chain_id())
+        || (config.chain_id() == consensus_light_client::SMZL_CHAIN_ID
+            && config.p2p_listen_addr.parse::<SocketAddr>().is_ok_and(|a| a.ip().is_loopback()))
+}
+
+fn native_transport_identity(config: &NativeConfig) -> Result<PeerIdentity> {
+    if isolated_smzl_transport(config) {
+        // One in-memory identity per service. Reconnects clone this identity,
+        // while restarting never reads or creates an operator seed file.
+        let mut seed = [0u8; 32];
+        OsRng.fill_bytes(&mut seed);
+        let identity = PeerIdentity::generate_for_network(&seed, config.chain_id());
+        seed.fill(0);
+        return Ok(identity);
+    }
+    let seed = load_native_identity_seed(config)?;
+    Ok(
+        if config.network.profile() == NativeNetworkProfile::Legacy {
+            PeerIdentity::generate(&seed)
+        } else {
+            PeerIdentity::generate_for_network(&seed, config.chain_id())
+        },
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn v012_loopback_transport_identity_is_process_local() {
+    use clap::Parser;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cli = NativeCli::try_parse_from([
+        "hegemon-node",
+        "--network",
+        "mainnet",
+        "--network-manifest",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../config/mainnet/0.12/smzl.json"
+        ),
+        "--base-path",
+        dir.path().to_str().unwrap(),
+        "--listen-addr",
+        "127.0.0.1:0",
+    ])
+    .unwrap();
+    let config = NativeConfig::from_cli(cli).unwrap();
+    let identity = native_transport_identity(&config).unwrap();
+    assert_eq!(identity.peer_id(), identity.clone().peer_id());
+    let restarted = native_transport_identity(&config).unwrap();
+    assert_ne!(identity.peer_id(), restarted.peer_id());
+    assert!(!dir.path().join(PQ_IDENTITY_SEED_FILE).exists());
+}
+
 pub(crate) fn start_native_p2p(node: Arc<NativeNode>, config: &NativeConfig) -> Result<()> {
     let listen_addr = config
         .p2p_listen_addr
@@ -179,12 +242,7 @@ pub(crate) fn start_native_p2p(node: Arc<NativeNode>, config: &NativeConfig) -> 
     let peer_store = PeerStore::new(PeerStoreConfig::with_path(
         config.base_path.join("pq-peers.bin"),
     ));
-    let identity_seed = load_native_identity_seed(config)?;
-    let identity = if config.network.profile() == NativeNetworkProfile::Legacy {
-        PeerIdentity::generate(&identity_seed)
-    } else {
-        PeerIdentity::generate_for_network(&identity_seed, config.chain_id())
-    };
+    let identity = native_transport_identity(config)?;
     node.set_network_local_peer_id(identity.peer_id());
     let mut service = P2PService::new(
         identity,
@@ -197,6 +255,9 @@ pub(crate) fn start_native_p2p(node: Arc<NativeNode>, config: &NativeConfig) -> 
         RelayConfig::default(),
         NatTraversalConfig::disabled(listen_addr),
     );
+    if isolated_smzl_transport(config) {
+        service.restrict_to_loopback_seeds()?;
+    }
     let sync_handle = service.register_protocol(NATIVE_SYNC_PROTOCOL_ID);
     service.set_peer_count_observer(Arc::clone(&node.network_peer_count));
     service.set_peer_snapshot_observer(Arc::clone(&node.network_peer_snapshot));
@@ -2347,7 +2408,6 @@ fn pump_native_block_body_send_queue(
 
 async fn handle_native_block_announce(
     node: &Arc<NativeNode>,
-    sync_tx: &ProtocolSender,
     peer_id: PeerId,
     meta: NativeBlockMeta,
 ) -> NativeSyncImportCompletion {
@@ -2481,15 +2541,16 @@ async fn handle_native_block_announce(
                     (observed_height == announced_height).then_some(announced_tip.hash),
                 );
             }
-            request_missing_blocks(
-                node,
-                sync_tx,
+            // The worker still owns the import slot. Observing a newer
+            // unverified tip here would mistake this very announcement for
+            // an in-progress recovery and leave an overtaken target stuck.
+            // Schedule only after releasing both owners in the event loop.
+            return NativeSyncImportCompletion::MissingAncestry {
                 peer_id,
-                announced_height,
-                Some(announced_tip.hash),
-                !known_verified,
-            )
-            .await;
+                height: announced_height,
+                hash: announced_tip.hash,
+                unverified: !known_verified,
+            };
         }
         Err(err) => {
             handle_native_sync_terminal_target_failure(
@@ -3539,13 +3600,12 @@ fn pump_native_sync_range_load_queue(
 
 fn spawn_native_block_announce_import(
     node: Arc<NativeNode>,
-    sync_tx: ProtocolSender,
     completion_tx: tokio::sync::mpsc::Sender<NativeSyncImportCompletion>,
     peer_id: PeerId,
     meta: NativeBlockMeta,
 ) {
     tokio::spawn(async move {
-        let completion = handle_native_block_announce(&node, &sync_tx, peer_id, meta).await;
+        let completion = handle_native_block_announce(&node, peer_id, meta).await;
         node.end_sync_import();
         node.refresh_mining_sync_gate();
         let _ = completion_tx.send(completion).await;
@@ -3554,7 +3614,6 @@ fn spawn_native_block_announce_import(
 
 fn spawn_completed_native_block_announce_import(
     node: Arc<NativeNode>,
-    sync_tx: ProtocolSender,
     completion_tx: tokio::sync::mpsc::Sender<NativeSyncImportCompletion>,
     peer_id: PeerId,
     completed: NativeCompletedBlockBody,
@@ -3564,7 +3623,7 @@ fn spawn_completed_native_block_announce_import(
             tokio::task::spawn_blocking(move || decode_completed_native_block_body(completed))
                 .await;
         let completion = match decoded {
-            Ok(Ok(meta)) => handle_native_block_announce(&node, &sync_tx, peer_id, meta).await,
+            Ok(Ok(meta)) => handle_native_block_announce(&node, peer_id, meta).await,
             Ok(Err(err)) => {
                 warn!(
                     peer = %hex32(&peer_id),
@@ -3946,6 +4005,12 @@ pub(super) fn native_sync_peer_announce_admission_blocked(
 }
 
 pub(super) enum NativeSyncImportCompletion {
+    MissingAncestry {
+        peer_id: PeerId,
+        height: u64,
+        hash: [u8; 32],
+        unverified: bool,
+    },
     Deferred {
         work: NativeSyncImportWork,
     },
@@ -3993,7 +4058,8 @@ impl NativeSyncImportCompletion {
     fn peer_id(&self) -> PeerId {
         match self {
             Self::Deferred { work } => work.peer_id(),
-            Self::Announce { peer_id, .. }
+            Self::MissingAncestry { peer_id, .. }
+            | Self::Announce { peer_id, .. }
             | Self::Response { peer_id, .. }
             | Self::ChunkRange { peer_id, .. } => *peer_id,
         }
@@ -4171,7 +4237,6 @@ pub(super) fn pump_native_sync_import_queue(
         NativeSyncImportWork::Announce { peer_id, meta } => {
             spawn_native_block_announce_import(
                 Arc::clone(node),
-                sync_tx.clone(),
                 completion_tx.clone(),
                 peer_id,
                 meta,
@@ -4188,7 +4253,6 @@ pub(super) fn pump_native_sync_import_queue(
         NativeSyncImportWork::CompletedAnnounce { peer_id, completed } => {
             spawn_completed_native_block_announce_import(
                 Arc::clone(node),
-                sync_tx.clone(),
                 completion_tx.clone(),
                 peer_id,
                 completed,
@@ -4248,11 +4312,35 @@ pub(super) async fn handle_native_sync_import_completion(
     handle: &ProtocolHandle,
     sync_tx: &ProtocolSender,
     block_body_transport: &mut NativeBlockBodyTransport,
+    sync_import_queue: &NativeSyncImportQueue,
     completion: NativeSyncImportCompletion,
 ) {
     match completion {
         NativeSyncImportCompletion::Announce { .. }
         | NativeSyncImportCompletion::Deferred { .. } => {}
+        NativeSyncImportCompletion::MissingAncestry {
+            peer_id,
+            height,
+            hash,
+            unverified,
+        } => {
+            if unverified
+                && native_sync_announcement_work_pending(
+                    node,
+                    peer_id,
+                    block_body_transport,
+                    sync_import_queue,
+                )
+            {
+                debug!(
+                    peer = %hex32(&peer_id),
+                    height,
+                    "deferring inline native sync scheduling while peer or exact target work is pending"
+                );
+                return;
+            }
+            request_missing_blocks(node, sync_tx, peer_id, height, Some(hash), unverified).await;
+        }
         NativeSyncImportCompletion::Response {
             peer_id,
             best_height,
@@ -4893,6 +4981,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                     &handle,
                     &sync_tx,
                     &mut block_body_transport,
+                    &sync_import_queue,
                     import_completion,
                 ).await;
                 pump_native_sync_import_queue(
@@ -7069,6 +7158,29 @@ pub(crate) async fn request_missing_blocks(
     }
 }
 
+/// Compact and inline hints share the same ownership rules. A response
+/// consumes its request before it reaches the import worker, so an empty
+/// outbound map alone cannot establish that the exact target is idle.
+fn native_sync_announcement_work_pending(
+    node: &NativeNode,
+    peer_id: PeerId,
+    block_body_transport: &NativeBlockBodyTransport,
+    sync_import_queue: &NativeSyncImportQueue,
+) -> bool {
+    let target = node.sync_target_evidence_snapshot();
+    let target_owner_pending = sync_import_queue.active.is_some()
+        || (target.hash.is_some()
+            && target.peer_id.is_some_and(|target_peer| {
+                native_sync_peer_has_pending_body_or_import(
+                    target_peer,
+                    block_body_transport,
+                    sync_import_queue,
+                )
+            }));
+    native_sync_peer_has_pending_body_or_import(peer_id, block_body_transport, sync_import_queue)
+        || target_owner_pending
+}
+
 /// Admit a compact tip only as unverified scheduling evidence. It carries no
 /// block-validity authority and can only trigger the ordinary bounded request
 /// path, whose response must still pass exact carrier and import verification.
@@ -7084,18 +7196,7 @@ pub(super) async fn process_native_sync_tip_announcement_with_pending_work(
     block_body_transport: &NativeBlockBodyTransport,
     sync_import_queue: &NativeSyncImportQueue,
 ) -> Result<(), NativeSyncTipAnnouncementAdmissionRejection> {
-    let target = node.sync_target_evidence_snapshot();
-    let target_owner_pending = sync_import_queue.active.is_some()
-        || (target.hash.is_some()
-            && target.peer_id.is_some_and(|target_peer| {
-                native_sync_peer_has_pending_body_or_import(
-                    target_peer,
-                    block_body_transport,
-                    sync_import_queue,
-                )
-            }));
-    if native_sync_peer_has_pending_body_or_import(peer_id, block_body_transport, sync_import_queue)
-        || target_owner_pending
+    if native_sync_announcement_work_pending(node, peer_id, block_body_transport, sync_import_queue)
     {
         debug!(
             peer = %hex32(&peer_id),
@@ -7104,7 +7205,27 @@ pub(super) async fn process_native_sync_tip_announcement_with_pending_work(
         );
         return Ok(());
     }
-    process_native_sync_tip_announcement(node, handle, peer_id, tip).await
+    let admission = process_native_sync_tip_announcement(node, handle, peer_id, tip).await;
+    if matches!(
+        admission,
+        Err(NativeSyncTipAnnouncementAdmissionRejection::NotAhead)
+    ) && sync_import_queue.peers.is_empty()
+        && block_body_transport.peers.is_empty()
+    {
+        match node.observe_reopened_canonical_head(peer_id, tip) {
+            Ok(true) => {
+                info!(
+                    height = tip.best_height,
+                    hash = %hex32(&tip.best_hash),
+                    "verified persisted canonical head on seeded restart"
+                );
+                return Ok(());
+            }
+            Ok(false) => {}
+            Err(err) => warn!(error = %err, "failed seeded restart canonical head check"),
+        }
+    }
+    admission
 }
 
 pub(crate) async fn process_native_sync_tip_announcement(

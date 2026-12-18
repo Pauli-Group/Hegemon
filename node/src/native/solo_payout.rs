@@ -20,6 +20,21 @@ struct ScheduleCache {
     retry_after: Option<Instant>,
 }
 
+fn fixed_payout(config: &NativeConfig) -> Result<Option<ShieldedAddress>> {
+    let Some(encoded) = config.miner_address.as_deref() else {
+        return Ok(None);
+    };
+    let address = ShieldedAddress::decode(encoded)
+        .context("HEGEMON_MINER_ADDRESS requires a canonical address-v5/Eta payout")?;
+    if address.version != wallet::address::POSEIDON2_V8_ADDRESS_VERSION
+        || address.crypto_suite != protocol_versioning::CRYPTO_SUITE_ETA
+        || address.encode()? != encoded
+    {
+        bail!("HEGEMON_MINER_ADDRESS requires a canonical address-v5/Eta payout");
+    }
+    Ok(Some(address))
+}
+
 fn load(path: &Path, chain_id: [u8; 32]) -> Result<SoloPayoutSchedule> {
     let file = File::open(path)
         .with_context(|| format!("open solo payout schedule {}", path.display()))?;
@@ -36,7 +51,9 @@ fn load(path: &Path, chain_id: [u8; 32]) -> Result<SoloPayoutSchedule> {
 impl SoloPayoutFile {
     pub(super) fn from_config(config: &NativeConfig) -> Result<Option<Self>> {
         let Some(path) = &config.solo_payout_schedule else {
-            return Ok(None);
+            // Validate before opening storage, even when CPU mining is off.
+            // A later work request can use this fixed recipient.
+            return fixed_payout(config).map(|_| None);
         };
         if config.miner_address.is_some() {
             bail!("select only one of HEGEMON_SOLO_PAYOUT_SCHEDULE and HEGEMON_MINER_ADDRESS");
@@ -100,12 +117,7 @@ impl NativeNode {
         if let Some(schedule) = &self.solo_payout {
             return schedule.address_at(height).map(Some);
         }
-        self.config
-            .miner_address
-            .as_deref()
-            .map(ShieldedAddress::decode)
-            .transpose()
-            .context("decode HEGEMON_MINER_ADDRESS for native coinbase")
+        fixed_payout(&self.config)
     }
 }
 
@@ -117,6 +129,51 @@ mod tests {
     use clap::Parser;
     use std::fs;
     use wallet::RootSecret;
+
+    #[test]
+    fn fixed_payout_accepts_canonical_v5_and_preserves_no_payout() {
+        let mut config = test_config(Path::new("unused"), 0x207f_ffff, "safe", false);
+        assert!(SoloPayoutFile::from_config(&config).unwrap().is_none());
+        assert!(fixed_payout(&config).unwrap().is_none());
+        let address = RootSecret::from_bytes([45; 32])
+            .derive()
+            .poseidon2_v8_address(7)
+            .unwrap()
+            .shielded_address();
+        config.miner_address = Some(address.encode().unwrap());
+        assert!(SoloPayoutFile::from_config(&config).unwrap().is_none());
+        assert_eq!(fixed_payout(&config).unwrap(), Some(address));
+    }
+
+    #[test]
+    fn fixed_payout_rejects_invalid_config_before_storage_or_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("must-stay-absent");
+        let mut config = test_config(&base, 0x207f_ffff, "safe", false);
+        let encoded = RootSecret::from_bytes([46; 32])
+            .derive()
+            .poseidon2_v8_address(0)
+            .unwrap()
+            .shielded_address()
+            .encode()
+            .unwrap();
+        // Synthetic v3/Gamma prefix and width, deliberately invalid checksum.
+        let legacy_shape = format!("shca1qvps{}", "q".repeat(2625));
+        for malformed in [
+            String::new(),
+            legacy_shape,
+            encoded.to_ascii_uppercase(),
+            format!("{encoded} "),
+            encoded[..encoded.len() - 1].to_owned(),
+        ] {
+            config.miner_address = Some(malformed);
+            let Err(err) = NativeNode::open(config.clone()) else {
+                panic!("node accepted an invalid fixed payout");
+            };
+            assert!(err.to_string().contains("HEGEMON_MINER_ADDRESS"));
+            assert!(!base.exists());
+        }
+    }
 
     #[test]
     fn launcher_schedule_flag_is_accepted_by_the_native_node() {

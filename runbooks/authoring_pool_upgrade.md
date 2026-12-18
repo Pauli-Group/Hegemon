@@ -14,7 +14,7 @@ Current production shape:
 
 Do **not** provision `hegemon-prover` or `hegemon-prover-worker` as part of this rollout.
 
-Before doing any server work, follow [config/testnet-initialization.md](/Users/pldd/Projects/Reflexivity/Hegemon/config/testnet-initialization.md). The laptop-created `hegemon-boot-wallet` address must be configured as `HEGEMON_MINER_ADDRESS` on the authoring node. Do not copy the wallet store to the server.
+For v0.12 obtain the approved payout from the operator’s full wallet. Set `HEGEMON_MINER_ADDRESS` to the complete, validated v5 public address. Watch-only wallets cannot issue one. Keep wallet stores and secrets off the authoring host.
 
 ## 2. Network invariants
 
@@ -49,7 +49,7 @@ Recommended operator checks:
 
 - same release binary and protocol manifest as the rest of the testnet,
 - `HEGEMON_SEEDS` set exactly to the approved list,
-- `HEGEMON_MINER_ADDRESS` set to the laptop boot-wallet address,
+- `HEGEMON_MINER_ADDRESS` set to the verified public payout for the selected release,
 - retention settings pinned explicitly on testnet if wallets need full ciphertext/proof history.
 
 ## 4. Desktop role guidance

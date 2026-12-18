@@ -1828,48 +1828,126 @@ impl std::fmt::Display for NativeAsertResolutionDeferred {
 
 impl std::error::Error for NativeAsertResolutionDeferred {}
 
+const CHUNK_PUBLICATION_WAIT: Duration = Duration::from_secs(1);
+
+#[derive(Debug, thiserror::Error)]
+#[error("block publication in progress, retry the same chunk")]
+pub(super) struct NativeChunkPublicationBusy;
+
+/// Take ownership of both writer epochs so no writer can drop them between
+/// detecting a failed publication and making fail-stop visible to readers.
+/// Fields drop in order, including on an early commit or durability error.
+struct NativeCanonicalPublication<'a> {
+    node: &'a NativeNode,
+    _publication: parking_lot::RwLockWriteGuard<'a, ()>,
+    _block_store: parking_lot::MutexGuard<'a, ()>,
+    _pending: parking_lot::MutexGuard<'a, ()>,
+}
+
+impl NativeCanonicalPublication<'_> {
+    fn finish(
+        self,
+        revalidation_error: Option<&'static str>,
+        readback_error: Option<anyhow::Error>,
+        readback_context: &'static str,
+    ) -> Result<()> {
+        if revalidation_error.is_some() || readback_error.is_some() {
+            self.node.poison_native_storage();
+        }
+        drop(self);
+        #[cfg(test)]
+        super::tests::observe_canonical_unlock();
+
+        if let Some(message) = revalidation_error {
+            return Err(anyhow!(message));
+        }
+        if let Some(error) = readback_error {
+            return Err(error.context(readback_context));
+        }
+        Ok(())
+    }
+}
+
+// One completed lookup per walk interval lets historical readers reach an
+// exact cached parent within a single slice. Bound this separately so scans
+// and tip churn cannot displace one another's entire working set.
+const MAX_NATIVE_ASERT_HISTORY_ENTRIES: usize = 4096;
+
+type NativeAsertEntry = (
+    NativePowMetaProjection,
+    NativePowMetaProjection,
+    NativePowMetaProjection,
+);
+
+#[derive(Default)]
+struct NativeAsertEntries<const LIMIT: usize> {
+    entries: BTreeMap<[u8; 32], NativeAsertEntry>,
+    order: VecDeque<[u8; 32]>,
+}
+
+impl<const LIMIT: usize> NativeAsertEntries<LIMIT> {
+    fn insert(&mut self, entry: NativeAsertEntry) {
+        let hash = entry.0.hash;
+        if self.entries.insert(hash, entry).is_none() {
+            self.order.push_back(hash);
+        }
+        if self.order.len() > LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// Memoized ancestry calculations only, never block/proof validity authority.
 /// A cache hit must match the exact parent projection and reread both anchor rows.
-/// Both maps are volatile and independently bounded. Only the fully verified
+/// All maps are volatile and independently bounded. Only the fully verified
 /// startup chain seeds fresh entries. Pending walks never authorize a target.
 #[derive(Default)]
 pub(super) struct NativeAsertAnchorCache {
-    entries: BTreeMap<
-        [u8; 32],
-        (
-            NativePowMetaProjection,
-            NativePowMetaProjection,
-            NativePowMetaProjection,
-        ),
-    >,
-    order: VecDeque<[u8; 32]>,
+    // A walk started before stored-branch publication may finish afterwards.
+    // Its result cannot repopulate the replacement cache.
+    epoch: u64,
+    recent: NativeAsertEntries<MAX_NATIVE_ASERT_CACHE_ENTRIES>,
+    history: NativeAsertEntries<MAX_NATIVE_ASERT_HISTORY_ENTRIES>,
     progress: BTreeMap<[u8; 32], (NativePowMetaProjection, NativePowMetaProjection)>,
     progress_order: VecDeque<[u8; 32]>,
 }
 
 impl NativeAsertAnchorCache {
-    /// Reuse ancestry already checked by full canonical startup replay. A bare
-    /// height index, peer claim or stored checkpoint cannot supply this input.
-    fn seed_verified_tip(&mut self, snapshot: &ValidatedCanonicalChainSnapshot) -> Result<()> {
-        let chain = snapshot.blocks();
-        let tip = chain
-            .last()
-            .ok_or_else(|| anyhow!("missing verified canonical tip"))?;
+    /// Only for the verified startup snapshot or the exact projections
+    /// matched by full streaming replay. A height index alone is insufficient.
+    fn from_verified_history<T>(
+        chain: &[T],
+        project: impl Fn(&T) -> NativePowMetaProjection,
+    ) -> Result<Self> {
+        let mut cache = Self::default();
+        let tip = project(
+            chain
+                .last()
+                .ok_or_else(|| anyhow!("missing verified canonical tip"))?,
+        );
         let Some(activation) = native_asert_activation_height(&tip.chain_id, tip.height) else {
-            return Ok(());
+            return Ok(cache);
         };
         let first = usize::try_from(activation)
             .map_err(|_| anyhow!("native ASERT activation index overflow"))?;
         let anchor_index = first
             .checked_sub(1)
             .ok_or_else(|| anyhow!("native ASERT activation missing anchor"))?;
-        let parent_index = anchor_index
-            .checked_sub(1)
-            .ok_or_else(|| anyhow!("native ASERT activation missing anchor parent"))?;
+        // A launch at H1 authenticates the same genesis projection twice.
+        // The virtual time reference is derived in the ASERT helper only.
+        let parent_index = if activation == 1 {
+            anchor_index
+        } else {
+            anchor_index
+                .checked_sub(1)
+                .ok_or_else(|| anyhow!("native ASERT activation missing anchor parent"))?
+        };
         let projection = |index| {
             chain
                 .get(index)
-                .map(NativePowMetaProjection::from)
+                .map(&project)
                 .ok_or_else(|| anyhow!("missing verified ASERT ancestor at height {index}"))
         };
         let anchor = projection(anchor_index)?;
@@ -1880,10 +1958,19 @@ impl NativeAsertAnchorCache {
         // recent suffix for this and short backfills, oldest first. Normal
         // cache hits still compare the exact parent and reread both anchors.
         let start = first.max(chain.len().saturating_sub(MAX_NATIVE_ASERT_CACHE_ENTRIES));
-        for parent in chain.iter().skip(start) {
-            self.insert(parent.into(), anchor, anchor_parent);
+        // Heights select which projections to retain, never which branch
+        // to trust. Lookup still requires a hash reached via actual links.
+        let stride = MAX_NATIVE_ASERT_ANCESTRY_HOPS_PER_CALL;
+        let oldest = first.max(start.saturating_sub(MAX_NATIVE_ASERT_HISTORY_ENTRIES * stride));
+        for index in (oldest.next_multiple_of(stride)..start).step_by(stride) {
+            cache
+                .history
+                .insert((projection(index)?, anchor, anchor_parent));
         }
-        Ok(())
+        for parent in chain.iter().skip(start) {
+            cache.insert(project(parent), anchor, anchor_parent);
+        }
+        Ok(cache)
     }
 
     fn insert(
@@ -1892,17 +1979,23 @@ impl NativeAsertAnchorCache {
         anchor: NativePowMetaProjection,
         anchor_parent: NativePowMetaProjection,
     ) {
-        if !self.entries.contains_key(&parent.hash) {
-            self.order.push_back(parent.hash);
+        let entry = (parent, anchor, anchor_parent);
+        self.recent.insert(entry);
+        if parent
+            .height
+            .is_multiple_of(MAX_NATIVE_ASERT_ANCESTRY_HOPS_PER_CALL as u64)
+        {
+            self.history.insert(entry);
         }
-        self.entries
-            .insert(parent.hash, (parent, anchor, anchor_parent));
         self.remove_progress(&parent.hash);
-        while self.order.len() > MAX_NATIVE_ASERT_CACHE_ENTRIES {
-            if let Some(hash) = self.order.pop_front() {
-                self.entries.remove(&hash);
-            }
-        }
+    }
+
+    fn lookup(&self, hash: &[u8; 32]) -> Option<NativeAsertEntry> {
+        self.recent
+            .entries
+            .get(hash)
+            .or_else(|| self.history.entries.get(hash))
+            .copied()
     }
 
     fn remember_progress(
@@ -1939,6 +2032,56 @@ mod asert_cache_tests {
     use super::*;
 
     #[test]
+    fn asert_cache_premainnet_stored_header_identity_across_schedules() {
+        use consensus_light_client::{
+            native_rules_hash, native_time_rolling_active, BITCOIN80_VERSION, PREMAINNET_CHAIN_ID,
+        };
+
+        // Standalone synthetic headers exercise the stored prefix and DA
+        // tail under the real schedules. No chain or checkpoint is admitted.
+        for height in [18_659, 18_660, 28_859, 28_860, 40_864] {
+            let mut row = genesis_meta(0x207f_ffff).unwrap();
+            row.chain_id = PREMAINNET_CHAIN_ID;
+            row.height = height;
+            row.header_mmr_len = height;
+            row.timestamp_ms = 1_800_000_000_000 + height * 60_000;
+            row.rules_hash = native_rules_hash(&row.chain_id, height);
+            row.mining_version = (height >= 18_660).then_some(BITCOIN80_VERSION | 0x20);
+            assert_eq!(
+                native_time_rolling_active(&row.chain_id, height),
+                height >= 28_860
+            );
+            for nonce in 0..4096 {
+                row.nonce = nonce_from_counter(nonce);
+                row.hash = pow_header_from_meta(&row).pow_hash();
+                if native_seal_meets_target(&row.hash, row.pow_bits) {
+                    break;
+                }
+            }
+            row.work_hash = row.hash;
+            let inspect = |meta: &NativeBlockMeta| {
+                inspect_native_pow_metadata_bincode_exact(
+                    &bincode::serialize(meta).unwrap(),
+                    Some(meta),
+                    "ASERT test",
+                    true,
+                )
+            };
+            assert_eq!(inspect(&row).unwrap(), ((&row).into(), true));
+            let mut changed = row.clone();
+            changed.timestamp_ms += 1_000;
+            assert!(inspect(&changed).is_err());
+            let mut changed = row.clone();
+            changed.da_root[0] ^= 1;
+            assert!(inspect(&changed).is_err());
+            if row.mining_version.is_some() {
+                row.mining_version = Some(BITCOIN80_VERSION | 0x40);
+                assert!(inspect(&row).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn asert_cache_replacements_and_eviction_are_bounded() {
         let mut cache = NativeAsertAnchorCache::default();
         let row = NativePowMetaProjection {
@@ -1959,25 +2102,45 @@ mod asert_cache_tests {
             cache.insert(parent, row, row);
             cache.remember_progress(parent, row);
             cache.remember_progress(parent, row);
-            assert_eq!(cache.entries.len(), cache.order.len());
-            assert!(cache.entries.len() <= 256);
+            assert_eq!(cache.recent.entries.len(), cache.recent.order.len());
+            assert!(cache.recent.entries.len() <= 256);
             assert_eq!(cache.progress.len(), cache.progress_order.len());
             assert!(cache.progress.len() <= 256);
         }
         let mut oldest_hash = row.hash;
         oldest_hash[..8].copy_from_slice(&0u64.to_le_bytes());
-        assert!(!cache.entries.contains_key(&oldest_hash));
+        assert!(!cache.recent.entries.contains_key(&oldest_hash));
         assert!(!cache.progress.contains_key(&oldest_hash));
-        assert_eq!(cache.entries.len(), 256);
+        assert_eq!(cache.recent.entries.len(), 256);
         assert_eq!(cache.progress.len(), 256);
         let mut newest_hash = row.hash;
         newest_hash[..8].copy_from_slice(&299u64.to_le_bytes());
-        assert!(cache.entries.contains_key(&newest_hash));
+        assert!(cache.recent.entries.contains_key(&newest_hash));
         assert!(cache.progress.contains_key(&newest_hash));
         let newest_parent = cache.progress[&newest_hash].0;
         cache.insert(newest_parent, row, row);
         assert!(!cache.progress.contains_key(&newest_hash));
         assert_eq!(cache.progress.len(), cache.progress_order.len());
+
+        // Repeatedly replace the same hash and then evict it from both
+        // tiers. Only completed resolutions at the stride enter history.
+        let stride = MAX_NATIVE_ASERT_ANCESTRY_HOPS_PER_CALL as u64;
+        assert!(cache.history.entries.is_empty());
+        for index in 0..=MAX_NATIVE_ASERT_HISTORY_ENTRIES as u64 {
+            let mut parent = row;
+            parent.height = (index + 1) * stride;
+            parent.hash[..8].copy_from_slice(&index.to_le_bytes());
+            cache.insert(parent, row, row);
+            cache.insert(parent, row, row);
+        }
+        assert_eq!(
+            cache.history.entries.len(),
+            MAX_NATIVE_ASERT_HISTORY_ENTRIES
+        );
+        assert_eq!(cache.history.order.len(), MAX_NATIVE_ASERT_HISTORY_ENTRIES);
+        assert!(cache.lookup(&oldest_hash).is_none());
+        assert!(!cache.recent.entries.contains_key(&newest_hash));
+        assert_eq!(cache.lookup(&newest_hash).unwrap().0.height, 300 * stride);
     }
 }
 
@@ -1987,10 +2150,10 @@ fn validate_native_asert_anchor(
     anchor: NativePowMetaProjection,
     anchor_parent: NativePowMetaProjection,
 ) -> Result<()> {
-    if activation < 2
-        || anchor.height.checked_add(1) != Some(activation)
-        || anchor_parent.height.checked_add(1) != Some(anchor.height)
-        || anchor.parent_hash != anchor_parent.hash
+    if anchor.height.checked_add(1) != Some(activation)
+        || (activation == 1 && (anchor != anchor_parent || anchor.parent_hash != [0; 32]))
+        || (activation != 1 && (anchor_parent.height.checked_add(1) != Some(anchor.height)
+            || anchor.parent_hash != anchor_parent.hash))
         || anchor.chain_id != chain_id
         || anchor_parent.chain_id != chain_id
         || anchor.rules_hash != consensus_light_client::native_rules_hash(&chain_id, anchor.height)
@@ -1998,7 +2161,7 @@ fn validate_native_asert_anchor(
             != consensus_light_client::native_rules_hash(&chain_id, anchor_parent.height)
         || anchor.hash != anchor.work_hash
         || anchor_parent.hash != anchor_parent.work_hash
-        || anchor.timestamp_ms <= anchor_parent.timestamp_ms
+        || (activation != 1 && anchor.timestamp_ms <= anchor_parent.timestamp_ms)
     {
         return Err(anyhow!("native ASERT anchor ancestry mismatch"));
     }
@@ -2091,10 +2254,24 @@ fn required_bincode_u64(bytes: &[u8], cursor: &mut usize, label: &str, field: &s
     Ok(u64::from_le_bytes(raw))
 }
 
+fn verify_asert_header_identity(meta: &NativeBlockMeta) -> Result<()> {
+    validate_native_mining_payload(meta)?;
+    if pow_header_from_meta(meta).pow_hash() != meta.hash
+        || !native_seal_meets_target(&meta.hash, meta.pow_bits)
+    {
+        return Err(anyhow!(
+            "native ASERT ancestor header hash or seal mismatch at height {}",
+            meta.height
+        ));
+    }
+    Ok(())
+}
+
 fn inspect_native_pow_metadata_bincode_exact(
     bytes: &[u8],
     expected: Option<&NativeBlockMeta>,
     label: &str,
+    verify_asert_header: bool,
 ) -> Result<(NativePowMetaProjection, bool)> {
     validate_native_block_meta_bincode_budget(bytes, label)?;
     let payload_offset = native_mining_meta_payload_offset(bytes);
@@ -2203,6 +2380,40 @@ fn inspect_native_pow_metadata_bincode_exact(
             && meta.da_sample_count == da_sample_count
             && meta.da_blob_len == da_blob_len
             && meta.da_chunk_count == da_chunk_count;
+    }
+    if verify_asert_header {
+        // Use the normal height/version-aware PoW preimage, including the
+        // trailing DA commitment. The header commits the action root, so no
+        // action payloads need to be copied or decoded for an ancestor.
+        verify_asert_header_identity(&NativeBlockMeta {
+            mining_version,
+            chain_id: prefix.chain_id,
+            rules_hash: prefix.rules_hash,
+            height: prefix.height,
+            hash: prefix.hash,
+            parent_hash: prefix.parent_hash,
+            state_root: *prefix.state_root,
+            kernel_root: *prefix.kernel_root,
+            nullifier_root: *prefix.nullifier_root,
+            extrinsics_root: prefix.extrinsics_root,
+            message_root: *prefix.message_root,
+            message_count: prefix.message_count,
+            header_mmr_root: prefix.header_mmr_root,
+            header_mmr_len: prefix.header_mmr_len,
+            timestamp_ms: prefix.timestamp_ms,
+            pow_bits: prefix.pow_bits,
+            nonce: prefix.nonce,
+            work_hash: prefix.work_hash,
+            cumulative_work: *prefix.cumulative_work,
+            supply_digest: prefix.supply_digest,
+            tx_count: prefix.tx_count,
+            action_bytes: Vec::new(),
+            da_root: da_root.try_into().expect("checked DA root length"),
+            da_chunk_size,
+            da_sample_count,
+            da_blob_len,
+            da_chunk_count,
+        })?;
     }
     Ok((projection, exact_match))
 }
@@ -2326,6 +2537,9 @@ impl NativeNode {
             || (config.seeds.is_empty() && config.permits_empty_seed_authoring());
         let selected_chain_id = config.chain_id();
         let node = Arc::new(Self {
+            asert_genesis: (native_asert_activation_height(&selected_chain_id, 1) == Some(1))
+                .then(|| genesis_meta_for_network(config.pow_bits, &config.network))
+                .transpose()?,
             config,
             solo_payout,
             public_rpc_admission,
@@ -2399,6 +2613,7 @@ impl NativeNode {
             canonical_import_lock: Mutex::new(()),
             pending_action_persistence_lock: Mutex::new(()),
             block_store_persistence_lock: Mutex::new(()),
+            block_publication: RwLock::new(()),
             pending_action_generation: AtomicU64::new(0),
             native_storage_poisoned: AtomicBool::new(false),
             work_template_build_lock: Mutex::new(()),
@@ -2456,11 +2671,13 @@ impl NativeNode {
             #[cfg(test)]
             sync_chunk_record_decode_count: AtomicU64::new(0),
         });
-        Self::ensure_ciphertext_archive_index(&node, &canonical_chain)?;
+        let startup_checkpoints =
+            Self::ensure_ciphertext_archive_index(&node, &canonical_chain)?;
         node.sanitize_persisted_pending_smallwood_actions()?;
-        node.asert_anchor_cache
-            .lock()
-            .seed_verified_tip(&canonical_chain)?;
+        *node.asert_anchor_cache.lock() =
+            NativeAsertAnchorCache::from_verified_history(canonical_chain.blocks(), |meta| {
+                meta.into()
+            })?;
         // Apply repairable metadata only after every canonical PoW, miner,
         // state, bridge, index, pending-action, and proof startup gate above
         // has succeeded. A rejected open must not repair the genesis marker.
@@ -2472,6 +2689,11 @@ impl NativeNode {
             &node.config.network,
         )?;
         node.ensure_current_canonical_checkpoint()?;
+        // Nothing from the reconstruction is usable until forward proof replay,
+        // state comparison, pending validation and index checks have all passed.
+        for checkpoint in startup_checkpoints {
+            node.remember_canonical_checkpoint_in_process(checkpoint);
+        }
         drop(canonical_chain);
         info!(
             height = node.state.read().best.height,
@@ -2516,6 +2738,24 @@ impl NativeNode {
 
     fn poison_native_storage(&self) {
         self.native_storage_poisoned.store(true, Ordering::Release);
+        #[cfg(test)]
+        super::tests::check_poison_before_unlock(self);
+    }
+
+    fn begin_canonical_publication<'a>(
+        &'a self,
+        block_store: parking_lot::MutexGuard<'a, ()>,
+        pending: parking_lot::MutexGuard<'a, ()>,
+    ) -> Result<NativeCanonicalPublication<'a>> {
+        let publication = self.block_publication.write();
+        // Another writer may have failed while this writer waited.
+        self.ensure_native_storage_healthy()?;
+        Ok(NativeCanonicalPublication {
+            node: self,
+            _publication: publication,
+            _block_store: block_store,
+            _pending: pending,
+        })
     }
 
     pub(crate) fn set_sync_sender(&self, sync_tx: ProtocolSender) {
@@ -3880,6 +4120,64 @@ impl NativeNode {
             Self::sync_request_rate_limit_entries_before_insert(current_entries, max_entries)
                 .saturating_add(1)
         }
+    }
+
+    /// An equal compact announcement needs no range request. On a seeded
+    /// restart it can also be the only prompt to recheck our already replayed
+    /// canonical head. Never promote the wire hint or replace a sync target.
+    pub(super) fn observe_reopened_canonical_head(
+        &self,
+        peer_id: PeerId,
+        tip: NativeSyncTipAnnouncement,
+    ) -> Result<bool> {
+        if self.config.seeds.is_empty()
+            || self.config.bootstrap_mining_authoring
+            || tip.best_height == 0
+            || tip.best_hash == [0; 32]
+            || self.sync_target_observed.load(Ordering::SeqCst)
+            || self.sync_target_height.load(Ordering::Relaxed) != 0
+        {
+            return Ok(false);
+        }
+
+        {
+            let state = self.state.read();
+            let best = &state.best;
+            if best.height != tip.best_height || best.hash != tip.best_hash {
+                return Ok(false);
+            }
+            self.ensure_native_storage_healthy()?;
+            self.verify_persisted_canonical_head(best, "seeded restart canonical head")?;
+
+            // Check the pristine startup tuple *after* readback, in writer
+            // lock order. Do not clear another peer's cursor or pending work.
+            let target_hash = self.sync_target_hash.lock();
+            let target_peer = self.sync_target_peer.lock();
+            let requests = self.outbound_sync_requests.lock();
+            let cursor = self.sync_recovery_cursor.lock();
+            if self.sync_target_observed.load(Ordering::SeqCst)
+                || self.mining_sync_gate_open.load(Ordering::SeqCst)
+                || self.sync_target_height.load(Ordering::Relaxed) != 0
+                || target_hash.is_some()
+                || target_peer.is_some()
+                || self.sync_target_unverified_peer_hint.load(Ordering::Relaxed)
+                || !requests.is_empty()
+                || cursor.is_some()
+                || self.sync_import_in_flight()
+                || self
+                    .sync_unverified_target_deferred_during_import
+                    .lock()
+                    .is_some()
+                || self.native_sync_peer_has_unverified_target_cooldown(peer_id)
+            {
+                return Ok(false);
+            }
+            self.ensure_native_storage_healthy()?;
+            self.sync_target_height.store(best.height, Ordering::Relaxed);
+            self.sync_target_observed.store(true, Ordering::SeqCst);
+        }
+        self.refresh_mining_sync_gate();
+        Ok(true)
     }
 
     pub(crate) fn refresh_mining_sync_gate(&self) {
@@ -7708,6 +8006,7 @@ impl NativeNode {
         )?;
         self.remember_checkpoint_rows_in_process(&checkpoint_rows)?;
 
+        let publication = self.begin_canonical_publication(block_store_epoch, persistence_epoch)?;
         self.commit_mined_block_atomically(
             &actions,
             &pending_action_effects,
@@ -7754,18 +8053,11 @@ impl NativeNode {
                 "native canonical state changed after durable mined-block commit; durable state was published and storage fail-stop engaged",
             )
         };
-        drop(block_store_epoch);
-        drop(persistence_epoch);
-        if let Some(publication_revalidation_error) = publication_revalidation_error {
-            self.poison_native_storage();
-            return Err(anyhow!(publication_revalidation_error));
-        }
-        if let Some(readback_error) = readback_error {
-            self.poison_native_storage();
-            return Err(readback_error.context(
-                "native mined block committed and published but readback failed; storage fail-stop engaged",
-            ));
-        }
+        publication.finish(
+            publication_revalidation_error,
+            readback_error,
+            "native mined block committed and published but readback failed; storage fail-stop engaged",
+        )?;
         self.blocks_found.fetch_add(1, Ordering::Relaxed);
         self.broadcast_block_announce(&meta);
         info!(
@@ -7947,6 +8239,8 @@ impl NativeNode {
                     &next_state.header_mmr_peaks,
                 )?;
                 self.remember_checkpoint_rows_in_process(&checkpoint_rows)?;
+                let publication =
+                    self.begin_canonical_publication(block_store_epoch, persistence_epoch)?;
                 self.commit_mined_block_atomically(
                     &actions,
                     &planned,
@@ -7992,18 +8286,11 @@ impl NativeNode {
                         "native canonical state changed after durable announced-tip commit; durable state was published and storage fail-stop engaged",
                     )
                 };
-                drop(block_store_epoch);
-                drop(persistence_epoch);
-                if let Some(publication_revalidation_error) = publication_revalidation_error {
-                    self.poison_native_storage();
-                    return Err(anyhow!(publication_revalidation_error));
-                }
-                if let Some(readback_error) = readback_error {
-                    self.poison_native_storage();
-                    return Err(readback_error.context(
-                        "native announced tip committed and published but readback failed; storage fail-stop engaged",
-                    ));
-                }
+                publication.finish(
+                    publication_revalidation_error,
+                    readback_error,
+                    "native announced tip committed and published but readback failed; storage fail-stop engaged",
+                )?;
             } else {
                 // Persist the independently verified child before attempting a
                 // branch flip. If another canonical writer wins the race, the
@@ -8129,6 +8416,8 @@ impl NativeNode {
         let fork_value = fork_record.encode();
         let verified_key = native_verified_block_record_key(&meta.hash);
         let verified_digest = native_verified_block_body_digest_from_encoded(&block_record)?;
+        let _publication = self.block_publication.write();
+        self.ensure_native_storage_healthy()?;
         let persist_result: sled::transaction::TransactionResult<(), std::convert::Infallible> =
             (&self.block_tree, &self.meta_tree).transaction(|(block_tree, meta_tree)| {
                 block_tree.insert(meta.hash.to_vec(), block_record.clone())?;
@@ -8433,6 +8722,8 @@ impl NativeNode {
         for &meta in metas {
             batch.insert(meta.hash.to_vec(), bincode::serialize(meta)?);
         }
+        let _publication = self.block_publication.write();
+        self.ensure_native_storage_healthy()?;
         self.block_tree
             .apply_batch(batch)
             .with_context(|| format!("persist {durability_context}"))?;
@@ -8715,41 +9006,9 @@ impl NativeNode {
         height: u64,
     ) -> Result<NativeBlockMeta> {
         let meta = self.load_canonical_block_at_height_unverified(height)?;
-        let parent = if meta.height == 0 {
-            None
-        } else {
-            Some(self.load_canonical_block_at_height_unverified(height.saturating_sub(1))?)
-        };
-        self.verify_loaded_canonical_sync_block(&meta, parent.as_ref())?;
-        Ok(meta)
-    }
-
-    fn verify_loaded_canonical_sync_block(
-        &self,
-        meta: &NativeBlockMeta,
-        parent: Option<&NativeBlockMeta>,
-    ) -> Result<()> {
-        if meta.height == 0 {
-            verify_native_block_meta_projection(None, meta, None)
-                .context("validate genesis native sync block metadata")?;
-        } else {
-            let parent = parent.ok_or_else(|| {
-                anyhow!(
-                    "missing canonical parent metadata for native sync block {} ({})",
-                    meta.height,
-                    hex32(&meta.hash)
-                )
-            })?;
-            let expected_pow_bits = self.expected_canonical_child_pow_bits(&parent)?;
-            verify_native_block_meta_projection(Some(&parent), meta, Some(expected_pow_bits))
-                .with_context(|| {
-                    format!(
-                        "validate canonical native sync block metadata at height {} ({})",
-                        meta.height,
-                        hex32(&meta.hash)
-                    )
-                })?;
-            verify_canonical_sync_block_body(meta).with_context(|| {
+        self.verify_loaded_canonical_header(&meta)?;
+        if meta.height != 0 {
+            verify_canonical_sync_block_body(&meta).with_context(|| {
                 format!(
                     "validate canonical native sync block body at height {} ({})",
                     meta.height,
@@ -8757,7 +9016,24 @@ impl NativeNode {
                 )
             })?;
         }
-        Ok(())
+        Ok(meta)
+    }
+
+    fn verify_loaded_canonical_header(&self, meta: &NativeBlockMeta) -> Result<()> {
+        if meta.height == 0 {
+            return verify_native_block_meta_projection(None, meta, None)
+                .context("validate genesis native sync block metadata");
+        }
+        let parent = self.load_canonical_block_at_height_unverified(meta.height - 1)?;
+        let expected_pow_bits = self.expected_canonical_child_pow_bits(&parent)?;
+        verify_native_block_meta_projection(Some(&parent), meta, Some(expected_pow_bits))
+            .with_context(|| {
+                format!(
+                    "validate canonical native sync block metadata at height {} ({})",
+                    meta.height,
+                    hex32(&meta.hash)
+                )
+            })
     }
 
     pub(crate) fn load_canonical_block_at_height_unverified(
@@ -8952,13 +9228,27 @@ impl NativeNode {
         expected: Option<&NativeBlockMeta>,
         context: &str,
     ) -> Result<Option<(NativePowMetaProjection, bool)>> {
+        self.inspect_stored_pow_metadata_inner(hash, expected, context, false)
+    }
+
+    fn inspect_stored_pow_metadata_inner(
+        &self,
+        hash: &[u8; 32],
+        expected: Option<&NativeBlockMeta>,
+        context: &str,
+        verify_asert_header: bool,
+    ) -> Result<Option<(NativePowMetaProjection, bool)>> {
         #[cfg(test)]
         self.block_meta_load_count.fetch_add(1, Ordering::Relaxed);
         let Some(bytes) = self.block_tree.get(hash)? else {
             return Ok(None);
         };
-        let (projection, exact_match) =
-            inspect_native_pow_metadata_bincode_exact(&bytes, expected, context)?;
+        let (projection, exact_match) = inspect_native_pow_metadata_bincode_exact(
+            &bytes,
+            expected,
+            context,
+            verify_asert_header,
+        )?;
         if projection.hash != *hash {
             return Err(anyhow!(
                 "stored native block hash mismatch: key={} embedded={}",
@@ -9407,6 +9697,15 @@ impl NativeNode {
         let activation = native_asert_activation_height(&parent.chain_id, child_height)
             .ok_or_else(|| anyhow!("native ASERT anchor requested before activation"))?;
         let load = |hash: &[u8; 32]| -> Result<NativePowMetaProjection> {
+            if let Some(genesis) = self.asert_genesis.as_ref().filter(|g| &g.hash == hash) {
+                let (projection, exact) = self
+                    .inspect_stored_pow_metadata(hash, Some(genesis), "native ASERT genesis")?
+                    .ok_or_else(|| anyhow!("native ASERT missing genesis"))?;
+                if !exact {
+                    return Err(anyhow!("native ASERT stored genesis differs from manifest"));
+                }
+                return Ok(projection);
+            }
             if let Some(row) = validated_batch_prefix
                 .iter()
                 .rev()
@@ -9414,29 +9713,41 @@ impl NativeNode {
             {
                 return Ok(NativePowMetaProjection::from(row));
             }
-            self.inspect_stored_pow_metadata(hash, None, "native ASERT ancestor")?
+            self.inspect_stored_pow_metadata_inner(hash, None, "native ASERT ancestor", true)?
                 .map(|(projection, _)| projection)
                 .ok_or_else(|| anyhow!("native ASERT missing ancestor {}", hex32(hash)))
         };
         let original = NativePowMetaProjection::from(parent);
-        let progress = self
-            .asert_anchor_cache
-            .lock()
-            .progress
-            .get(&original.hash)
-            .copied();
+        let (epoch, progress) = {
+            let cache = self.asert_anchor_cache.lock();
+            (cache.epoch, cache.progress.get(&original.hash).copied())
+        };
         let mut cursor = if let Some((saved_original, saved_cursor)) = progress {
-            if saved_original != original
-                || load(&original.hash)? != original
-                || load(&saved_cursor.hash)? != saved_cursor
-            {
-                self.asert_anchor_cache
-                    .lock()
-                    .remove_progress(&original.hash);
-                return Err(anyhow!("native ASERT resumed ancestry metadata changed"));
+            let recheck = || -> Result<()> {
+                if saved_original != original
+                    || load(&original.hash)? != original
+                    || load(&saved_cursor.hash)? != saved_cursor
+                {
+                    return Err(anyhow!("saved ASERT projection mismatch"));
+                }
+                Ok(())
+            };
+            if let Err(error) = recheck() {
+                let mut cache = self.asert_anchor_cache.lock();
+                if cache.epoch == epoch {
+                    cache.remove_progress(&original.hash);
+                }
+                return Err(error.context("native ASERT resumed ancestry metadata changed"));
             }
             saved_cursor
         } else {
+            if parent.height == 0 {
+                if self.asert_genesis.as_ref() != Some(parent) || load(&parent.hash)? != original {
+                    return Err(anyhow!("native ASERT genesis identity mismatch"));
+                }
+            } else {
+                verify_asert_header_identity(parent)?;
+            }
             original
         };
         let mut hops = 0usize;
@@ -9450,29 +9761,29 @@ impl NativeNode {
                 return Err(anyhow!("native ASERT ancestor identity mismatch"));
             }
             if cursor.height == activation - 1 {
-                break (cursor, load(&cursor.parent_hash)?);
+                break (cursor, if activation == 1 { cursor } else { load(&cursor.parent_hash)? });
             }
-            let cached = self
-                .asert_anchor_cache
-                .lock()
-                .entries
-                .get(&cursor.hash)
-                .copied();
+            let cached = self.asert_anchor_cache.lock().lookup(&cursor.hash);
             if let Some((cached_parent, anchor, anchor_parent)) = cached {
                 if cached_parent != cursor {
                     return Err(anyhow!("native ASERT cached parent projection mismatch"));
                 }
                 // Retained metadata is never trusted simply because an earlier
                 // calculation cached it. Reread exact anchor identities.
-                if load(&anchor.hash)? != anchor || load(&anchor_parent.hash)? != anchor_parent {
-                    return Err(anyhow!("native ASERT cached anchor metadata changed"));
+                for row in [anchor, anchor_parent] {
+                    if load(&row.hash).context("native ASERT cached anchor metadata changed")?
+                        != row
+                    {
+                        return Err(anyhow!("native ASERT cached anchor metadata changed"));
+                    }
                 }
                 break (anchor, anchor_parent);
             }
             if hops == MAX_NATIVE_ASERT_ANCESTRY_HOPS_PER_CALL {
-                self.asert_anchor_cache
-                    .lock()
-                    .remember_progress(original, cursor);
+                let mut cache = self.asert_anchor_cache.lock();
+                if cache.epoch == epoch {
+                    cache.remember_progress(original, cursor);
+                }
                 return Err(NativeAsertResolutionDeferred {
                     parent_hash: original.hash,
                     resume_height: cursor.height,
@@ -9490,9 +9801,15 @@ impl NativeNode {
             hops += 1;
         };
         validate_native_asert_anchor(parent.chain_id, activation, anchor, anchor_parent)?;
-        self.asert_anchor_cache
-            .lock()
-            .insert(original, anchor, anchor_parent);
+        if activation == 1
+            && self.asert_genesis.as_ref().map(NativePowMetaProjection::from) != Some(anchor)
+        {
+            return Err(anyhow!("native ASERT anchor differs from manifest genesis"));
+        }
+        let mut cache = self.asert_anchor_cache.lock();
+        if cache.epoch == epoch {
+            cache.insert(original, anchor, anchor_parent);
+        }
         Ok((anchor, anchor_parent))
     }
 
@@ -9787,13 +10104,14 @@ impl NativeNode {
     #[cfg(test)]
     pub(crate) fn replay_chain_state(&self, chain: &[NativeBlockMeta]) -> Result<NativeState> {
         self.replay_chain_state_with_mode(chain, NativeChainReplayMode::FullVerification)
+            .map(|(state, _)| state)
     }
 
     fn replay_chain_state_with_mode(
         &self,
         chain: &[NativeBlockMeta],
         mode: NativeChainReplayMode,
-    ) -> Result<NativeState> {
+    ) -> Result<(NativeState, Vec<NativeCanonicalStateCheckpointV1>)> {
         let reconstruction_started = Instant::now();
         let replay_blocks = chain.len().saturating_sub(1);
         if mode == NativeChainReplayMode::StartupReconstruction {
@@ -9806,6 +10124,9 @@ impl NativeNode {
             .first()
             .cloned()
             .ok_or_else(|| anyhow!("empty native chain replay"))?;
+        let stage_recent = mode == NativeChainReplayMode::StartupReconstruction
+            && consensus_light_client::is_fresh_mainnet_launch(&genesis.chain_id);
+        let mut recent = Vec::new();
         let mut state = Self::replay_state_from_genesis(genesis);
         for (index, meta) in chain.iter().enumerate().skip(1) {
             let expected_pow_bits = native_expected_child_pow_bits_for_chain_index(
@@ -9814,6 +10135,16 @@ impl NativeNode {
                 self.config.pow_bits,
             )?;
             self.replay_block_into_state(&mut state, meta.clone(), expected_pow_bits, mode)?;
+            // Use reconstructed state and the exact canonical body, never a
+            // persisted checkpoint. Retain only the live cache's bounded tail.
+            if stage_recent && chain.len() - index <= MAX_NATIVE_IN_PROCESS_CANONICAL_CHECKPOINTS {
+                recent.push(native_canonical_state_checkpoint(
+                    &state.best,
+                    &state.commitment_tree,
+                    &state.nullifier_accumulator,
+                    &state.header_mmr_peaks,
+                )?);
+            }
             if mode == NativeChainReplayMode::StartupReconstruction
                 && (index % 100 == 0 || index == replay_blocks)
             {
@@ -9833,7 +10164,7 @@ impl NativeNode {
                 "native startup legacy state reconstructed; V8 verification pending"
             );
         }
-        Ok(state)
+        Ok((state, recent))
     }
 
     fn expected_projection_child_pow_bits(
@@ -9855,10 +10186,13 @@ impl NativeNode {
                 .checked_sub(steps)
                 .ok_or_else(|| anyhow!("native ASERT projection missing anchor"))?;
             let anchor = ancestry[index];
-            let anchor_parent = index
-                .checked_sub(1)
-                .and_then(|index| ancestry.get(index))
-                .ok_or_else(|| anyhow!("native ASERT projection missing anchor parent"))?;
+            let anchor_parent = if activation == 1 {
+                &anchor
+            } else {
+                index.checked_sub(1)
+                    .and_then(|index| ancestry.get(index))
+                    .ok_or_else(|| anyhow!("native ASERT projection missing anchor parent"))?
+            };
             validate_native_asert_anchor(parent.chain_id, activation, anchor, *anchor_parent)?;
             return native_asert_expected_pow_bits(
                 parent.height,
@@ -10482,9 +10816,19 @@ impl NativeNode {
         &self,
         anchor_hash: [u8; 32],
         suffix: &[NativeBlockMeta],
-        checkpoint_after_height: Option<u64>,
+        adoption: Option<(u64, &[NativePowMetaProjection])>,
     ) -> std::result::Result<NativeVerifiedSuffixReplay, NativeChainLoadError> {
         let mut ancestry = self.compact_stored_pow_ancestry_to_hash(anchor_hash)?;
+        let checkpoint_after_height = if let Some((height, expected)) = adoption {
+            if !suffix.is_empty() || ancestry.as_slice() != expected {
+                return Err(NativeChainLoadError::Corrupt(anyhow!(
+                    "native stored reorg ancestry changed before replay"
+                )));
+            }
+            Some(height)
+        } else {
+            None
+        };
         let genesis_projection = *ancestry
             .first()
             .ok_or_else(|| anyhow!("empty native streaming replay ancestry"))?;
@@ -10533,6 +10877,8 @@ impl NativeNode {
                 )));
             }
             self.replay_stored_block_into_state(&mut state, meta, expected_pow_bits)?;
+            #[cfg(test)]
+            super::tests::observe_stored_replay();
             if checkpoint_after_height.is_some_and(|height| projection.height > height) {
                 checkpoint_rows.push(Self::canonical_checkpoint_rows(
                     &state.best,
@@ -10854,7 +11200,7 @@ impl NativeNode {
             .replay_stored_ancestry_with_checkpoints_streaming(
                 block_hash,
                 &[],
-                Some(common_ancestor.height),
+                Some((common_ancestor.height, &ancestry)),
             )
             .map_err(|error| {
                 Self::local_canonical_reorg_phase_error("native canonical reorg replay", error)
@@ -10864,6 +11210,11 @@ impl NativeNode {
                 "native canonical reorg replay did not reach the exact target"
             )));
         }
+        // Stage from the exact replay input, without changing live lookups
+        // during validation, competing fork choice, commit or readback.
+        let mut verified_cache =
+            NativeAsertAnchorCache::from_verified_history(&ancestry, |row| *row)
+                .map_err(NativeChainLoadError::Corrupt)?;
         Self::strip_replay_only_meta_payload(&mut replay.state.best);
         let canonical_index_plan = plan_canonical_index_rebuild_from_loader(
             ancestry.len().saturating_sub(1),
@@ -11004,6 +11355,7 @@ impl NativeNode {
             ))
         })?;
         let v8_plan = poseidon2_v8_reorg.as_ref().map(|(_, plan)| plan);
+        let publication = self.begin_canonical_publication(block_store_epoch, persistence_epoch)?;
         self.commit_reorg_state_atomically(
             canonical_index_plan,
             &height_entries,
@@ -11051,6 +11403,11 @@ impl NativeNode {
             replay.state.stablecoin_policy_authorizations =
                 state.stablecoin_policy_authorizations.clone();
             publish_reorganized_state(&mut state, replay.state);
+            if !changed && readback_error.is_none() {
+                let mut cache = self.asert_anchor_cache.lock();
+                verified_cache.epoch = cache.epoch.wrapping_add(1);
+                std::mem::swap(&mut *cache, &mut verified_cache);
+            }
             self.canonical_state_generation
                 .fetch_add(1, Ordering::Release);
             self.pending_action_generation
@@ -11059,18 +11416,11 @@ impl NativeNode {
                 "native canonical state changed after durable stored reorg commit; durable state was published and storage fail-stop engaged",
             )
         };
-        drop(block_store_epoch);
-        drop(persistence_epoch);
-        if let Some(message) = publication_revalidation_error {
-            self.poison_native_storage();
-            return Err(NativeChainLoadError::Corrupt(anyhow!(message)));
-        }
-        if let Some(error) = readback_error {
-            self.poison_native_storage();
-            return Err(NativeChainLoadError::Corrupt(error.context(
-                "native stored reorg committed and published but readback failed; storage fail-stop engaged",
-            )));
-        }
+        publication.finish(
+            publication_revalidation_error,
+            readback_error,
+            "native stored reorg committed and published but readback failed; storage fail-stop engaged",
+        )?;
         Ok(Some(NativeCanonicalReorgPersistence {
             prestored_block_records,
             canonical_transaction_block_record_writes: 0,
@@ -11348,6 +11698,7 @@ impl NativeNode {
                 "native canonical reorg candidate block-record batch",
             )?;
         }
+        let publication = self.begin_canonical_publication(block_store_epoch, persistence_epoch)?;
         self.commit_reorg_suffix_atomically(
             &commit_plan,
             &new_state.best,
@@ -11389,18 +11740,11 @@ impl NativeNode {
                 "native canonical state changed after durable reorg commit; durable state was published and storage fail-stop engaged",
             )
         };
-        drop(block_store_epoch);
-        drop(persistence_epoch);
-        if let Some(publication_revalidation_error) = publication_revalidation_error {
-            self.poison_native_storage();
-            return Err(anyhow!(publication_revalidation_error));
-        }
-        if let Some(readback_error) = readback_error {
-            self.poison_native_storage();
-            return Err(readback_error.context(
-                "native reorg committed and published but readback failed; storage fail-stop engaged",
-            ));
-        }
+        publication.finish(
+            publication_revalidation_error,
+            readback_error,
+            "native reorg committed and published but readback failed; storage fail-stop engaged",
+        )?;
         Ok(())
     }
 
@@ -11782,9 +12126,16 @@ impl NativeNode {
         )
             .map_err(|err| anyhow!("atomic native reorg suffix commit failed: {err}"))?;
         if let Some((store, v8_plan)) = poseidon2_v8_reorg {
+            #[cfg(test)]
+            super::tests::inject_v8_readback_fault(self, &store);
             store
                 .verify_canonical_plan_readback(&v8_plan)
-                .map_err(|error| anyhow!("native V8 reorg commit readback failed: {error}"))?;
+                .map_err(|error| {
+                    // The sled transaction has already committed, but the
+                    // caller has not yet reached its durability/readback path.
+                    self.poison_native_storage();
+                    anyhow!("native V8 reorg commit readback failed: {error}")
+                })?;
         }
         #[cfg(test)]
         {
@@ -12458,9 +12809,16 @@ impl NativeNode {
         )
         .map_err(|err| anyhow!("atomic native mined block commit failed: {err}"))?;
         if let Some((store, plan)) = &v8_commit {
+            #[cfg(test)]
+            super::tests::inject_v8_readback_fault(self, store);
             store
                 .verify_canonical_plan_readback(plan)
-                .map_err(|error| anyhow!("native V8 mined commit readback failed: {error}"))?;
+                .map_err(|error| {
+                    // The sled transaction has already committed, but the
+                    // caller has not yet reached its durability/readback path.
+                    self.poison_native_storage();
+                    anyhow!("native V8 mined commit readback failed: {error}")
+                })?;
         }
         Ok(())
     }
@@ -12504,10 +12862,10 @@ impl NativeNode {
         )
     }
 
-    pub(crate) fn ensure_ciphertext_archive_index(
+    fn ensure_ciphertext_archive_index(
         &self,
         canonical_chain: &ValidatedCanonicalChainSnapshot,
-    ) -> Result<()> {
+    ) -> Result<Vec<NativeCanonicalStateCheckpointV1>> {
         // A checkpoint and its body digest live in the same local sled DB and
         // are therefore diagnostic, not an authenticated proof-validity
         // certificate. Every restart and every reorg replay re-verifies
@@ -12518,7 +12876,7 @@ impl NativeNode {
         // The startup-only reconstruction omits branch-local V8 replay, which
         // would repeatedly reconstruct every earlier parent. The mandatory
         // forward scratch pass below still verifies every canonical V8 block.
-        let replayed_state =
+        let (replayed_state, recent) =
             self.replay_chain_state_with_mode(chain, NativeChainReplayMode::StartupReconstruction)?;
         self.reconcile_poseidon2_v8_canonical_history(chain)?;
         self.validate_loaded_state_matches_replay(&replayed_state)?;
@@ -12533,7 +12891,7 @@ impl NativeNode {
                 elapsed_ms = validation_started.elapsed().as_millis(),
                 "native canonical history and indexes verified"
             );
-            return Ok(());
+            return Ok(recent);
         }
 
         warn!(
@@ -12549,7 +12907,7 @@ impl NativeNode {
             elapsed_ms = validation_started.elapsed().as_millis(),
             "native canonical history verified and indexes repaired"
         );
-        Ok(())
+        Ok(recent)
     }
 
     pub(crate) fn validate_loaded_state_matches_replay(
@@ -12669,6 +13027,16 @@ impl NativeNode {
         block_hash: [u8; 32],
         chunk_index: u32,
     ) -> Result<Option<NativeActionBodyRpcChunk>> {
+        self.canonical_action_body_chunk_with_recheck(block_hash, chunk_index, || {})
+    }
+
+    pub(super) fn canonical_action_body_chunk_with_recheck(
+        &self,
+        block_hash: [u8; 32],
+        chunk_index: u32,
+        before_recheck: impl FnOnce(),
+    ) -> Result<Option<NativeActionBodyRpcChunk>> {
+        self.ensure_native_storage_healthy()?;
         let Some(meta) = self.header_by_hash(&block_hash)? else {
             return Ok(None);
         };
@@ -12678,16 +13046,44 @@ impl NativeNode {
                 "chain_getBlockActionsChunk serves only active native blocks"
             ));
         }
-        if self.hash_by_height(meta.height)? != Some(block_hash) {
+        // Two independent, bounded waits. Neither waits on the much longer
+        // fork validation/replay epoch. Never retain a read guard while
+        // walking ancestry, checking the body or constructing the chunk.
+        let still_canonical = || -> Result<bool> {
+            self.ensure_native_storage_healthy()?;
+            let Some(_publication) = self.block_publication.try_read_for(CHUNK_PUBLICATION_WAIT)
+            else {
+                self.ensure_native_storage_healthy()?;
+                return Err(NativeChunkPublicationBusy.into());
+            };
+            self.ensure_native_storage_healthy()?;
+            Ok(self.hash_by_height(meta.height)? == Some(block_hash))
+        };
+        if !still_canonical()? {
             return Err(anyhow!(
                 "chain_getBlockActionsChunk block is not canonical at height {}",
                 meta.height
             ));
         }
+        let response = self.verified_action_body_chunk(&meta, chunk_index);
+        before_recheck();
+        // Recheck errors too. An orphan supersedes even a typed deferral.
+        if !still_canonical()? {
+            return Err(anyhow!(
+                "chain_getBlockActionsChunk block changed canonicality during response construction"
+            ));
+        }
+        response.map(Some)
+    }
 
-        self.validate_stored_block_meta_parent_chain(&meta)
+    fn verified_action_body_chunk(
+        &self,
+        meta: &NativeBlockMeta,
+        chunk_index: u32,
+    ) -> Result<NativeActionBodyRpcChunk> {
+        self.verify_loaded_canonical_header(meta)
             .context("chain_getBlockActionsChunk header admission failed")?;
-        verify_canonical_sync_block_body(&meta)
+        verify_canonical_sync_block_body(meta)
             .context("chain_getBlockActionsChunk action id/root admission failed")?;
         let encoded = encode_native_action_body_v3(&meta.action_bytes)
             .context("chain_getBlockActionsChunk action-body encoding failed")?;
@@ -12726,13 +13122,8 @@ impl NativeNode {
             ));
         }
 
-        if self.hash_by_height(meta.height)? != Some(block_hash) {
-            return Err(anyhow!(
-                "chain_getBlockActionsChunk block changed canonicality during response construction"
-            ));
-        }
-        Ok(Some(NativeActionBodyRpcChunk {
-            block_hash,
+        Ok(NativeActionBodyRpcChunk {
+            block_hash: meta.hash,
             height: meta.height,
             parent_hash: meta.parent_hash,
             tx_count: meta.tx_count,
@@ -12742,7 +13133,7 @@ impl NativeNode {
             chunk_index,
             chunk_count,
             bytes,
-        }))
+        })
     }
 
     pub(crate) fn canonical_da_encoding_for_block(
@@ -12851,6 +13242,11 @@ impl NativeNode {
         context: &str,
     ) -> Result<()> {
         #[cfg(test)]
+        if super::tests::inject_generation_change_on_readback() {
+            self.pending_action_generation
+                .fetch_add(1, Ordering::Release);
+        }
+        #[cfg(test)]
         if self
             .fail_next_canonical_readback
             .swap(false, Ordering::AcqRel)
@@ -12865,6 +13261,7 @@ impl NativeNode {
             &best_bytes,
             Some(meta),
             &format!("{context} persisted best metadata"),
+            false,
         )?;
         if !exact_best {
             return Err(anyhow!(

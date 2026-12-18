@@ -1,3 +1,4 @@
+import { hideAddressText } from '../src/lib/address';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -219,8 +220,9 @@ export class WalletdClient {
       if (this.process !== process) {
         return;
       }
-      this.appendStderr(data);
-      console.error(`walletd: ${data.toString()}`);
+      const text = hideAddressText(data.toString());
+      this.appendStderr(text);
+      console.error(`walletd: ${text}`);
     });
 
     process.on('exit', (code, signal) => {
@@ -239,11 +241,11 @@ export class WalletdClient {
       return;
     }
     if (parsed.kind === 'noise') {
-      console.warn(`walletd stdout: ${parsed.text}`);
+      console.warn(`walletd stdout: ${hideAddressText(parsed.text)}`);
       return;
     }
     if (parsed.kind === 'invalid') {
-      console.error(`walletd invalid JSON response: ${parsed.text}`);
+      console.error(`walletd invalid JSON response: ${hideAddressText(parsed.text)}`);
       return;
     }
     const response = parsed.response;
@@ -256,7 +258,9 @@ export class WalletdClient {
     if (response.ok) {
       pending.resolve(response.result ?? null);
     } else {
-      pending.reject(walletdResponseError(response));
+      const error = walletdResponseError(response);
+      error.message = hideAddressText(error.message);
+      pending.reject(error);
     }
   }
 
@@ -317,9 +321,8 @@ export class WalletdClient {
     this.stderrBuffer = [];
   }
 
-  private appendStderr(data: Buffer) {
-    const lines = data
-      .toString()
+  private appendStderr(text: string) {
+    const lines = text
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);

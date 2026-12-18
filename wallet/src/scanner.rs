@@ -444,7 +444,7 @@ mod tests {
                     rho: [0u8; 32],
                     r: [0u8; 32],
                 },
-                address: crate::address::ShieldedAddress::default(),
+                address: crate::address::ShieldedAddress::default().into(),
             },
             position: 0,
             nullifier: None,

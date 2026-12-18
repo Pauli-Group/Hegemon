@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Source-owned authorization for the common PrivateSpend SMZD release.
+"""Dispatch source-owned release authorization. The legacy body covers SMZD.
 
 Missing source-reviewed records always reject. Caller manifests cannot supply
 an authorization record. This checks qualified source and retained evidence;
@@ -2685,11 +2685,22 @@ def final_artifact_phase(rows, artifact_manifest, record, receipt):
         receipt["real_treasury_spend_exercised"] = False
 
 def main():
-    if (ROOT / "config/v011-release-successor.json").is_file():
-        command = [sys.executable, "-I", "-B", str(ROOT / "scripts/check_v011_release_successor.py"), *sys.argv[1:]]
-        if any(arg == "--artifact-manifest" or arg.startswith("--artifact-manifest=") for arg in sys.argv[1:]):
-            command.append("--require-final-artifact")
-        return subprocess.call(command, cwd=ROOT)
+    if ((ROOT / "config/v011-release-successor.json").is_file()
+            or (ROOT / "config/mainnet/0.12").exists()
+            or (ROOT / "scripts/check_v012_release.py").exists()
+            or (ROOT / "protocol/versioning/src/lib.rs").is_file()):
+        # A missing or malformed v0.12 record must never select historical authority.
+        product = ROOT / "protocol/versioning/src/lib.rs"
+        if ((ROOT / "config/mainnet/0.12").exists()
+                or (ROOT / "scripts/check_v012_release.py").exists()
+                or (product.is_file() and 'RELEASE_VERSION: &str = "0.12.' in product.read_text())):
+            return subprocess.call([sys.executable, "-I", "-B",
+                str(ROOT / "scripts/check_v012_release.py"), "authorize", *sys.argv[1:]], cwd=ROOT)
+        if (ROOT / "config/v011-release-successor.json").is_file():
+            command = [sys.executable, "-I", "-B", str(ROOT / "scripts/check_v011_release_successor.py"), *sys.argv[1:]]
+            if any(arg == "--artifact-manifest" or arg.startswith("--artifact-manifest=") for arg in sys.argv[1:]):
+                command.append("--require-final-artifact")
+            return subprocess.call(command, cwd=ROOT)
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-authorized", action="store_true", help="explicit workflow intent; missing authority always rejects")

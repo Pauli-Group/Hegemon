@@ -18,7 +18,7 @@ export type NodeDisplayState = {
 export const legacyContactWarning = (contact: Contact) => {
   const descriptor = `${contact.name} ${contact.notes ?? ''} ${contact.protocolVersion ?? ''}`.toLowerCase();
   if (/\b0\.9(?:\.1)?\b|legacy/.test(descriptor)) {
-    return 'Legacy contact. Recreate or verify this recipient on Hegemon 0.10 before sending.';
+    return 'Legacy contact. Ask for a current address before sending.';
   }
   return null;
 };

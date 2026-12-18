@@ -133,9 +133,11 @@ database. --data-dir PATH deliberately selects another v0.11 directory; nothing
 is deleted or reset. Keep state and wallet backups outside this release folder.
 If another node owns the default ports: {command} --rpc-port 39944 --p2p-port 30335 --data-dir YOUR_NEW_V011_DIRECTORY
 
-To mine, use only your full PUBLIC reward recipient (keep spending keys offline):
+To mine, use your wallet's full lowercase PUBLIC shca1 v5 address (suite 7).
+Use the complete 2,672 characters from a full wallet. Watch-only wallets cannot
+issue a payout address. Keep spending keys offline.
 
-    {command} --mine --miner-address YOUR_FULL_PUBLIC_SHCA1_ADDRESS
+    {command} --mine --miner-address YOUR_FULL_PUBLIC_V5_SHCA1_ADDRESS
 
 HEGEMON_MINE=1 and HEGEMON_MINER_ADDRESS are also supported. HEGEMON_NODE_PATH
 selects the data directory. All miners use the two approved seeds in release.json;

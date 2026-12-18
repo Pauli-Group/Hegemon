@@ -526,6 +526,24 @@ fn dispatch_rpc_request_admitted(
             "result": result,
             "id": id,
         }),
+        Err(err)
+            if method == "chain_getBlockActionsChunk"
+                && err.is::<node_impl::NativeChunkPublicationBusy>() =>
+        {
+            rpc_error(id, -32058, err.to_string())
+        }
+        // An evicted historical walk can still need another bounded slice.
+        // Match the typed deferral only. Never turn invalid data into a retry.
+        Err(err)
+            if method == "chain_getBlockActionsChunk"
+                && err.is::<NativeAsertResolutionDeferred>() =>
+        {
+            rpc_error(
+                id,
+                -32057,
+                "ASERT ancestry resolution deferred, retry the same chunk",
+            )
+        }
         Err(err) => rpc_error(id, -32602, err.to_string()),
     }
 }

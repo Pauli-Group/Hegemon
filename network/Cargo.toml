@@ -3,6 +3,9 @@ name = "network"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+protocol-test-support = []
+
 [dependencies]
 aead = "0.5"
 aes-gcm = { version = "0.10" }

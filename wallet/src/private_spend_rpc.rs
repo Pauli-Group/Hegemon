@@ -70,6 +70,12 @@ impl SourcePrivateSpendAuthority {
             pow_bits: u32, rules_hash: String, launch_reference_rules_hash: String,
             funding_address: String, funding_subsidy_numerator: u64,
             funding_subsidy_denominator: u64,
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "protocol_versioning::launch_candidate::deserialize_genesis_message_sha256"
+            )]
+            genesis_message_sha256: Option<String>,
         }
         if manifest_bytes.len() > 16 * 1024 || expected_genesis == [0; 32]
             || expected_genesis != node_genesis {
@@ -82,6 +88,12 @@ impl SourcePrivateSpendAuthority {
             || manifest.pow_bits == 0
             || (manifest.funding_subsidy_numerator, manifest.funding_subsidy_denominator) != (1, 5) {
             return Err(invalid("private source mainnet parameters"));
+        }
+        if !launch_candidate::valid_genesis_message_sha256(
+            manifest.profile == "mainnet",
+            manifest.genesis_message_sha256.as_deref(),
+        ) {
+            return Err(invalid("noncanonical mainnet genesis message commitment"));
         }
         let address = crate::ShieldedAddress::decode(&manifest.funding_address)?;
         if address.version != crate::address::POSEIDON2_V8_ADDRESS_VERSION
@@ -926,6 +938,34 @@ mod source_authority_tests {
             .contains("current mainnet source authority absent"));
     }
     #[test]
+    fn mainnet_marker_is_bound_by_wallet_readback_and_never_grants_authority() {
+        let (bytes, mut node, parameters) = fixture();
+        let encoded = String::from_utf8(bytes).unwrap();
+        let marked = format!(
+            "{},\"genesis_message_sha256\":\"{}\"}}",
+            encoded.strip_suffix('}').unwrap(),
+            "ab".repeat(32),
+        );
+        assert!(rejected(marked.as_bytes(), [2; 32], [2; 32], &node, &parameters, 0)
+            .contains("connected node differs"));
+        #[allow(deprecated)]
+        let chain = synthetic_crypto::hashes::blake3_384(
+            &[b"hegemon.native.network-id.v1\0".as_slice(), marked.as_bytes()].concat(),
+        );
+        let mut digest = Sha512::new();
+        digest.update(b"hegemon.native.network-manifest.sha512.v1\0");
+        digest.update(marked.as_bytes());
+        node["chainId"] = json!(format!("0x{}", hex::encode(&chain[..32])));
+        node["networkManifestDigest"] = json!(format!("0x{}", hex::encode(digest.finalize())));
+        node["networkManifest"] = serde_json::from_str(&marked).unwrap();
+        assert!(rejected(marked.as_bytes(), [2; 32], [2; 32], &node, &parameters, 0)
+            .contains("current mainnet source authority absent"));
+        let forbidden = marked.replace("\"profile\":\"mainnet\"", "\"profile\":\"pre-mainnet\"");
+        assert!(rejected(forbidden.as_bytes(), [2; 32], [2; 32], &node, &parameters, 0)
+            .contains("noncanonical mainnet genesis message commitment"));
+    }
+
+    #[test]
     fn pre_mainnet_source_profile_is_exact_and_never_grants_registry_authority() {
         let (bytes, mut node, parameters) = fixture();
         let bytes = String::from_utf8(bytes).unwrap().replace("\"profile\":\"mainnet\"", "\"profile\":\"pre-mainnet\"").into_bytes();
@@ -995,4 +1035,24 @@ mod source_authority_tests {
             assert!(require_private_spend_source(context,height,1).unwrap_err().to_string().contains("source authority absent"));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn v012_paid_manifest_authorizes_only_exact_readback() {
+    let bytes = include_bytes!("../../config/mainnet/0.12/smzl.json");
+    let genesis: [u8;32] = hex::decode("25650fe1ceeb2ce946fbab2d3a3b5d7f0c624f4d9832879fdae2e60d8f6202b3").unwrap().try_into().unwrap();
+    let mut node = json!({
+        "networkProfile":"mainnet",
+        "chainId":"0x6ff3d5d269d67175f7572bda1ee0e12bd3c3e2859f6a57a8f6688e52f9a8f11c",
+        "networkManifestDigest":"0x0e8fa5bcb81df5a4479e9b7004d2ee4eec5bc96c33a65436c30a28a52f48476c84315a64770e934af82f9cd9be006b99679a5e016ead8ac3227b946f0d221823",
+        "networkManifest":serde_json::from_slice::<Value>(bytes).unwrap()
+    });
+    let params = json!({"relation_digest":hex::encode(relation::relation_digest()),"action_id":15,"public_words":86,"ciphertext_bytes":2608});
+    let verify = |info: &Value| SourcePrivateSpendAuthority::from_verified_node(bytes,genesis,genesis,info,&params,0);
+    let source = verify(&node).unwrap();
+    assert!(source.authorize_current(0).is_err());
+    source.authorize_current(1).unwrap();
+    node["networkManifest"]["pow_bits"] = json!(0x19031310);
+    assert!(verify(&node).is_err());
 }

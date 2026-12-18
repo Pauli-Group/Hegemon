@@ -28,6 +28,54 @@ def fail(message: str) -> None:
     raise ValueError(message)
 
 
+def require_v5_address(address: str) -> None:
+    """Check the fixed public payout before exec. This file ships alone as start.py."""
+    # wallet/src/address.rs: v5, suite 7, index, 4 recipient and 7 auth limbs,
+    # then a 1568-byte ML-KEM-1024 encapsulation key. Accept only encode() form.
+    prefix = "shca1"
+    payload_bytes = 7 + 11 * 8 + 1568
+    if (not isinstance(address, str) or not address.startswith(prefix)
+            or len(address) != len(prefix) + (payload_bytes * 8 + 4) // 5 + 6):
+        fail("mining requires the full lowercase public shca1 v5 address")
+    alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    try:
+        values = [alphabet.index(char) for char in address[len(prefix):]]
+    except ValueError:
+        fail("invalid lowercase shca1 v5 address alphabet")
+    generators = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    hrp = prefix[:-1]
+    checksum = 1
+    for value in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + values:
+        high = checksum >> 25
+        checksum = ((checksum & 0x1FFFFFF) << 5) ^ value
+        for bit, generator in enumerate(generators):
+            if high & (1 << bit):
+                checksum ^= generator
+    if checksum != 0x2BC830A3:
+        fail("invalid shca1 v5 Bech32m checksum")
+    payload = bytearray()
+    bits = accumulator = 0
+    for value in values[:-6]:
+        accumulator = (accumulator << 5) | value
+        bits += 5
+        if bits >= 8:
+            bits -= 8
+            payload.append(accumulator >> bits)
+            accumulator &= (1 << bits) - 1
+    if bits >= 5 or accumulator or len(payload) != payload_bytes or payload[:3] != b"\x05\x07\x00":
+        fail("canonical v5 suite 7 mining address required")
+    modulus = (1 << 64) - (1 << 32) + 1
+    if (not any(payload[7:39]) or not any(payload[39:71]) or
+            any(int.from_bytes(payload[i:i + 8], "little") >= modulus for i in range(7, 95, 8))):
+        fail("invalid v5 recipient or authorization key")
+    # crypto/src/ml_kem.rs uses ml-kem 0.3.2 EncapsulationKey::new.
+    # Two little-endian 12-bit coefficients per triple, then 32 opaque seed bytes.
+    for i in range(95, len(payload) - 32, 3):
+        pair = int.from_bytes(payload[i:i + 3], "little")
+        if (pair & 0xFFF) >= 3329 or (pair >> 12) >= 3329:
+            fail("invalid v5 ML-KEM public key")
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -175,8 +223,8 @@ def browser_origin(value):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mine", action="store_true", help="enable mining with a public reward address or solo payout schedule")
-    parser.add_argument("--miner-address", help="public recipient only; never a key or seed")
-    parser.add_argument("--solo-payout-schedule", metavar="PATH", help="public schedule exported by the wallet for this chain")
+    parser.add_argument("--miner-address", help="full lowercase public shca1 v5 address (suite 7). Never supply a key or seed")
+    parser.add_argument("--solo-payout-schedule", metavar="PATH", help="public v5 schedule exported by the wallet for this chain and checked by the node")
     parser.add_argument("--wallet-rpc", action="store_true", help="enable submission RPC on loopback only for your local native wallet")
     parser.add_argument("--public-submit-rpc", action="store_true", help="opt in to bounded public PrivateSpend submission (v0.11.3 through v0.11.8 bundles); loopback unless --rpc-external is explicit")
     parser.add_argument("--rpc-external", action="store_true", help="bind public-submit RPC on all interfaces; requires --public-submit-rpc")
@@ -213,7 +261,11 @@ def launch_command(root: Path, args, environment):
     if mine_value not in ("0", "1"):
         fail("HEGEMON_MINE must be exactly 0 or 1")
     mining = args.mine or mine_value == "1"
-    recipient = args.miner_address or env.get("HEGEMON_MINER_ADDRESS", "")
+    recipient = env.get("HEGEMON_MINER_ADDRESS", "")
+    if args.miner_address is not None:
+        if not args.miner_address or (recipient and recipient != args.miner_address):
+            fail("--miner-address must be nonempty and agree with HEGEMON_MINER_ADDRESS")
+        recipient = args.miner_address
     schedule = args.solo_payout_schedule if args.solo_payout_schedule is not None else env.get("HEGEMON_SOLO_PAYOUT_SCHEDULE", "")
     if (args.solo_payout_schedule is not None or schedule) and not schedule.strip():
         fail("solo payout schedule path must be nonblank")
@@ -221,8 +273,8 @@ def launch_command(root: Path, args, environment):
         fail("mining requires exactly one public reward address or solo payout schedule")
     if (recipient or schedule) and not mining:
         fail("a payout recipient or schedule requires explicit --mine or HEGEMON_MINE=1")
-    if recipient and not re.fullmatch(r"shca1[023456789acdefghjklmnpqrstuvwxyz]{100,4096}", recipient):
-        fail("mining requires a full public shca1 recipient; the node checks its checksum and network")
+    if recipient:
+        require_v5_address(recipient)
     data_dir = Path(args.data_dir or env.get("HEGEMON_NODE_PATH") or Path.home() / ".hegemon-node-v0.11").expanduser().absolute()
     if data_dir == root or root in data_dir.parents:
         fail("keep node state outside the release bundle")

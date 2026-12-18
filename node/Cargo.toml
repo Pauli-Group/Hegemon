@@ -69,6 +69,10 @@ development-candidate = []
 solo-payout-rehearsal = ["development-candidate", "wallet/rpc-client", "wallet/private-spend-dev-artifacts"]
 
 [dev-dependencies]
+# Keep CPU-only mining and replay tests off the ordinary release dependency graph.
+consensus-light-client = { path = "../consensus-light-client", features = ["smzl-cpu-test-support"] }
+protocol_versioning = { path = "../protocol/versioning", package = "protocol-versioning", features = ["smzl-cpu-test-support"] }
+network = { path = "../network", features = ["protocol-test-support"] }
 blake2 = "0.10"
 rand = "0.8"
 tempfile = "3.8"

@@ -760,16 +760,20 @@ async fn current_snapshot(
     Ok((node, snapshot["registry"].clone()))
 }
 
-async fn prepare(
-    store: &WalletStore,
-    client: &NodeRpcClient,
-    params: Value,
-) -> WalletdResult<Value> {
+async fn connect(ws_url: &str) -> WalletdResult<NodeRpcClient> {
+    NodeRpcClient::connect(ws_url)
+        .await
+        .map_err(|error| WalletdError::new(WalletdErrorCode::RpcConnectionFailed, error.to_string()))
+}
+
+async fn prepare(store: &WalletStore, params: Value) -> WalletdResult<Value> {
     let params: PrepareParams = serde_json::from_value(params)
         .map_err(|error| WalletdError::new(WalletdErrorCode::InvalidParams, error.to_string()))?;
+    let recipient = wallet::ShieldedAddress::decode(&params.recipient).map_err(operation_error)?;
+    let client = connect(&params.ws_url).await?;
     let reference = store.poseidon2_v8_tip().map_err(operation_error)?;
     let (node, registry) =
-        current_snapshot(store, client, Some(params.asset_id), reference.block_hash).await?;
+        current_snapshot(store, &client, Some(params.asset_id), reference.block_hash).await?;
     let authenticated =
         AuthenticatedAssetPolicy::from_registry_readback(&node, &registry, params.asset_id)
             .map_err(operation_error)?;
@@ -788,7 +792,7 @@ async fn prepare(
         },
         amount: params.amount,
         fee: params.fee,
-        recipient: wallet::ShieldedAddress::decode(&params.recipient).map_err(operation_error)?,
+        recipient,
         asset_change_index: params.asset_change_index,
         native_change_index: params.native_change_index,
         credentials: params.credentials.map(|credential| {
@@ -1115,6 +1119,9 @@ pub(crate) fn handle(
             "asset mutations require development-assets and an authenticated Development network",
         ));
     }
+    if method == "asset.prepare" {
+        return runtime.block_on(prepare(&store, params));
+    }
     let connection: Connection = serde_json::from_value(params.clone()).map_err(|error| {
         WalletdError::new(
             WalletdErrorCode::InvalidParams,
@@ -1122,14 +1129,9 @@ pub(crate) fn handle(
         )
     })?;
     runtime.block_on(async {
-        let client = NodeRpcClient::connect(&connection.ws_url)
-            .await
-            .map_err(|error| {
-                WalletdError::new(WalletdErrorCode::RpcConnectionFailed, error.to_string())
-            })?;
+        let client = connect(&connection.ws_url).await?;
         match method {
             "asset.sync" => sync(&store, &client, params).await,
-            "asset.prepare" => prepare(&store, &client, params).await,
             "asset.submit" => submit(&store, &client, params).await,
             "asset.adminPrepare" => {
                 let body = prepare_admin(&store, &client, params).await?;

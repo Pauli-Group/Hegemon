@@ -497,6 +497,43 @@ impl NativeConfig {
                 ))
             }
         };
+        if network.profile() == NativeNetworkProfile::Mainnet {
+            let manifest = network.manifest().expect("mainnet manifest validated above");
+            if manifest.rules_hash != hex32(&consensus_light_client::MAINNET_LAUNCH_RULES_HASH)
+                || !consensus_light_client::is_fresh_mainnet_launch(&network.chain_id())
+            {
+                return Err(anyhow!("mainnet requires an exact source-selected fresh-launch manifest; refusing legacy fallback"));
+            }
+            // CPU tuples are for in-process regression fixtures only. A feature-unified
+            // dependency must never make them selectable by the ordinary executable.
+            if !cfg!(test) && network.chain_id() != consensus_light_client::SMZL_CHAIN_ID {
+                return Err(anyhow!("CPU rehearsal identity is not enabled"));
+            }
+            if network.chain_id() == consensus_light_client::SMZL_CHAIN_ID {
+                if cli.rpc_external {
+                    return Err(anyhow!("mainnet requires local RPC"));
+                }
+                let listener = cli.listen_addr.as_deref()
+                    .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
+                    .ok_or_else(|| anyhow!("mainnet requires an explicit --listen-addr"))?;
+                if listener.ip().is_loopback() && env_list("HEGEMON_SEEDS").iter().any(|v| {
+                    !v.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback() && a.port() != 0)
+                }) {
+                    return Err(anyhow!("loopback mainnet requires loopback-only seeds"));
+                }
+            }
+            if consensus_light_client::is_provisional_smzl(&network.chain_id())
+                && (cli.rpc_external
+                    || !cli.listen_addr.as_deref()
+                        .and_then(|addr| addr.parse::<std::net::SocketAddr>().ok())
+                        .is_some_and(|addr| addr.ip().is_loopback())
+                    || env_list("HEGEMON_SEEDS").iter().any(|seed| {
+                        !seed.parse::<std::net::SocketAddr>().is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+                    }))
+            {
+                return Err(anyhow!("PROVISIONAL mainnet requires explicit loopback-only listeners and seeds"));
+            }
+        }
         if network.development_candidate().is_some() != development_candidate_opt_in {
             return Err(anyhow!(
                 "Development candidate manifest and --development-candidate opt-in must match"
@@ -547,10 +584,14 @@ impl NativeConfig {
                 APPROVED_PUBLIC_JOIN_SEEDS
             ));
         }
-        let miner_address = std::env::var("HEGEMON_MINER_ADDRESS")
-            .ok()
-            .map(|raw| raw.trim().to_string())
-            .filter(|raw| !raw.is_empty());
+        let miner_address = match std::env::var("HEGEMON_MINER_ADDRESS") {
+            Ok(raw) if !raw.is_empty() => {
+                ShieldedAddress::decode(&raw).context("expected a canonical v5 HEGEMON_MINER_ADDRESS")?;
+                Some(raw)
+            }
+            Ok(_) | Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err(anyhow!("HEGEMON_MINER_ADDRESS must be valid UTF-8")),
+        };
         let solo_payout_schedule = cli.solo_payout_schedule.or_else(|| {
             std::env::var_os("HEGEMON_SOLO_PAYOUT_SCHEDULE")
                 .filter(|path| !path.is_empty())
@@ -4592,6 +4633,9 @@ impl Default for NativePendingActionGroupCommitTestControl {
 type NativeSyncTestObserver = Arc<dyn Fn(&NativeNode) + Send + Sync>;
 
 pub struct NativeNode {
+    // The H1 ASERT anchor has no mining seal. Compare against its full
+    // manifest-derived record, including on cached ancestor reads.
+    asert_genesis: Option<NativeBlockMeta>,
     config: NativeConfig,
     solo_payout: Option<solo_payout::SoloPayoutFile>,
     public_rpc_admission: PublicRpcAdmission,
@@ -4669,10 +4713,16 @@ pub struct NativeNode {
     pending_action_persistence_lock: Mutex<()>,
     /// Serializes content-addressed block-body/refcount and fork-retention
     /// mutation. Canonical writers acquire `pending_action_persistence_lock`,
-    /// then this block-store epoch, then `canonical_import_lock`, then a short
-    /// `state` guard. Noncanonical writers acquire only this epoch. Neither
-    /// canonical nor state guards are held while waiting for it or across I/O.
+    /// then this block-store epoch. They release the snapshot guards before
+    /// taking `block_publication` and reacquire `state` only for RAM publication.
+    /// Fork writers keep this epoch through replay and acquire
+    /// `block_publication` only for the actual write and durability barrier.
     block_store_persistence_lock: Mutex<()>,
+    /// Acquired for writes only after the block-store epoch, with no state
+    /// guard held. Covers block record mutation and canonical publication,
+    /// excluding noncanonical classification and replay. Chunk readers take
+    /// only this lock for each short health and height-index sample.
+    block_publication: RwLock<()>,
     /// Advances only when a durable pending-action epoch is published to RAM.
     /// Callers snapshot it under `state` and compare again before publication.
     pending_action_generation: AtomicU64,
@@ -4776,6 +4826,8 @@ mod rp06_verifier;
 pub use network_profile::{NativeNetworkIdentity, NativeNetworkManifest, NativeNetworkProfile};
 #[cfg(test)]
 mod asert_tests;
+#[cfg(test)]
+mod mainnet_launch_tests;
 mod pow;
 mod public_admission;
 #[cfg(test)]
@@ -4797,6 +4849,7 @@ mod public_rpc_http_tests;
 mod public_submit_fixture_tests;
 mod rpc;
 mod service;
+pub mod smzl;
 pub(crate) mod smallwood_v8_lifetime;
 mod solo_payout;
 mod storage;

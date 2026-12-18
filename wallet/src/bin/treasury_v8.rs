@@ -34,6 +34,7 @@ use wallet::{
 #[derive(Parser)]
 #[command(
     name = "treasury-v8",
+    version = protocol_versioning::RELEASE_VERSION,
     about = "Private RP06 treasury review, candidate recovery, and guarded submission"
 )]
 struct Args {

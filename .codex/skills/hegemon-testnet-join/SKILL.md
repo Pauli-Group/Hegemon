@@ -10,6 +10,12 @@ metadata:
 # Goal
 Connect a Codex-assisted operator or end user to the public Hegemon 0.10 testnet without SSH, verify that the node is on the canonical chain, and enable mining only when this host is meant to author blocks.
 
+# Address and release boundary
+
+This historical 0.10 join procedure does not select a v0.12 chain. Never run these network commands to start v0.12. Check the intended release, genesis and launcher independently.
+
+For v0.12 use only a canonical v5 receiving or mining address (full V8 authorization, suite 7, 2,672 Bech32m characters). The operator obtains it from a full wallet and shares only the public string. Watch-only address issuance is unavailable. Stop on missing, abbreviated or rejected output. A prefix or length check alone cannot validate a payout. Never ask for a passphrase or key, convert an older address, or substitute a sample destination. See [wallet guidance](../../../wallet/README.md#receiving-and-mining).
+
 # Defaults
 - Network name: `Hegemon`.
 - Checkout's configured bootstrap list: `hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333`, matching `APPROVED_PUBLIC_JOIN_SEEDS` in [native configuration](../../../node/src/native/mod.rs) and [Connecting External Nodes](../../../config/testnet/README.md#connecting-external-nodes). Before an actual join, verify the target release/profile, expected genesis, and any approved seed rotation against a current release/operator source. These local files establish intended configuration, not current remote approval or compatibility.
@@ -39,13 +45,11 @@ Connect a Codex-assisted operator or end user to the public Hegemon 0.10 testnet
    - `  --name "HegemonRelay"`
    - Keep RPC on loopback for normal wallet and desktop use. Do not add `--rpc-external` unless intentionally exposing RPC; exposed RPC must use `--rpc-methods safe`.
 4. Enable mining only for an authoring node with a known payout address:
-   - `export HEGEMON_MINER_ADDRESS=$(printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "YOUR_PASSPHRASE" \`
-   - `  | ./target/release/walletd --store ~/.hegemon-wallet --mode open \`
-   - `  | jq -r '.result.primaryAddress')`
+   - Have the operator set `HEGEMON_MINER_ADDRESS` to their verified public destination for the selected release. Keep wallet data on the wallet host. If the address cannot be confirmed, stay in relay mode.
    - Restart the node with mining enabled:
    - `HEGEMON_MINE=1 \`
    - `HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333" \`
-   - `HEGEMON_MINER_ADDRESS="$HEGEMON_MINER_ADDRESS" \`
+   - `HEGEMON_MINER_ADDRESS="${HEGEMON_MINER_ADDRESS:?verified public address required}" \`
    - `HEGEMON_PQ_STRICT_COMPATIBILITY=1 \`
    - `./target/release/hegemon-node \`
    - `  --dev \`

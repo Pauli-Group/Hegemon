@@ -58,9 +58,16 @@ mechanism. Both parent and child rules are checked against their exact heights.
 Mining templates, ASIC solution submission, announced blocks, sync batches,
 replay and startup call the same target arithmetic. Side branches resolve their
 own H−1/H−2 pair through parent hashes; sync may use a validated prefix not yet
-persisted. A bounded 256-entry process-local cache keys calculated ancestry by
-exact parent hash/projection and rereads anchor metadata on hits. It is discarded
-on restart and never substitutes for block or transaction-proof validation.
+persisted. The node caches the 256 most recent completed ancestry calculations
+and up to 4,096 completed entries for heights divisible by 128. Both caches use
+the exact parent hash and projection and reread anchor metadata on hits. Full
+verified replay seeds both caches on restart. Stored-branch adoption stages a
+replacement from the exact replayed projections and installs it only after
+durability, readback and publication checks. Stored ASERT lookups recompute
+the PoW hash and verify the seal on the headers they visit, including the
+version payload and DA commitment. A cache hit does not rescan skipped rows.
+Height alone cannot select an anchor. Neither cache substitutes for block or
+transaction-proof validation.
 Canonical callers also check the height index against the resolved ancestry.
 Cold resolution traverses at most 128 parent links per call. A separate bounded
 256-entry continuation cache records exact original and cursor projections;

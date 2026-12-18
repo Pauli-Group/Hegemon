@@ -1,11 +1,6 @@
 import type { ActivityStatus, BlockAlertStep, BlockAlertTone } from './appTypes';
-import {
-  shieldedAddressDataCharset,
-  shieldedAddressLength,
-  shieldedAddressPrefix,
-  shieldedAddressSeparatorPattern
-} from './config';
-
+import { currentAddress } from './address';
+export { validateShieldedAddressInput } from './address';
 export const normalizeTxId = (value: string | null | undefined) => {
   if (!value) {
     return null;
@@ -57,32 +52,9 @@ export const formatHgm = (value: number) => `${(value / 100_000_000).toFixed(8)}
 
 export const formatBlockCount = (value: number) => `${formatNumber(value)} ${value === 1 ? 'block' : 'blocks'}`;
 
-export const normalizeShieldedAddressInput = (value: string) =>
-  value.replace(shieldedAddressSeparatorPattern, '').trim().toLowerCase();
-
-export const validateShieldedAddressInput = (value: string, label = 'Address') => {
-  const normalized = normalizeShieldedAddressInput(value);
-  if (!normalized) {
-    return `${label} is required.`;
-  }
-  if (!normalized.startsWith(shieldedAddressPrefix)) {
-    return `${label} must start with ${shieldedAddressPrefix}.`;
-  }
-  if (normalized.length !== shieldedAddressLength) {
-    return `${label} looks truncated or corrupt. Expected ${shieldedAddressLength} chars, got ${normalized.length}.`;
-  }
-  const payload = normalized.slice(shieldedAddressPrefix.length);
-  if (!shieldedAddressDataCharset.test(payload)) {
-    return `${label} contains unsupported bech32 characters.`;
-  }
-  return null;
-};
-
 export const formatAddress = (address: string) => {
-  const normalized = normalizeShieldedAddressInput(address);
-  if (normalized.length <= 28) {
-    return normalized || address;
-  }
+  const normalized = currentAddress(address);
+  if (!normalized) return 'Address unavailable';
   const middleStart = Math.max(0, Math.floor(normalized.length / 2) - 4);
   return `${normalized.slice(0, 10)}...${normalized.slice(middleStart, middleStart + 8)}...${normalized.slice(-8)}`;
 };

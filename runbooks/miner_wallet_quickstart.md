@@ -2,7 +2,7 @@
 
 Use this runbook to stand up mining nodes and verify they are producing blocks with the native `hegemon-node` binary. Block rewards are minted directly to the shielded pool for privacy-preserving mining.
 
-For fresh-testnet bring-up, if you are following [config/testnet-initialization.md](/Users/pldd/Projects/Reflexivity/Hegemon/config/testnet-initialization.md), use the laptop-created `hegemon-boot-wallet` address as both `HEGEMON_MINER_ADDRESS` and `HEGEMON_PROVER_REWARD_ADDRESS` on every mining/proving host.
+For v0.12, prepare a v5 public payout on the full-wallet host. Never send the wallet, passphrase, root secret or viewing key to a miner. Watch-only wallets cannot issue a payout address. Use only a release, launcher, genesis and seed list approved for your intended chain. The local development commands below do not select a public network.
 
 ## 1. Prerequisites
 
@@ -12,42 +12,33 @@ For fresh-testnet bring-up, if you are following [config/testnet-initialization.
   make setup
   make node
   cargo build --release -p walletd
+  cargo build --release --locked -p wallet --bin private-spend
   ```
 
-## 2. Create or restore a wallet
+## 2. Select a full wallet
 
-Create a new wallet store (walletd):
+On the wallet host, set `WALLET_STORE` to your existing encrypted full wallet. If you already have the wallet, go directly to step 3. For a **new** wallet only, choose a fresh path and run the offline command below. Enter the passphrase at the terminal prompt. Back up the encrypted store and keep the passphrase separately.
+
 ```bash
-printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-secure-passphrase" \
-  | ./target/release/walletd --store ~/.hegemon-wallet --mode create
+./target/release/private-spend --wallet "${WALLET_STORE:?new wallet path required}" bootstrap-new
 ```
 
-**Important:** Back up the store path and passphrase. walletd does not emit a mnemonic.
+## 3. Get the public payout address
 
-To initialize from an existing root secret or viewing key, use the wallet CLI:
+The offline command registers index zero and returns the stable primary address. Use the JSON `address` value only. With walletd, the equivalent full-wallet field is `status.get` → `primaryAddress`. Stop if an address is unavailable, abbreviated or rejected.
+
 ```bash
-cargo build --release -p wallet
-./target/release/wallet init --store ~/.hegemon-wallet --passphrase "your-secure-passphrase" --root-hex <HEX>
-# Or: --viewing-key /path/to/ivk.json
+./target/release/private-spend --wallet "${WALLET_STORE:?existing full wallet required}" bootstrap-address --index 0
 ```
 
-## 3. Get your shielded address
+A canonical v5 address (V8, suite 7) is one lowercase Bech32m string of 2,672 characters beginning with `shca1`. Use the complete value. A prefix or length check alone does not establish validity. Compare the intended payout with the full wallet’s output and confirm that the product decoder accepts it.
 
-View your wallet status to get your shielded address:
+On the mining host, supply the verified **public** string on one line. Choose either a fixed address or a supported schedule. For a fixed address use Bash and leave the schedule unset.
+
 ```bash
-printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-secure-passphrase" \
-  | ./target/release/walletd --store ~/.hegemon-wallet --mode open \
-  | jq '.result'
-```
-
-Output includes:
-- **primaryAddress**: A ~2KB bech32m string starting with `shca1...`
-
-Export the shielded address for mining:
-```bash
-export HEGEMON_MINER_ADDRESS=$(printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-secure-passphrase" \
-  | ./target/release/walletd --store ~/.hegemon-wallet --mode open \
-  | jq -r '.result.primaryAddress')
+unset HEGEMON_SOLO_PAYOUT_SCHEDULE HEGEMON_MINER_ADDRESS
+IFS= read -r -p "Verified public v5 payout address: " HEGEMON_MINER_ADDRESS
+export HEGEMON_MINER_ADDRESS="${HEGEMON_MINER_ADDRESS:?payout address required}"
 ```
 
 ### Optional solo payout rotation
@@ -61,7 +52,7 @@ cargo build --release --locked -p wallet --bin wallet --bin private-spend
   --output "$PAYOUT_FILE"
 ```
 
-Transfer the schedule privately to the solo mining host. It contains public addresses whose association reveals they belong to one miner. Keep the encrypted wallet backup and passphrase on the wallet host. To start the pre-mainnet miner from the updated source checkout, run
+Transfer the schedule privately to the solo mining host. It contains only public v5 payout destinations and schedule metadata. Linking those addresses reveals they belong to one miner. Keep the encrypted wallet backup and passphrase on the wallet host. To start the pre-mainnet miner from the updated source checkout, run
 
 ```bash
 unset HEGEMON_MINER_ADDRESS
@@ -158,18 +149,21 @@ Use `hegemon_consensusStatus` and `hegemon_miningStatus` to confirm `syncing=fal
 
 ## 8. Check your shielded balance
 
-After mining some blocks, sync your wallet to detect received notes:
+On the full-wallet host, use the same store selected in step 2. The following examples use a private Bash prompt. Sync the wallet to detect received notes.
 
 ```bash
-printf '%s\n{"id":1,"method":"sync.once","params":{"ws_url":"ws://127.0.0.1:9944","force_rescan":false}}\n' "your-secure-passphrase" \
-  | ./target/release/walletd --store ~/.hegemon-wallet --mode open
+read -r -s -p "Wallet passphrase: " wallet_password
+printf '\n' >&2
+printf '%s\n{"id":1,"method":"sync.once","params":{"ws_url":"ws://127.0.0.1:9944","force_rescan":false}}\n' "$wallet_password" \
+  | ./target/release/walletd --store "$WALLET_STORE" --mode open
 ```
 
 Check your balance:
 ```bash
-printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-secure-passphrase" \
-  | ./target/release/walletd --store ~/.hegemon-wallet --mode open \
+printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "$wallet_password" \
+  | ./target/release/walletd --store "$WALLET_STORE" --mode open \
   | jq '.result'
+unset wallet_password
 ```
 
 Each mined block adds ~4.98 HEG to your shielded balance (subject to halving every ~4 years).

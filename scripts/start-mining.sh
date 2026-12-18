@@ -75,26 +75,28 @@ fi
 
 # Get shielded address
 echo ""
-echo "Fetching shielded address..."
+echo "Fetching public shca1 v5 mining address..."
 STATUS_JSON=$(printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "$PASSPHRASE" \
     | "$WALLETD_BIN" --store "$WALLET_PATH" --mode "$WALLET_MODE")
-SHIELDED_ADDR=$(printf '%s' "$STATUS_JSON" | python3 - <<'PY'
+SHIELDED_ADDR=$(printf '%s' "$STATUS_JSON" | python3 -I -B -c '
 import json
+import runpy
 import sys
 
-data = sys.stdin.read()
 try:
-    obj = json.loads(data) if data.strip() else {}
-except Exception:
-    obj = {}
-print((obj.get("result") or {}).get("primaryAddress", ""))
-PY
+    launcher = runpy.run_path(sys.argv[1])
+    obj = json.load(sys.stdin, object_pairs_hook=launcher["unique_object"])
+    if obj.get("ok") is not True or obj.get("id") != 1:
+        raise ValueError("wallet status failed")
+    if obj["result"]["walletMode"] != "full":
+        raise ValueError("full wallet required")
+    address = obj["result"]["primaryAddress"]
+    launcher["require_v5_address"](address)
+except (AttributeError, KeyError, OSError, TypeError, ValueError):
+    sys.exit("ERROR: walletd must return a canonical public shca1 v5 address (suite 7).")
+print(address)
+' "$SCRIPT_DIR/v011_join.py"
 )
-
-if [[ -z "$SHIELDED_ADDR" ]]; then
-    echo "ERROR: Could not get shielded address. Check passphrase."
-    exit 1
-fi
 
 echo "Shielded Address: ${SHIELDED_ADDR:0:40}...${SHIELDED_ADDR: -20}"
 echo ""

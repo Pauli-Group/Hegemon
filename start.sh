@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the release-bound v0.11 pre-mainnet node. Default role: sync/relay.
-# With HEGEMON_MINE=1, select a fixed public address or a public solo payout schedule.
+# With HEGEMON_MINE=1, select a fixed public shca1 v5 address or a public v5 solo payout schedule.
 # No wallet is created, opened or deleted. Keep NTP/chrony enabled.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ RELEASE_DIR="$ROOT/config/testnet/0.11"
 : "${HEGEMON_NODE_PATH:=$HOME/.hegemon-node-v0.11}"
 
 if [[ -n "$HEGEMON_SOLO_PAYOUT_SCHEDULE" ]]; then
-  if [[ -z "${HEGEMON_SOLO_PAYOUT_SCHEDULE//[[:space:]]/}" || -n "${HEGEMON_MINER_ADDRESS//[[:space:]]/}" ]]; then
+  if [[ -z "${HEGEMON_SOLO_PAYOUT_SCHEDULE//[[:space:]]/}" || -n "$HEGEMON_MINER_ADDRESS" ]]; then
     echo "Set a nonblank HEGEMON_SOLO_PAYOUT_SCHEDULE or HEGEMON_MINER_ADDRESS; select only one." >&2
     exit 1
   fi
@@ -28,18 +28,21 @@ case "$HEGEMON_MINE" in
   0) ;;
   1)
     if [[ -z "${HEGEMON_MINER_ADDRESS//[[:space:]]/}" && -z "$HEGEMON_SOLO_PAYOUT_SCHEDULE" ]]; then
-      echo "Mining requires HEGEMON_MINER_ADDRESS or HEGEMON_SOLO_PAYOUT_SCHEDULE." >&2
+      echo "Mining requires HEGEMON_MINER_ADDRESS (full lowercase public shca1 v5) or HEGEMON_SOLO_PAYOUT_SCHEDULE." >&2
       exit 1
     fi
     ;;
   *) echo "HEGEMON_MINE must be 0 or 1." >&2; exit 1 ;;
 esac
 command -v python3 >/dev/null 2>&1 || { echo "python3 is required to verify release metadata." >&2; exit 1; }
-APPROVED_SEEDS="$(python3 -I -B - "$RELEASE_DIR" <<'PYTHON'
+export HEGEMON_MINER_ADDRESS
+APPROVED_SEEDS="$(python3 -I -B - "$RELEASE_DIR" "$ROOT/scripts/v011_join.py" <<'PYTHON'
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import runpy
 import sys
 
 try:
@@ -66,6 +69,8 @@ try:
         raise ValueError("release contains an invalid seed endpoint")
     if seeds[0] != "hegemon.pauli.group:30333":
         raise ValueError("v0.11 primary seed must be the approved hegemon-ovh endpoint")
+    if os.environ["HEGEMON_MINER_ADDRESS"]:
+        runpy.run_path(sys.argv[2])["require_v5_address"](os.environ["HEGEMON_MINER_ADDRESS"])
     print(",".join(seeds))
 except (OSError, ValueError, TypeError, AttributeError) as error:
     print(f"Cannot start v0.11: {error}", file=sys.stderr)
@@ -80,7 +85,7 @@ if [[ ! -x "$HEGEMON_NODE_BIN" ]]; then
   echo "Node binary is not executable: $HEGEMON_NODE_BIN. Build or install the verified v0.11 release." >&2
   exit 1
 fi
-export HEGEMON_MINE HEGEMON_MINER_ADDRESS
+export HEGEMON_MINE
 export HEGEMON_SEEDS="$APPROVED_SEEDS"
 export HEGEMON_BOOTSTRAP_AUTHORING=0
 exec "$HEGEMON_NODE_BIN" \

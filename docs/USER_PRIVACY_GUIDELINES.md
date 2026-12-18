@@ -35,7 +35,7 @@ Additional wallet-specific recommendations:
 - **Software updates** – Subscribe to release feeds and apply critical patches (especially ones touching `crypto/` or `wallet/`) within 24 hours. Always restart both wallet and node processes so that patched privacy parameters take effect.
 
 ## 5. Crafting private transactions
-1. **Fresh addresses per counterparty** – Derive a fresh diversified address for each relationship and avoid address reuse.
+1. **Fresh addresses per counterparty** – Have the full wallet register a fresh v5 address for each relationship. Share the complete public string. A watch-only wallet cannot issue addresses. Keep viewing keys private.
 2. **Value obfuscation** – When protocol fees allow, split large payments into randomized shards executed over multiple blocks to defeat value correlation.
 3. **Memo discipline** – Prefer encrypted memos with structured data fields (recipient, invoice hash, proof tag). Avoid free-form text that could leak identity clues.
 4. **Timing randomness** – Introduce randomized delays (1–30 minutes) between proof generation and broadcast to prevent timing correlation with real-world events.

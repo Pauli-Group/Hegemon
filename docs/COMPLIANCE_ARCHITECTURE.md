@@ -255,7 +255,7 @@ A future design could add an opt-in proof only after its statement, wire format,
 Exchanges integrating HEGEMON should implement:
 
 1. **Deposit screening**
-   - Issue per-customer deposit addresses (diversified shielded addresses)
+   - Register a separate v5 deposit address for each customer in the full wallet. Watch-only systems cannot issue addresses.
    - Credit deposits by scanning incoming notes to those addresses (exchange-controlled incoming viewing keys)
    - When additional evidence is needed, request offline records or an incoming/full viewing key and document its actual scope
    - Apply standard AML/KYC to the customer, not the chain

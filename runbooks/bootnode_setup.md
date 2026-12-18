@@ -105,7 +105,7 @@ curl -s -H "Content-Type: application/json" \
   http://127.0.0.1:9944
 ```
 
-For a non-mining seed, `system_health` should show the node is alive and whether it has peers. Mining hosts should additionally set `HEGEMON_MINE=1`, `HEGEMON_MINE_THREADS`, and `HEGEMON_MINER_ADDRESS`.
+For a non-mining seed, `system_health` should show the node is alive and whether it has peers. Mining hosts should additionally set `HEGEMON_MINE=1`, `HEGEMON_MINE_THREADS`, and `HEGEMON_MINER_ADDRESS`. For v0.12 use only the full wallet’s verified public v5 payout address. Watch-only issuance is unavailable.
 
 ## Verification Checklist
 

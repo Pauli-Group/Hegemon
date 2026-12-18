@@ -370,3 +370,109 @@ fn time_rolling_transition_authenticates_both_endpoints_and_replay() {
     }
     assert_eq!(replay, checkpoint);
 }
+
+#[test]
+fn v012_fresh_launch_rules_start_at_block_one_without_retiming_pre_mainnet() {
+    assert_eq!(
+        hash32(MAINNET_LAUNCH_RULES_PREIMAGE),
+        MAINNET_LAUNCH_RULES_HASH
+    );
+    let chain = super::pow_rules::SMZL_CHAIN_ID;
+    assert!(is_fresh_mainnet_launch(&chain));
+    assert_eq!(native_pow_rules(&chain).asert_activation_height(), Some(1));
+    assert_eq!(native_combined_upgrade_activation_height(&chain), Some(1));
+    assert_eq!(native_time_rolling_activation_height(&chain), Some(1));
+    assert_eq!(
+        native_rules_hash(&chain, 0),
+        HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC
+    );
+    assert_eq!(native_rules_hash(&chain, 1), MAINNET_LAUNCH_RULES_HASH);
+    assert!(is_time_rolling_rules(&MAINNET_LAUNCH_RULES_HASH));
+    assert_eq!(
+        native_combined_upgrade_activation_height(&PREMAINNET_CHAIN_ID),
+        Some(18_660)
+    );
+    assert_eq!(
+        native_time_rolling_activation_height(&PREMAINNET_CHAIN_ID),
+        Some(28_860)
+    );
+    assert_eq!(native_pow_rules(&[0x55; 32]), PowRulesSchedule::LEGACY);
+}
+
+const SMZL_INITIAL_BITS: u32 = 0x1903_130f;
+
+#[test]
+fn smzl_initial_compact_rounds_down_and_work_counts_the_inclusive_target() {
+    // Independent bytewise division of 2^256 by 100 PH/s times 60 s.
+    let hashes: u128 = 100 * 1_000_000_000_000_000 * 60;
+    let mut remainder = 1u128;
+    let mut floor = [0u8; 32];
+    for byte in &mut floor {
+        remainder <<= 8;
+        *byte = (remainder / hashes) as u8;
+        remainder %= hashes;
+    }
+    assert_ne!(remainder, 0);
+    assert_eq!(
+        super::bitcoin_pow::bitcoin_compact_from_target(&floor),
+        Ok(SMZL_INITIAL_BITS)
+    );
+    let target = bitcoin80_validate_compact(SMZL_INITIAL_BITS).unwrap();
+    assert_eq!(&target[..10], &floor[..10]);
+    assert_eq!(target[10..], [0; 22]);
+    assert!(target < floor && floor < bitcoin80_validate_compact(SMZL_INITIAL_BITS + 1).unwrap());
+    let mut above = target;
+    above[31] += 1;
+    assert_eq!(hash_meets_target(&target, SMZL_INITIAL_BITS), Ok(true));
+    assert_eq!(hash_meets_target(&above, SMZL_INITIAL_BITS), Ok(false));
+    assert_eq!(hash_meets_target(&floor, SMZL_INITIAL_BITS), Ok(false));
+    let mut work = [0u8; 48];
+    work[40..].copy_from_slice(&6_000_018_957_126_907_317u64.to_be_bytes());
+    assert_eq!(block_work_from_bits(SMZL_INITIAL_BITS), Ok(work));
+    assert_eq!(
+        cumulative_work_after(&zero_work(), SMZL_INITIAL_BITS),
+        Ok(work)
+    );
+    assert_eq!(
+        bitcoin80_validate_compact(SMZL_INITIAL_BITS | 0x0080_0000),
+        Err(LightClientError::InvalidCompactTarget)
+    );
+}
+
+#[test]
+fn smzl_h1_uses_genesis_target_and_h2_uses_elapsed_parent_time() {
+    let genesis = 1_797_606_000_000u64;
+    let next = |parent_height: u64, elapsed_ms: u64| {
+        asert_next_bits_from_genesis(
+            genesis,
+            SMZL_INITIAL_BITS,
+            parent_height,
+            genesis + elapsed_ms,
+            ASERT_TARGET_SPACING_MS,
+            ASERT_HALF_LIFE_MS,
+        )
+    };
+    assert_eq!(next(0, 0), Ok(SMZL_INITIAL_BITS));
+    assert_eq!(next(0, 1000), Err(LightClientError::InvalidAsertAnchor));
+    assert_eq!(next(1, 0), Err(LightClientError::InvalidAsertAnchor));
+    // H2 sees only H1's elapsed time. Each extra hour doubles the raw
+    // target. The first whole second at the limit is 221,028 s after H0
+    // (61 h 22 min 48 s beyond the scheduled 60 s).
+    for (seconds, expected) in [
+        (1, 0x1903_0a30),
+        (59, 0x1903_12e8),
+        (60, SMZL_INITIAL_BITS),
+        (61, 0x1903_1336),
+        (3_660, 0x1906_261e),
+        (216_060, 0x2031_30f0),
+        (219_660, 0x2062_61e0),
+        (221_027, 0x207f_feb1),
+        (221_028, 0x207f_ffff),
+        (223_260, 0x207f_ffff),
+        (30 * 86_400, 0x207f_ffff),
+    ] {
+        let bits = next(1, seconds * 1000).unwrap();
+        assert_eq!(bits, expected, "H1 elapsed seconds {seconds}");
+        assert!(bitcoin80_validate_compact(bits).is_ok());
+    }
+}

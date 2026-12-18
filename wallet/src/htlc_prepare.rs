@@ -52,7 +52,7 @@ fn offer(
 
 fn address_fields(address: &ShieldedAddress) -> Result<([u64; 4], [u64; 7]), WalletError> {
     // Reparse the complete public address, including ML-KEM and authorization extension.
-    let checked = ShieldedAddress::from_bytes(&address.to_bytes())?;
+    let checked = ShieldedAddress::from_bytes(&address.to_bytes()?)?;
     if checked.version != crate::address::POSEIDON2_V8_ADDRESS_VERSION
         || checked.crypto_suite != protocol_versioning::CRYPTO_SUITE_ETA
     {

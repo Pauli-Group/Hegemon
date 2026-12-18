@@ -448,6 +448,50 @@ def sha256_file(file: Path) -> str:
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+V012_CONTROLS = (
+    "scripts/check_release_crypto_profile.py", "scripts/security-audit.sh",
+    "scripts/check_private_spend_launch_authorization.py", "scripts/check_v012_release.py",
+    "scripts/release_artifact_manifest.py", "protocol/versioning/src/lib.rs",
+    "config/mainnet/0.12/release-candidate.json", "config/mainnet/0.12/smzl-build-inputs.sha256",
+    "config/mainnet/0.12/smzl.json", "config/mainnet/0.12/smzl.pins.json",
+)
+
+
+def v012_selected(root: Path) -> bool:
+    # Match the public authorizer even if one of its selection inputs is missing.
+    product = root / "protocol/versioning/src/lib.rs"
+    return ((root / "config/mainnet/0.12").exists()
+            or (root / "scripts/check_v012_release.py").exists()
+            or (product.is_file() and 'RELEASE_VERSION: &str = "0.12.' in product.read_text()))
+
+
+def v012_snapshot(root: Path, path: Path, manifest: dict) -> tuple:
+    relative = path.relative_to(root)
+    if relative.as_posix() not in (
+        "target/release/hegemon-release-artifacts.json",
+        "target/x86_64-apple-darwin/release/hegemon-release-artifacts.json",
+    ):
+        fail("v0.12 requires the standard native artifact manifest")
+    controls = []
+    for name in V012_CONTROLS:
+        file = root / name
+        if file.is_symlink() or not file.is_file() or file.resolve() != file:
+            fail("v0.12 missing or linked release control: " + name)
+        controls.append((name, sha256_file(file)))
+    # Reuse the full manifest verifier, including checkout and native format checks,
+    # before running any product and when rechecking the evidence.
+    command = [sys.executable, "-I", "-B", str(root / "scripts/release_artifact_manifest.py"),
+               "verify", "--manifest", relative.as_posix()]
+    suffix = ".exe" if "windows" in manifest["target_triple"] else ""
+    for package, binary in PRIVATE_LAUNCH_ARTIFACTS:
+        expected = (relative.parent / (binary + suffix)).as_posix()
+        command.extend(["--expect", f"{package}:{binary}:{expected}"])
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=600)
+    if result.returncode or result.stderr or json.loads(result.stdout) != manifest:
+        fail("v0.12 manifest verification failed: " + result.stderr.strip())
+    return tuple(controls)
+
+
 def private_launch_snapshot(root: Path, manifest_path: Path) -> tuple:
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -472,6 +516,9 @@ def private_launch_snapshot(root: Path, manifest_path: Path) -> tuple:
         binary_paths.append(binary)
     if len(set(binary_paths)) != 4:
         fail("private launch artifact paths must be distinct")
+    if v012_selected(root):
+        authority = v012_snapshot(root, manifest_path, manifest)
+        return manifest, hashlib.sha256(manifest_bytes).hexdigest(), tuple(binary_paths), authority
     if (root / NTIME_CONFIG).is_file():
         helper = ntime_helper(root)
         config = helper.load_config(root)
@@ -713,12 +760,28 @@ def private_launch_profile(root: Path, manifest_path: Path) -> dict:
         manifest_path.relative_to(root)
     except ValueError:
         fail("private launch manifest escapes source root")
+    v012 = v012_selected(root)
     before = private_launch_snapshot(root, manifest_path)
     manifest, manifest_digest, binaries, _ = before
     for item, binary in zip(manifest["artifacts"], binaries, strict=True):
         validate_binary_profile_markers(binary, item["binary"])
         if run_profile(binary, item["binary"], allow_unapproved_profile=True) is not None:
             fail("private launch requires every legacy profile to refuse exactly")
+    if v012 != v012_selected(root):
+        fail("release selection changed during validation")
+    if v012:
+        command = [sys.executable, "-I", "-B",
+                   str(root / "scripts/check_private_spend_launch_authorization.py"),
+                   "--require-authorized", "--artifact-manifest", manifest_path.relative_to(root).as_posix()]
+        completed = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=1300)
+        if not v012_selected(root) or private_launch_snapshot(root, manifest_path) != before:
+            fail("v0.12 manifest, artifacts or authority changed during validation")
+        if completed.returncode or completed.stderr:
+            fail("v0.12 private launch authorization failed: "
+                 + (completed.stderr.strip() or str(completed.returncode)))
+        # No independently reviewed v0.12 receipt schema or trust root is installed.
+        fail("v0.12 requires independent review of the exact source, artifacts and lifecycle "
+             "and a reviewed production receipt verifier")
     ntime_selected = (root / NTIME_CONFIG).is_file()
     if ntime_selected:
         ntime_helper(root)
@@ -834,7 +897,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     root = args.root.resolve()
-    if args.private_spend_launch:
+    if args.private_spend_launch or (root == SOURCE_ROOT and v012_selected(root)):
         if args.allow_unapproved_profile:
             fail("private launch cannot use review-only unapproved-profile mode")
         try:

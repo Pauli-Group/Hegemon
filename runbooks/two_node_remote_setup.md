@@ -271,7 +271,7 @@ Use the Hegemon desktop app (`hegemon-app/`) from your local machine:
 1. Run a local relay node that connects over P2P to the remote miner. For ad hoc two-node tests, set `HEGEMON_SEEDS="<FRIEND_PUBLIC_IP>:30333"`; for the shared testnet, use the approved seed list instead: `HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"`.
 2. Point the desktop app at the local relay RPC endpoint, for example `ws://127.0.0.1:9944`.
 3. Create or open a wallet store.
-4. Sync the wallet and send funds to your friend's address.
+4. Sync the wallet and verify the recipient’s full v5 address before sending. In v0.12 a watch-only wallet cannot issue one.
 
 Do not enter a public node RPC address into the desktop app. The app accepts only localhost RPC endpoints. For desktop wallet testing without SSH, run a local relay node with the approved seeds and let it sync over P2P; operate remote hosts directly with operator CLI on that host.
 
@@ -281,18 +281,16 @@ Do not enter a public node RPC address into the desktop app. The app accepts onl
 # Build walletd if needed
 cargo build --release -p walletd
 
-# Check wallet status
-printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-passphrase" \
-  | ./target/release/walletd --store /tmp/my-hegemon-node/wallet --mode open \
-  | jq '.result'
-
-# Generate a receiving address
-printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "your-passphrase" \
-  | ./target/release/walletd --store /tmp/my-hegemon-node/wallet --mode open \
-  | jq -r '.result.primaryAddress'
+# Read the existing primary address from a full wallet on the wallet host.
+read -r -s -p "Wallet passphrase: " wallet_password
+printf '\n' >&2
+printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "$wallet_password" \
+  | ./target/release/walletd --store "${WALLET_STORE:?full wallet required}" --mode open \
+  | jq -er 'select(.ok == true and .result.walletMode == "full") | .result.primaryAddress | strings | select(length == 2672 and startswith("shca1"))'
+unset wallet_password
 ```
 
-Share the generated address with your friend to receive funds.
+If the command fails or prints no address, stop. This filter catches unavailable and truncated output. It cannot validate an address. Share only the canonical v5 public string after the wallet decoder accepts it. Reading the primary address does not rotate it. See [registered addresses](../wallet/README.md#receiving-and-mining).
 
 ### Send a Transaction (walletd)
 

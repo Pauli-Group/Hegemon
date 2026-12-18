@@ -75,6 +75,9 @@ impl NodeConfig {
     }
 
     pub fn validate(&self) -> Result<(), NodeError> {
+        self.miner_payout_address
+            .validate()
+            .map_err(|e| NodeError::InvalidInput(format!("invalid miner payout: {e}")))?;
         if self.chain_profile != ChainProfile::Dev {
             if self.api_token == DEFAULT_API_TOKEN {
                 return Err(NodeError::InvalidInput(
@@ -127,7 +130,35 @@ impl Default for NodeConfig {
 
 pub fn default_payout_address(seed: [u8; 32]) -> ShieldedAddress {
     let keys = RootSecret::from_bytes(seed).derive();
-    keys.address(0)
+    keys.poseidon2_v8_address(0)
         .expect("address derivation should succeed")
         .shielded_address()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_payout_rejects_invalid_typed_config() {
+        let mut cfg = NodeConfig::default();
+        cfg.validate().unwrap();
+        cfg.miner_payout_address.version = 3;
+        assert!(cfg.validate().is_err());
+        cfg.miner_payout_address.version = 5;
+        cfg.miner_payout_address.pk_auth = [0; 32];
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn default_payout_uses_full_v5_authority() {
+        let address = NodeConfig::default().miner_payout_address;
+        assert_eq!(address.version, wallet::address::POSEIDON2_V8_ADDRESS_VERSION);
+        assert_eq!(address.crypto_suite, protocol_versioning::CRYPTO_SUITE_ETA);
+        assert_eq!(address.diversifier_index, 0);
+        assert_eq!(
+            ShieldedAddress::decode(&address.encode().unwrap()).unwrap(),
+            address
+        );
+    }
 }

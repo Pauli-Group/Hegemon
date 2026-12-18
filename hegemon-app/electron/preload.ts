@@ -10,49 +10,61 @@ import type {
   WalletSendRequest
 } from '../src/types';
 
+// Keep stale addresses out of all renderer error banners, including
+// exceptions returned by older native binaries.
+async function invoke(channel: string, ...args: unknown[]) {
+  try {
+    return await ipcRenderer.invoke(channel, ...args);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/shca1/i.test(message)) throw new Error('Operation failed. Address details hidden.');
+    throw error;
+  }
+}
+
 contextBridge.exposeInMainWorld('hegemon', {
   node: {
-    start: (options: NodeStartOptions) => ipcRenderer.invoke('node:start', options),
-    stop: () => ipcRenderer.invoke('node:stop'),
-    summary: (request: NodeSummaryRequest) => ipcRenderer.invoke('node:summary', request),
-    setMining: (request: NodeMiningRequest) => ipcRenderer.invoke('node:setMining', request),
-    logs: () => ipcRenderer.invoke('node:logs'),
-    managedStatus: () => ipcRenderer.invoke('node:managedStatus') as Promise<NodeManagedStatus>
+    start: (options: NodeStartOptions) => invoke('node:start', options),
+    stop: () => invoke('node:stop'),
+    summary: (request: NodeSummaryRequest) => invoke('node:summary', request),
+    setMining: (request: NodeMiningRequest) => invoke('node:setMining', request),
+    logs: () => invoke('node:logs'),
+    managedStatus: () => invoke('node:managedStatus') as Promise<NodeManagedStatus>
   },
   wallet: {
-    init: (storePath: string, passphrase: string) => ipcRenderer.invoke('wallet:init', storePath, passphrase),
-    restore: (storePath: string, passphrase: string) => ipcRenderer.invoke('wallet:restore', storePath, passphrase),
+    init: (storePath: string, passphrase: string) => invoke('wallet:init', storePath, passphrase),
+    restore: (storePath: string, passphrase: string) => invoke('wallet:restore', storePath, passphrase),
     status: (storePath: string, unlockToken: string, noSync?: boolean) =>
-      ipcRenderer.invoke('wallet:status', storePath, unlockToken, noSync),
+      invoke('wallet:status', storePath, unlockToken, noSync),
     sync: (storePath: string, unlockToken: string, wsUrl: string, forceRescan?: boolean) =>
-      ipcRenderer.invoke('wallet:sync', storePath, unlockToken, wsUrl, forceRescan),
-    send: (request: WalletSendRequest) => ipcRenderer.invoke('wallet:send', request),
-    sendPlan: (request: WalletSendPlanRequest) => ipcRenderer.invoke('wallet:sendPlan', request),
-    lock: () => ipcRenderer.invoke('wallet:lock'),
+      invoke('wallet:sync', storePath, unlockToken, wsUrl, forceRescan),
+    send: (request: WalletSendRequest) => invoke('wallet:send', request),
+    sendPlan: (request: WalletSendPlanRequest) => invoke('wallet:sendPlan', request),
+    lock: () => invoke('wallet:lock'),
     disclosureCreate: (
       storePath: string,
       unlockToken: string,
       wsUrl: string,
       txId: string,
       output: number
-    ) => ipcRenderer.invoke('wallet:disclosureCreate', storePath, unlockToken, wsUrl, txId, output),
+    ) => invoke('wallet:disclosureCreate', storePath, unlockToken, wsUrl, txId, output),
     disclosureVerify: (
       storePath: string,
       unlockToken: string,
       wsUrl: string,
       packageJson: object
-    ) => ipcRenderer.invoke('wallet:disclosureVerify', storePath, unlockToken, wsUrl, packageJson),
+    ) => invoke('wallet:disclosureVerify', storePath, unlockToken, wsUrl, packageJson),
     disclosureList: (storePath: string, unlockToken: string) =>
-      ipcRenderer.invoke('wallet:disclosureList', storePath, unlockToken)
+      invoke('wallet:disclosureList', storePath, unlockToken)
   },
   contacts: {
-    list: () => ipcRenderer.invoke('contacts:list'),
-    save: (contacts: Contact[]) => ipcRenderer.invoke('contacts:save', contacts)
+    list: () => invoke('contacts:list'),
+    save: (contacts: Contact[]) => invoke('contacts:save', contacts)
   },
   dialog: {
-    openPath: (options: DialogOpenOptions) => ipcRenderer.invoke('dialog:openPath', options)
+    openPath: (options: DialogOpenOptions) => invoke('dialog:openPath', options)
   },
   clipboard: {
-    writeText: (text: string) => ipcRenderer.invoke('clipboard:writeText', text)
+    writeText: (text: string) => invoke('clipboard:writeText', text)
   }
 });

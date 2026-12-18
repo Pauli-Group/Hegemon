@@ -352,10 +352,23 @@ fi
 echo "=== Step 3: Native Binary Symbol Scan ==="
 echo ""
 
-# The strict legacy route remains first. The private route has its own source-
-# owned final artifact authority; an exact refusal alone can never authorize it.
+# The v0.12 private profile has no reviewed positive receipt consumer yet.
+# Keep the historical paths separate, including their diagnostic mode.
 release_crypto_profile() {
     local legacy_output private_output
+    if [ -e "$PROJECT_ROOT/config/mainnet/0.12" ] || \
+        [ -e "$PROJECT_ROOT/scripts/check_v012_release.py" ] || \
+        grep -Fq 'RELEASE_VERSION: &str = "0.12.' "$PROJECT_ROOT/protocol/versioning/src/lib.rs"; then
+        if [ "$ALLOW_UNAPPROVED_PROFILE" != false ]; then
+            printf '%s\n' "v0.12 release audit requires production authorization" >&2
+            return 1
+        fi
+        if python3 -I -B "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" \
+            --manifest "$BINARY_MANIFEST" --require-executed --private-spend-launch >/dev/null; then
+            printf '%s\n' "v0.12 production receipt consumption requires independent review" >&2
+        fi
+        return 1
+    fi
     if legacy_output=$(python3 "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" "${PROFILE_ARGS[@]}" 2>&1); then
         printf '%s\n' "$legacy_output"
         return 0

@@ -5,12 +5,19 @@
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
-use synthetic_crypto::note_encryption::{
-    NoteCiphertext as CryptoNoteCiphertext, NotePlaintext as CryptoNotePlaintext,
+use synthetic_crypto::{
+    ml_kem::MlKemSecretKey,
+    note_encryption::{
+        NoteCiphertext as CryptoNoteCiphertext, NotePlaintext as CryptoNotePlaintext,
+    },
 };
 use transaction_circuit::note::NoteData;
 
-use crate::{address::ShieldedAddress, error::WalletError, keys::AddressKeyMaterial};
+use crate::{
+    address::ShieldedAddress,
+    error::WalletError,
+    keys::{AddressKeyMaterial, NoteScanKey},
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct MemoPlaintext(#[serde(with = "serde_bytes_vec")] pub Vec<u8>);
@@ -126,7 +133,10 @@ pub fn note_ciphertext_aad_bytes(
     aad
 }
 
-fn validate_note_ciphertext_identity(version: u8, crypto_suite: u16) -> Result<(), WalletError> {
+pub(crate) fn validate_note_ciphertext_identity(
+    version: u8,
+    crypto_suite: u16,
+) -> Result<(), WalletError> {
     let supported = matches!(
         (version, crypto_suite),
         (
@@ -441,6 +451,8 @@ impl NoteCiphertext {
         note: &NotePlaintext,
         kem_seed: &[u8; NOTE_CIPHERTEXT_KEM_RANDOMNESS_LEN],
     ) -> Result<Self, WalletError> {
+        // A typed recipient can come from a stored plan without passing through Bech32m.
+        address.validate()?;
         let crypto_note = note.to_crypto();
         let crypto_ct = CryptoNoteCiphertext::encrypt(
             &address.pk_enc,
@@ -457,23 +469,47 @@ impl NoteCiphertext {
     }
 
     pub fn decrypt(&self, material: &AddressKeyMaterial) -> Result<NotePlaintext, WalletError> {
-        if self.version != material.version() {
+        self.decrypt_with_key(
+            material.version(),
+            material.crypto_suite(),
+            material.diversifier_index,
+            material.secret_key(),
+            material.pk_recipient,
+        )
+    }
+
+    /// Read a note using its exact wire profile without deriving a payment address.
+    pub fn decrypt_for_scan(&self, keys: &NoteScanKey) -> Result<NotePlaintext, WalletError> {
+        self.decrypt_with_key(
+            keys.version(),
+            keys.crypto_suite(),
+            keys.diversifier_index,
+            keys.secret_key(),
+            keys.pk_recipient,
+        )
+    }
+
+    fn decrypt_with_key(
+        &self,
+        version: u8,
+        crypto_suite: u16,
+        diversifier_index: u32,
+        secret_key: &MlKemSecretKey,
+        pk_recipient: [u8; 32],
+    ) -> Result<NotePlaintext, WalletError> {
+        if self.version != version {
             return Err(WalletError::NoteMismatch("note version mismatch"));
         }
-        if self.crypto_suite != material.crypto_suite() {
+        if self.crypto_suite != crypto_suite {
             return Err(WalletError::NoteMismatch("note crypto suite mismatch"));
         }
-        if material.diversifier_index != self.diversifier_index {
+        if diversifier_index != self.diversifier_index {
             return Err(WalletError::NoteMismatch("diversifier index mismatch"));
         }
-
+        validate_note_ciphertext_identity(version, crypto_suite)?;
         let crypto_ct = self.to_crypto();
         let crypto_note = crypto_ct
-            .decrypt(
-                material.secret_key(),
-                material.pk_recipient,
-                material.diversifier_index,
-            )
+            .decrypt(secret_key, pk_recipient, diversifier_index)
             .map_err(|_| WalletError::DecryptionFailure)?;
 
         Ok(NotePlaintext::from_crypto(crypto_note))
@@ -650,7 +686,7 @@ mod tests {
     use serde::Deserialize;
     use std::collections::BTreeSet;
 
-    use crate::keys::{AddressKeyMaterial, RootSecret};
+    use crate::{keys::RootSecret, viewing::IncomingViewingKey};
 
     use super::*;
 
@@ -692,7 +728,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(seed);
         let root = RootSecret::from_rng(&mut rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(0).unwrap();
         let address = material.shielded_address();
         let note = NotePlaintext::random(100, 0, MemoPlaintext::new(memo.to_vec()), &mut rng);
         let ciphertext = NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
@@ -758,7 +794,7 @@ mod tests {
         let mut setup_rng = StdRng::seed_from_u64(124);
         let root = RootSecret::from_rng(&mut setup_rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(0).unwrap();
         let address = material.shielded_address();
         let note = NotePlaintext::random(
             42,
@@ -942,7 +978,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(123);
         let root = RootSecret::from_rng(&mut rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(7).unwrap();
         let address = material.shielded_address();
         let note = NotePlaintext::random(42, 7, MemoPlaintext::new(b"memo".to_vec()), &mut rng);
         let ciphertext = NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
@@ -950,6 +986,44 @@ mod tests {
         assert_eq!(recovered.value, note.value);
         assert_eq!(recovered.asset_id, note.asset_id);
         assert_eq!(recovered.memo.as_bytes(), note.memo.as_bytes());
+        let incoming = IncomingViewingKey::from_keys(&keys);
+        let scan_key = incoming
+            .scan_key(
+                7,
+                POSEIDON2_V8_NOTE_ENCRYPTION_VERSION,
+                protocol_versioning::CRYPTO_SUITE_ETA,
+            )
+            .unwrap();
+        assert_eq!(ciphertext.decrypt_for_scan(&scan_key).unwrap(), note);
+        let historical = incoming
+            .scan_key(
+                7,
+                NOTE_ENCRYPTION_VERSION,
+                protocol_versioning::CRYPTO_SUITE_GAMMA,
+            )
+            .unwrap();
+        assert_note_mismatch(
+            ciphertext.decrypt_for_scan(&historical),
+            "note version mismatch",
+        );
+    }
+
+    #[test]
+    fn typed_recipient_must_validate_before_note_encryption() {
+        let mut rng = StdRng::seed_from_u64(888);
+        let material = RootSecret::from_rng(&mut rng)
+            .derive()
+            .poseidon2_v8_address(7)
+            .unwrap();
+        let note = NotePlaintext::random(42, 7, MemoPlaintext::default(), &mut rng);
+        let mut noncanonical = material.shielded_address();
+        noncanonical.pk_auth_extension[..8].fill(0xff);
+        let mut zero_auth = material.shielded_address();
+        zero_auth.pk_auth = [0; 32];
+        for invalid in [noncanonical, zero_auth] {
+            assert!(NoteCiphertext::encrypt(&invalid, &note, &mut rng).is_err());
+            assert!(NoteCiphertext::encrypt_with_kem_seed(&invalid, &note, &[0; 32]).is_err());
+        }
     }
 
     #[test]
@@ -1010,7 +1084,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(876);
         let root = RootSecret::from_rng(&mut rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(0).unwrap();
         let address = material.shielded_address();
         let note = NotePlaintext::random(
             42,
@@ -1116,7 +1190,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(456);
         let root = RootSecret::from_rng(&mut rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(0).unwrap();
         let address = material.shielded_address();
         let note = NotePlaintext::random(100, 0, MemoPlaintext::new(b"test".to_vec()), &mut rng);
         let ciphertext = NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
@@ -1165,7 +1239,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(789);
         let root = RootSecret::from_rng(&mut rng);
         let keys = root.derive();
-        let material = keys.address(0).unwrap();
+        let material = keys.poseidon2_v8_address(0).unwrap();
         let address = material.shielded_address();
         let memo = vec![0u8; 600];
         let note = NotePlaintext::random(1, 0, MemoPlaintext::new(memo), &mut rng);
@@ -1230,7 +1304,7 @@ mod tests {
         let (_, _, ciphertext) = sample_material_note_ciphertext(803, b"memo");
         let mut rng = StdRng::seed_from_u64(804);
         let wrong_root = RootSecret::from_rng(&mut rng);
-        let wrong_material = wrong_root.derive().address(0).unwrap();
+        let wrong_material = wrong_root.derive().poseidon2_v8_address(0).unwrap();
 
         assert_decryption_failure(ciphertext.decrypt(&wrong_material));
     }

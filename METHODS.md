@@ -548,6 +548,17 @@ and the [v0.11.3 release checklist](docs/releases/v0.11.3.md).
 
 ### Independent transaction proofs and proof sidecars (product block path)
 
+For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.0 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
+Reject wrong profiles, altered identities and foreign stores in both
+directions. Use scoped tests and disposable state. Keep all listeners and
+seeds on numeric loopback, use private transport, and start with separate
+empty data directories. Verify identities and both ends of the peer graph
+before authoring. Compare every canonical body, reward, cumulative work and
+state through the frozen height on restart and fresh replay. Exercise heavier
+forks with a new reader process, without a cache priming helper. Keep failed
+startup, missing checkpoint and altered body controls. Requalify every
+identity-dependent result after changing initial difficulty.
+
 The selected source tuple is the circuit-12, 86-word PrivateSpend SMZL/q38
 pre-mainnet identity in [the v0.11 successor configuration](config/v011-release-successor.json).
 Current exact-source/backend checks and isolated height-zero startup do not
@@ -1682,13 +1693,14 @@ Let:
 
 * `sk_root` – main user secret (stored in wallet)
 
-Derive subkeys using a KDF `HKDF`:
+Derive four 32-byte subkeys with the wallet's SHA-256 counter expander. The byte labels are fixed.
 
 ```text
-sk_spend  = HKDF("spend"  || sk_root)
-sk_view   = HKDF("view"   || sk_root)
-sk_enc    = HKDF("enc"    || sk_root)
-sk_derive = HKDF("derive" || sk_root)  // for diversified addresses
+subkey(label) = expand_to_length("wallet-hkdf", label || sk_root, 32)
+sk_spend  = subkey("spend")
+sk_view   = subkey("view")
+sk_enc    = subkey("enc")
+sk_derive = subkey("derive")
 ```
 
 We define:
@@ -1723,102 +1735,51 @@ Only someone knowing `sk_spend` can satisfy the ownership constraints for a note
 
 ### 4.3 Addresses and encryption keys (ML‑KEM)
 
-For each **diversified address** we want a KEM public key plus maybe some metadata.
-
-Let’s say we use ML‑KEM‑768.
-
-To derive per‑address KEM keys *deterministically*:
-
-1. From `sk_derive`, define an HD‑style derivation:
-
-   ```text
-   seed_addr(d) = H("addr-seed" || sk_derive || encode(d))
-   ```
-
-   where `d` is a 32‑bit diversifier index.
-
-2. From `seed_addr(d)`, run a deterministic KEM keygen:
-
-   ```text
-   (sk_enc(d), pk_enc(d)) = ML-KEM.KeyGen(seed_addr(d))
-   ```
-
-   (You use a deterministic variant of keygen seeded by `seed_addr(d)`; this is standard.)
-
-Then an **address** is:
+The full wallet derives an ordinary v5 address at index `i` using the following inputs. `LE32` and `LE16` encode unsigned integers in little-endian order.
 
 ```text
-addr_d = EncAddr(version || d || pk_recipient(d) || pk_auth || pk_enc(d))
+div_i = SHA256("diversifier" || sk_derive || LE32(i))
+seed_material = "addr-seed" || sk_enc || div_i || LE32(i)
+keypair_i = MlKemKeyPair::generate_deterministic(seed_material)
+recipient_seed = wallet_kdf_v3(WALLET_RECIPIENT_KEY_V3, [sk_view, div_i])
+pk_recipient_i = encode_words(poseidon2_v8_recipient_key_words(recipient_seed))
+auth = poseidon2_v8_single_key_authorization_digest(poseidon2_v8_spend_key_words(sk_spend))
+pk_auth = encode_words(auth[0..4])
+pk_auth_extension = encode_words(auth[4..7])
 ```
-where `pk_recipient(d)` is derived from the viewing key and the diversifier.
 
-Wallet exports:
+Each field word occupies eight bytes in little-endian order. The public address carries the ML-KEM-1024 public key from `keypair_i`. The 1,663-byte v5 payload has this exact layout.
 
-* Spending key: `sk_root` (or some hardened derivation).
-* Full viewing key: `(sk_view, sk_enc(·), HD derivation params)`
-* Incoming viewing key: `(sk_enc(·), HD derivation params)` only.
+```text
+0x05 || LE16(7) || LE32(i) || pk_recipient_i[32] || pk_auth[32] ||
+pk_auth_extension[24] || pk_enc_i[1568]
+```
+
+Use lowercase Bech32m with HRP `shca`. The complete string has 2,672 characters. Check it with `ShieldedAddress::decode`, which enforces the checksum, size, version, suite, canonical field encodings and ML-KEM key format. The four-word recipient and four-word authorization prefix must each be nonzero. Discard abbreviated or incompatible destinations and request the full v5 public address from the recipient. Never repair old text by substituting new version bytes or padding the authorization field.
 
 ### 4.4 Note encryption and scanning
 
-For each output note to `addr_d`:
+Validate the complete v5 address before constructing an output. Use the address’s ML-KEM-1024 public key for encapsulation. For the wallet note format in `wallet/src/notes.rs`, derive separate AEAD material for the note and memo as described in §4.5. Authenticate the version, suite and index as seven bytes of associated data. The registered public address remains off chain. Private-spend outputs follow the ciphertext format bound to their particular proof profile.
 
-1. Sender knows `pk_enc(d)` from the address.
+**Scanning with an incoming viewing key**
 
-2. Sender chooses a random note secret `rho` and commitment randomness `r`.
-
-3. Sender constructs plaintext:
-
-   ```text
-   note_plain =
-       (value, asset_id, rho, r, d, maybe extra data)
-   ```
-
-4. Sender runs:
-
-   ```text
-   (ct, ss) = ML-KEM.Encaps(pk_enc(d))
-   key_AEAD = HKDF("note-key" || ss)
-   C_note = AEAD_Encrypt(key_AEAD, nonce, note_plain)
-   ```
-
-5. On‑chain, the transaction includes:
-
-   * `cm` – the note commitment (public)
-   * `ct` – KEM ciphertext
-   * `C_note` – AEAD ciphertext
-
-**Scanning with incoming viewing key:**
-
-A wallet with `vk_incoming`:
-
-* Knows `sk_derive`, so can recompute each `sk_enc(d)` and `pk_enc(d)` for its diversified addresses.
-* For each new note on chain, try decapsulation with every `sk_enc(d)` you care about; if decap succeeds and the AEAD tag verifies, it’s yours.
-
-Given that ML‑KEM decapsulation is not *that* expensive and users don’t have thousands of addresses typically, trial decryption is acceptable in v1. The scanning cost is of the same order of magnitude as a contemporary shielded-wallet scan/decryption pass.
-
-**Full viewing key** `vk_full`:
-
-* Contains everything in `vk_incoming`, plus:
-
-  * enough info to recompute nullifiers (`nk` or a view‑equivalent),
-  * so it can see which of “its” notes have been spent.
-
-Hegemon chooses the watch‑only path: full viewing keys include the spend-derived nullifier PRF output (`prf_nf`) so wallets can compute
-nullifiers for spentness tracking without embedding `sk_spend`.
+An incoming viewing key (IVK) carries `sk_view`, `sk_enc` and `sk_derive`. For supported note ciphertexts it can derive scan keys, decapsulate and authenticate incoming data. Scanning historical ciphertexts does not enable an older address format. A full viewing key adds metadata for supported spentness checks. Neither provides the spend-derived V8 authorization needed to issue a receive or mining address. A watch-only store cannot establish the complete private-spend balance.
 
 ### 4.5 Implementation details
 
-*Key derivations and addresses.* `wallet/src/keys.rs` implements `RootSecret::derive()` using the domain-separated label `wallet-hkdf` and the SHA-256 counter expander to derive 32-byte spend/view/enc/diversifier subkeys. The fresh-chain V3 spend-nullifier, view-nullifier, and recipient-key steps each use the centralized framed RFC 7693 BLAKE2b-384 helper with a distinct registered domain; the 48-byte result is explicitly reduced to the 32 bytes required by the key API, preserving a 128-bit generic quantum preimage floor without claiming 384-bit collision binding for a 32-byte key. `AddressKeyMaterial` then uses `addr-seed` plus the diversifier index to deterministically derive the ML-KEM key pair; `pk_recipient` is derived from the view key and diversifier while `pk_auth` is derived from the spend key via the Poseidon2 key schedule used by the circuit. `wallet/src/address.rs` serializes `(version, crypto_suite, index, pk_recipient, pk_auth, pk_enc)` as a Bech32m string (HRP `shca`) so senders can round-trip addresses through QR codes or the CLI.
+*Key derivations and addresses.* `wallet/src/keys.rs` uses immutable domain names from `crypto/hash384/src/lib.rs`. Preserve `hegemon.wallet.spend-nullifier-key.v3`, `hegemon.wallet.view-nullifier-key.v3` and `hegemon.wallet.recipient-key.v3` exactly. Their suffixes identify key derivation domains. Renaming them would change derived bytes for existing wallets. The framed BLAKE2b-384 helper takes the leading 32 bytes for these keys. `DerivedKeys::address` uses the full V8 single-key path in §4.3.
 
-*Note encryption.* `wallet/src/notes.rs` consumes the recipient’s Bech32 data, runs ML-KEM encapsulation with a 32-byte random seed, and stretches the shared secret into two ChaCha20-Poly1305 keys via `expand_to_length("wallet-aead", shared_secret || label || crypto_suite, 44)`. The first 32 bytes drive the AEAD key and the final 12 bytes form the nonce so both note payload and memo use disjoint key/nonce pairs under `note-aead` and `memo-aead`. Ciphertexts record the version, crypto suite, diversifier index, and ML-KEM ciphertext so incoming viewing keys can reconstruct the exact `AddressKeyMaterial` needed for decryption. The AEAD AAD binds `(version, crypto_suite, diversifier_index)` so header tampering fails authentication. Runtime admission hard-cuts to current header version `v3`; any other version is rejected. The crypto-format, chain-format, and DA-format note ciphertext parsers exact-consume their byte streams and are Lean-vector-gated for truncation, trailing bytes, memo overrun, zero fixed-container padding, canonical compact KEM length encoding, fixed ML-KEM ciphertext length, and chain-to-DA projected parser-summary equivalence. Schema-v7 vectors include an alternate valid chain wire with the same public parser summary but different raw/projected bytes, check that production hashes the projected DA preimage, check concrete production decrypt admission for valid decrypt, metadata mismatch rejection, wrong-recipient rejection, and KEM/note/memo malleation rejection, and pin the production profile constants used by the Lean theorem.
+*Issuing addresses.* Index zero is already registered. A full wallet can retrieve it with `WalletStore::primary_address` even when opened read-only. For additional destinations use a writable full wallet. The offline command `private-spend --wallet PATH bootstrap-address --index N` persists the chosen index before printing the JSON `address`. The network-bound `address` subcommand without an index allocates the next one. Repeating an index returns the same address. The next index never moves backwards or wraps. If the encrypted write fails, issuance fails and the previous registry and cursor are restored. Preserve the registry with the encrypted backup, including earlier sequential ranges and explicitly issued indices. Offline `wallet generate` and `wallet address` derive strings without recording them in the receiving store. Register any additional index there before publishing it.
+
+*Note encryption.* `wallet/src/notes.rs` uses the recipient’s validated v5 address, runs ML-KEM encapsulation with a 32-byte random seed, and stretches the shared secret into two ChaCha20-Poly1305 keys via `expand_to_length("wallet-aead", shared_secret || label || crypto_suite, 44)`. The first 32 bytes drive the AEAD key and the final 12 bytes form the nonce so both note payload and memo use disjoint key/nonce pairs under `note-aead` and `memo-aead`. Ciphertexts record the version, crypto suite, diversifier index, and ML-KEM ciphertext so incoming viewing keys can derive a `NoteScanKey` for supported ciphertexts. The AEAD AAD binds `(version, crypto_suite, diversifier_index)` so header tampering fails authentication. The local note reader checks each ciphertext version and suite as a pair. Compatibility for historical encrypted notes grants no new public address or consensus admission. The crypto-format, chain-format, and DA-format note ciphertext parsers exact-consume their byte streams and are Lean-vector-gated for truncation, trailing bytes, memo overrun, zero fixed-container padding, canonical compact KEM length encoding, fixed ML-KEM ciphertext length, and chain-to-DA projected parser-summary equivalence. Schema-v7 vectors include an alternate valid chain wire with the same public parser summary but different raw/projected bytes, check that production hashes the projected DA preimage, check concrete production decrypt admission for valid decrypt, metadata mismatch rejection, wrong-recipient rejection, and KEM/note/memo malleation rejection, and pin the production profile constants used by the Lean theorem.
 
 The formal-core gate also checks an independent chain/DA note-ciphertext byte oracle against production over malformed, truncated, trailing, noncanonical compact-length, overrun, padding, deterministic-noise, and mutated-valid wires.
 
-*Viewing keys and nullifiers.* `wallet/src/viewing.rs` defines `IncomingViewingKey` (scan + decrypt), `OutgoingViewingKey` (derive `pk_recipient` for audit), and `FullViewingKey` (incoming + spend-authority metadata). Full viewing keys now store the spend-derived nullifier PRF output (not the spend secret), so wallets can compute chain nullifiers while the transaction witness still proves knowledge of `sk_spend` in-circuit. `RecoveredNote::to_input_witness` converts decrypted notes into `transaction_circuit::note::InputNoteWitness` values by reusing the same `NoteData` and taking the best-effort `rho_seed = rho` placeholder until the circuit’s derivation is finalized.
+*Viewing keys and nullifiers.* `wallet/src/viewing.rs` separates scan keys from full address material. `RecoveredRecipient` preserves the encrypted record layout. Only metadata passing complete current address validation can be displayed as a destination. Full stores rederive the current generic note commitment prefix from the matching spend key in memory. A detached historical viewing record lacks that prefix and cannot reconstruct the current commitment. The private-spend scanner checks all seven authorization words independently. A watch-only wallet reports the address as unavailable. Treat the `walletd` status placeholder `—` as unavailable in every client. Never pass it to a launcher or a recipient field.
 
 *CLI, daemon, and fixtures.* `wallet/src/bin/wallet.rs` now ships three families of commands:
 
-  * Offline helpers (`generate`, `address`, `tx-craft`, `scan`) that mirror the deterministic witness tooling described in DESIGN.md. `tx-craft` emits redacted witness JSON (no serialized `sk_spend`) so exported artifacts are safe to share.
+* Offline helpers (`generate`, `address`, `tx-craft`, `scan`) support isolated derivation and witness tests. Keep wallet exports, witness data, secrets and viewing keys private. Share only a validated registered public address for receiving.
 * Wallet management over native node RPC (`wallet init`, `wallet node-sync`, `wallet node-daemon`, `wallet node-send`, `wallet status`, `wallet export-viewing-key`). `wallet init` writes an encrypted store (Argon2 + ChaCha20-Poly1305) containing the root secret or an imported viewing key. `wallet node-sync` and one-shot send/status flows can use plaintext HTTP or WebSocket RPC to fetch commitments/ciphertexts/nullifiers and maintain a local Merkle tree/nullifier set, while subscription-backed `wallet node-daemon` still requires plaintext WebSocket. `wallet node-send` crafts witnesses, proves them locally, and submits a shielded transfer before tracking pending nullifiers.
   * Ciphertext sync is robust to DA/sidecar quirks: ciphertext indices can have gaps (retention) and may include non-canonical ciphertexts during forks. The wallet maps decrypted notes back to commitment positions via the commitment list and skips any decrypted note whose commitment cannot be found locally.
 * Native RPC wallet management (`node-sync`, `node-daemon`, `node-send`) that uses native JSON-RPC for live wallets. One-shot commands accept plaintext `http://` or `ws://` endpoints; daemon/subscription mode remains `ws://`-only, and PQ-only release clients reject `https://`/`wss://`. `wallet node-send` retains outgoing note-opening records inside the encrypted store for local accounting. In v0.9 strict mode, `walletd` defaults to self-contained submission (`HEGEMON_WALLET_DA_SIDECAR=0`) so proof/ciphertext bytes propagate with the transaction across miners; sidecar staging remains opt-in for controlled topologies.
@@ -1859,11 +1820,7 @@ The current implementation wires those abstractions into code:
 
 ### 5.2 Algorithm agility
 
-Addresses include a crypto-suite identifier:
-
-* `crypto_suite` ∈ {ML‑KEM‑1024, ML‑KEM‑v2, …} for the note-encryption KEM+AEAD parameters.
-
-Signatures are versioned via the protocol’s `VersionBinding` rather than the address format. The join–split circuit doesn’t care; it just treats `asset_id` and `pk_recipient` as opaque bytes. Only the *note encryption/decryption* layer and wallet code depend on the crypto suite.
+The v5 address binds suite 7 (`CRYPTO_SUITE_ETA`). No alternate suite is valid for current address issuance. A future suite requires an explicit format and compatibility review. The following options describe possible future protocol changes.
 
 On algorithm deprecation:
 
@@ -1964,7 +1921,9 @@ validation resolves that anchor along parent hashes, including unpersisted
 validated sync prefixes. Historical replay indexes its already admitted ancestry.
 Cold retained-history lookups advance at most 128 links per call and return a
 typed local deferral. Exact original and cursor projections are reread on
-resume; pending and complete caches each hold at most 256 entries. Network
+resume. Pending walks and recent completed lookups each have a 256-entry
+limit. Verified replay and completed lookups also retain up to 4,096 exact
+parent and anchor tuples at 128-block intervals, keyed by parent hash. Network
 announcement retries release the fair import slot and preserve owned work
 under the existing byte and peer limits; sync retry does not penalize peers
 for local deferral. This does not change which historical branches are valid.
@@ -2094,51 +2053,19 @@ requires a fresh genesis and wiping node databases and wallet stores.
 
 #### 3.1 Seed and derivations
 
-Let `seed` be a 256-bit root (e.g., from BIP-39). Derive
-
-```
-sk_spend = HKDF("spend" || seed)
-sk_view  = HKDF("view"  || seed)
-sk_enc   = HKDF("enc"   || seed)
-```
-
-To get deterministic KEM keypairs, use `sk_enc` as the seed to the KEM keygen’s RNG. In practice:
-
-```
-(pk_enc, sk_enc_KEM) = MLKEM.KeyGen(seed = sk_enc || "0")
-```
+Use the 32-byte wallet root, the four subkeys in §4.1 and the fixed derivation domains in §4.5. The ML-KEM seed material includes both the derived diversifier and its index as specified in §4.3.
 
 #### 3.2 Diversified addresses
 
-To get multiple addresses from one wallet, for diversifier index \(i \in \{0, \ldots, 2^{32}-1\}\):
-
-```
-div_i      = SHA256("div" || sk_view || i)   // 256 bits
-pk_recipient_i = H(sk_view || div_i)         // 256 bits
-pk_auth    = Poseidon2("auth" || sk_spend)   // 256 bits (4 field limbs encoded as 32 bytes)
-(pk_enc_i, sk_enc_i) = MLKEM.KeyGen(seed = sk_enc || encode(i))
-```
-
-The address \(\text{Addr}_i\) is then
-
-```
-Addr_i = Encode(version || crypto_suite || i || pk_recipient_i || pk_auth || pk_enc_i)
-```
-
-Today, `version = 3` and `crypto_suite = CRYPTO_SUITE_GAMMA` (ML-KEM-1024).
-
-The wallet stores `sk_spend`, `sk_view`, and either `sk_enc` or all `sk_enc_i` derived on demand.
+For v0.12 use only the v5 layout in §4.3, including all seven authorization words and the suite 7 ML-KEM-1024 key. The diversifier index fits in an unsigned 32-bit field. Wallet issuance requires room for the next index, so an allocation at `u32::MAX` fails. Retain the wallet’s encrypted issuance registry for private-spend scanning.
 
 #### 3.3 Viewing keys
 
-* Incoming Viewing Key (IVK): `ivk = (sk_view, sk_enc)` can recompute all `pk_recipient_i` and `sk_enc_i`, decrypt all notes, and see all incoming funds.
-* Full Viewing Key (FVK): `fvk = (sk_view, sk_enc, prf_nf)` where `prf_nf = H_f(domain_nk, sk_spend)` is the circuit-compatible nullifier PRF output (not `sk_spend` itself).
-
-In-circuit, nullifiers are derived from `sk_spend` and each input note is additionally bound to `pk_auth = Poseidon2("auth" || sk_spend)` via commitment preimage constraints, closing the ownership gap that previously allowed alternate nullifier secrets.
+Use the incoming viewing key for supported decryption and the full viewing key for its additional tracking metadata. Neither can derive the full authorization digest. Only the full wallet issues a payment destination.
 
 ### 4. Note encryption details
 
-Given recipient \(\text{Addr}_i\) with `(version, crypto_suite, diversifier_index, pk_enc_i, pk_recipient_i, pk_auth)`:
+Use the validated recipient fields `(version, crypto_suite, diversifier_index, pk_recipient_i, pk_auth, pk_auth_extension, pk_enc_i)` from §4.3.
 
 #### 4.1 Plaintext
 
@@ -2161,7 +2088,7 @@ The memo is a separate AEAD payload encrypted under the same shared secret.
 Sender:
 
 1. `(ct_kem, ss) = MLKEM.Encaps(pk_enc_i)`
-2. `(k, nonce) = HKDF("wallet-aead", ss || label || crypto_suite)`
+2. Derive each 32-byte key and 12-byte nonce with `expand_to_length("wallet-aead", ss || label || LE16(crypto_suite), 44)` using the corresponding note or memo label.
 3. `ct_note = AEAD_Enc(k_note, nonce_note, note_plain, ad = version || crypto_suite || diversifier_index)`
 4. `ct_memo = AEAD_Enc(k_memo, nonce_memo, memo, ad = version || crypto_suite || diversifier_index)`
 
@@ -2673,6 +2600,23 @@ Auto-recursive candidate actions duplicate artifact bytes in both the route `pub
 
 Scalar and header-only native RPCs read `best_height`, `best_hash`, `pow_bits`, or the compact best header directly and do not clone the tip's `action_bytes`. `chain_getBlock` and other body-returning or bounded row RPCs still decode the requested persisted record because their response includes body data; the optimization is therefore removal of avoidable tip-body clones, not a claim that every RPC is allocation-free.
 
+For historical wallet reads, `chain_getBlockActionsChunk` checks the canonical
+header with the same parent, difficulty and anchor index checks as sync. It
+verifies the action IDs, count and root for every chunk. The two height-index
+checks each sample storage health and canonical membership under a shared
+publication lock. Side-branch replay, ancestry walks and body encoding run
+outside that lock. The final check also applies to ancestry deferrals. If the
+hash has been displaced, the RPC rejects it. A later reorganization can
+still occur after the final check.
+
+A cold walk that exhausts its 128-link budget returns `-32057`. Either
+publication check can return `-32058` if it cannot acquire the lock within
+one second. These errors carry no chunk. The lock waits have separate budgets
+and do not bound total RPC latency. A client can retry the identical hash
+and chunk index with backoff. Each request repeats admission. The released
+v0.11.8 client stops on a request error. Storage fail-stop, invalid headers
+and invalid bodies remain errors and must never be skipped.
+
 ### Native fork-sync recovery (August 30, 2026)
 
 On restart, allow local state reconstruction and canonical proof verification
@@ -2723,6 +2667,8 @@ Sync import records four materially different outcomes: canonical advancement, s
 For an ordinary strictly higher peer tip at the default backfill setting, begin at `local_best + 1` instead of rereading the default ancestor window. This is only the first bounded probe, not a claim that the local and peer chains share history: same-height fork observations still request the default 32-block ancestor window, and a verified missing-parent result escalates backfill before requesting the preceding authenticated recovery page. Escalated recovery remains bound to the exact peer/height/hash target and expected parent; successful canonical progress resets the backfill window.
 
 After a nonempty response, compare the canonical best hash/height before and after import. Reset ancestor backfill only after canonical progress. For a missing parent, exponentially widen the bounded backfill window and then page adjacent capped windows backward until a locally verified anchor is found. Once a response connects to known storage, including an all-known or stored-noncanonical prefix, advance the side-branch frontier from the verified response tip toward the advertised target. A nonempty response must be a contiguous prefix of the exact outstanding request; suffix-only, gap, duplicate-height, wrong-parent, and unsolicited responses reject before chain reconstruction. Only `InFlight` requests authorize responses; cooldown entries suppress late duplicates without authorizing import. Persist the peer-bound recovery cursor across ordinary expiry. Retain an exact anchored target while its current-peer request is fresh or import is in flight: reject higher unverified hints from the same or a different peer without refreshing the old request, changing the target hash, or transplanting the cursor. After request expiry or exact-target resolution, apply the existing target-admission rules. A higher hint never establishes cursor ancestry or opens the mining gate. Verified evidence and fork choice remain unchanged. The live compact-tip handler additionally defers compact hints while any import queue entry remains active and retains the current anchored target peer's pending body/import ownership through completion consumption. The queue remains authoritative after a worker clears the node import flag or resolves and clears its exact target, until the loop consumes its result. This includes a higher hint from another peer; once the queue releases the owner, ordinary hint admission resumes. This changes hint scheduling only; worker teardown, queue reservations and durable evidence checks are unchanged. Bind a forward page's first parent to the preceding response tip, and require the announced target hash when a response reaches the advertised target height. Equal-height ancestor pages remain recovery evidence rather than stale-tip or target-resolution evidence, including the first bounded page before any persisted cursor exists. Apply that context in both immediate and deferred request scheduling; after exact range, parent, body and import verification, a connected all-known prefix advances the recovery cursor. Empty, malformed, stale, busy-import, worker-failure, or import-error replies cool down the exact completed request instead of immediately issuing it again. A compact `AnnounceTip` and a full `Announce` that returns `MissingParent` remain peer-bound unverified hash hints, so neither may open the mining gate. Supplied cumulative work and pre-import response fields are not target authority. A nonwinning target may clear only from an exact previously validated durable local row whose hash and height match the target and whose current local fork-choice comparison does not beat the canonical tip. Compact announcements first consult that independent local evidence; unknown hints remain unverified, and fetched evidence may resolve a target only after its authorized response is fully processed. Clear only the still-matching target, preserving unrelated or newer targets. Forged, mismatched, failed, or missing-parent responses keep the target unresolved and the gate closed. The unverified-target eviction helper compares the complete `(height, peer, hash, provenance)` tuple, evicts only an exact still-unverified match, clears its request and recovery cursor, and retains the offender in a bounded 1,024-entry map for a 20-second cooldown. Existing terminal invalid/empty response and chunk-session failure bindings are preserved. A periodic retry or repeated hint expires a silent ordinary range request only when the exact unverified peer, height and hash still match. Recovery pages keep their existing cursor retry path. The cooled peer cannot immediately reacquire the target and a lower honest target may become eligible. This is per-peer anti-pinning, not Sybil resistance, quorum proof, or validation of another peer's target. Already-known rows and stored noncanonical rows do not by themselves open the mining gate. Response count, wire-frame size, import ordering, outstanding-request state, retry/backfill state, and unverified-target cooldown state remain capped. These request/import bounds do not by themselves prove a bound on complete canonical reorganization replay or sled/allocator internals.
+
+For seeded restart tests, freeze a tip whose action body exceeds the inline limit and restart with mining disabled. Require matching height and hash, a verified startup replay, a successful local canonical readback, an observed target at that height and an open sync gate with no pending work. Check that a failed readback, another queued import or a competing request prevents this transition. Repeat from an empty store and compare all canonical action bodies and rewards.
 
 Known durable non-winning compact-tip regressions must inspect intermediate mining-gate publication, not only the handler's final state. A per-node test-only callback observes the actual pending-hint closure point while a genuine solved same-parent ASIC job is retained. Repeated known losing hints must produce zero closures, leave work available and the cached job unchanged, issue no redundant request, and accept the exact retained solution. Unknown equal-height and higher hints must keep that solution gated without database writes. A deterministic preflight interleaving installs a new unresolved target before publication and checks its complete tuple plus observed flag, recovery cursor, backfill, and request state remain intact. Existing stored-winner, mismatched-height, restart, and parent-change stale-job cases remain mandatory. These finite actual-node regressions establish the local scheduling behavior; they do not demonstrate physical ASIC operation, an observed live solution loss, universal liveness, or canonical network recovery.
 

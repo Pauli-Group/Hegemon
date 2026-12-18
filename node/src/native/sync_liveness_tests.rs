@@ -12,21 +12,8 @@ fn liveness_node(path: &Path) -> Arc<NativeNode> {
     NativeNode::open(config).expect("liveness node")
 }
 
-fn liveness_network(path: &Path) -> (P2PService, ProtocolHandle) {
-    let address: SocketAddr = "127.0.0.1:0".parse().expect("network address");
-    let mut network = P2PService::new(
-        PeerIdentity::generate(b"native-sync-liveness-regression"),
-        address,
-        Vec::new(),
-        Vec::new(),
-        GossipRouter::new(32).handle(),
-        2,
-        PeerStore::new(PeerStoreConfig::with_path(path.join("pq-peers.bin"))),
-        RelayConfig::default(),
-        NatTraversalConfig::disabled(address),
-    );
-    let handle = network.register_protocol(NATIVE_SYNC_PROTOCOL_ID);
-    (network, handle)
+fn liveness_network(_path: &Path) -> (impl Sized, ProtocolHandle) {
+    ProtocolHandle::isolated_for_test(NATIVE_SYNC_PROTOCOL_ID)
 }
 
 fn stored_losing_sibling(node: &NativeNode) -> (NativeBlockMeta, NativeBlockMeta) {
@@ -991,6 +978,7 @@ async fn growing_tip_waits_for_actual_import_completion_owner_before_retargeting
             &handle,
             &sync_tx,
             &mut transport,
+            &queue,
             completion,
         )
         .await;
@@ -1036,4 +1024,423 @@ async fn growing_tip_waits_for_actual_import_completion_owner_before_retargeting
         (newer_tip.height, Some(foreign_peer), Some(newer_tip.hash))
     );
     assert!(!destination.mining_sync_gate_allows_work());
+}
+
+#[tokio::test]
+async fn higher_inline_branch_after_overtaken_target_requests_missing_parent() {
+    // Reproduce the H14 split with a shorter synthetic prefix. A peer had
+    // announced the losing branch's H2. Local authoring then advanced to H3
+    // before we obtained its missing ancestor. No peer request is outstanding.
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let fixture = liveness_node(src.path());
+    let (local, mut branch) = mine_ordered_empty_native_fork(&fixture, LIVENESS_POW_BITS, 3);
+    let higher = mined_empty_child_for_chain(&branch, LIVENESS_POW_BITS, 9);
+    branch.push(higher.clone());
+    let node = liveness_node(dst.path());
+    let peer = [0x91; 32];
+    assert!(node.observe_pending_sync_peer_tip(Some(peer), 2, Some(branch[2].hash)));
+    for block in &local[1..] {
+        assert!(node.import_announced_block(block.clone()).unwrap());
+    }
+    assert_eq!(
+        node.sync_target_tip_snapshot(),
+        (2, Some(peer), Some(branch[2].hash))
+    );
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    let (_net, handle) = liveness_network(dst.path());
+    let tx = handle.sender();
+    let mut transport = NativeBlockBodyTransport::default();
+    let mut queue = NativeSyncImportQueue::default();
+    let (done, mut rx) = tokio::sync::mpsc::channel(1);
+    queue
+        .enqueue(NativeSyncImportWork::Announce {
+            peer_id: peer,
+            meta: higher.clone(),
+        })
+        .unwrap();
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    finish_native_sync_import_owner(&mut queue, &finished);
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    assert_eq!(
+        node.sync_target_tip_snapshot(),
+        (4, Some(peer), Some(higher.hash))
+    );
+    assert!(node.sync_target_evidence_snapshot().unverified_peer_hint);
+    assert!(!node.mining_sync_gate_allows_work());
+    assert_eq!(node.best_meta(), local[3]);
+    let range = node.outbound_sync_requests.lock()[&Some(peer)].range;
+    assert_eq!(
+        range,
+        NativeSyncRange {
+            from_height: 4,
+            to_height: 4
+        }
+    );
+
+    // A suffix with an unknown parent must cause backfill. Only the complete
+    // verified branch can change fork choice and reopen the seeded miner gate.
+    for _ in 0..4 {
+        let range = node.outbound_sync_requests.lock()[&Some(peer)].range;
+        let page = branch[range.from_height as usize..=range.to_height as usize].to_vec();
+        let request = node
+            .complete_outbound_sync_response(peer, Some(range))
+            .unwrap();
+        queue
+            .enqueue(NativeSyncImportWork::Response {
+                peer_id: peer,
+                best_height: 4,
+                response_tip_height: range.to_height,
+                response_range: Some(range),
+                response_tip_hash: Some(page.last().unwrap().hash),
+                response_contains_completed_target: range.to_height == 4,
+                completed_request: request,
+                blocks: page,
+            })
+            .unwrap();
+        pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+        let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        finish_native_sync_import_owner(&mut queue, &finished);
+        handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+            .await;
+        if node.best_meta() == higher {
+            break;
+        }
+        assert!(!node.mining_sync_gate_allows_work());
+    }
+    assert_eq!(node.best_meta(), higher);
+    assert!(node.mining_sync_gate_allows_work());
+    assert!(node.outbound_sync_requests.lock().is_empty());
+}
+
+#[tokio::test]
+async fn higher_inline_completion_preserves_another_peers_queued_exact_prefix() {
+    // Two distinct peer identities, one receiver, genuine mined
+    // blocks. Drive the real request and import queue without network sockets.
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let source =
+        NativeNode::open(test_config(src.path(), LIVENESS_POW_BITS, "unsafe", false)).unwrap();
+    let first = mine_empty_native_block(&source);
+    let second = mine_empty_native_block(&source);
+    let third = mine_empty_native_block(&source);
+    let fourth = mine_empty_native_block(&source);
+    let node = liveness_node(dst.path());
+    let (a, b) = ([0xa1; 32], [0xb2; 32]);
+    let (_net, handle) = liveness_network(dst.path());
+    let tx = handle.sender();
+    let mut transport = NativeBlockBodyTransport::default();
+    let mut queue = NativeSyncImportQueue::default();
+    let (done, mut rx) = tokio::sync::mpsc::channel(1);
+    process_native_sync_tip_announcement_with_pending_work(
+        &node,
+        &handle,
+        a,
+        NativeSyncTipAnnouncement {
+            best_height: 2,
+            best_hash: second.hash,
+        },
+        &transport,
+        &queue,
+    )
+    .await
+    .unwrap();
+
+    let queue_a = |q: &mut NativeSyncImportQueue, block: &NativeBlockMeta| {
+        let range = NativeSyncRange {
+            from_height: block.height,
+            to_height: block.height,
+        };
+        let request = node
+            .complete_outbound_sync_response(a, Some(range))
+            .expect("live request for A");
+        assert_eq!(request.context.target_tip, Some((2, second.hash)));
+        assert!(native_sync_response_is_contiguous_request_prefix(
+            request.range,
+            std::slice::from_ref(block)
+        ));
+        assert!(native_sync_response_matches_recovery_context(
+            request.context.expected_parent_hash,
+            request.context.target_tip,
+            std::slice::from_ref(block)
+        ));
+        q.enqueue(NativeSyncImportWork::Response {
+            peer_id: a,
+            best_height: 2,
+            response_tip_height: block.height,
+            response_range: Some(range),
+            response_tip_hash: Some(block.hash),
+            response_contains_completed_target: block.hash == second.hash,
+            completed_request: request,
+            blocks: vec![block.clone()],
+        })
+        .unwrap();
+    };
+    // A's first validated prefix must bind the next request to H1.
+    queue_a(&mut queue, &first);
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    finish_native_sync_import_owner(&mut queue, &finished);
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    assert_eq!(node.best_meta(), first);
+    let cursor = *node.sync_recovery_cursor.lock();
+    assert_eq!(cursor.unwrap().expected_parent_hash, Some(first.hash));
+    let target = node.sync_target_evidence_snapshot();
+    assert_eq!(
+        (target.peer_id, target.height, target.hash),
+        (Some(a), 2, Some(second.hash))
+    );
+    assert!(!node.mining_sync_gate_allows_work());
+    assert!(!native_sync_peer_announce_admission_blocked(
+        &node, b, &transport, &queue
+    ));
+
+    // B sends a valid H4 while H3 is missing. A's H2 response is consumed
+    // and queued before the event loop handles B's unread completion.
+    queue
+        .enqueue(NativeSyncImportWork::Announce {
+            peer_id: b,
+            meta: fourth.clone(),
+        })
+        .unwrap();
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        &finished,
+        NativeSyncImportCompletion::MissingAncestry {
+            height: 4,
+            unverified: true,
+            ..
+        }
+    ));
+    assert_eq!(queue.active_peer(), Some(b));
+    queue_a(&mut queue, &second);
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert_eq!(queue.waiting_len(), 1);
+    finish_native_sync_import_owner(&mut queue, &finished);
+    assert!(native_sync_peer_has_pending_body_or_import(
+        a, &transport, &queue
+    ));
+    assert!(!node.sync_import_in_flight());
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    let after = node.sync_target_evidence_snapshot();
+    eprintln!("after B completion: target={} owner_A={} cursor_retained={} B_request={} best={} A_queued={}",
+        after.height, after.peer_id==Some(a), *node.sync_recovery_cursor.lock()==cursor,
+        node.outbound_sync_requests.lock().contains_key(&Some(b)),node.best_height(),queue.waiting_len());
+    assert_eq!(
+        after, target,
+        "B must not displace A while its admitted response is queued"
+    );
+    assert_eq!(*node.sync_recovery_cursor.lock(), cursor);
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert!(!node.mining_sync_gate_allows_work());
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    finish_native_sync_import_owner(&mut queue, &finished);
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    assert_eq!(node.best_meta(), second);
+    assert!(node.mining_sync_gate_allows_work());
+
+    // After A completes, B's periodic repeat must now request and verify H3..4.
+    queue
+        .enqueue(NativeSyncImportWork::Announce {
+            peer_id: b,
+            meta: fourth.clone(),
+        })
+        .unwrap();
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    finish_native_sync_import_owner(&mut queue, &finished);
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    assert_eq!(
+        node.sync_target_tip_snapshot(),
+        (4, Some(b), Some(fourth.hash))
+    );
+    assert!(!node.mining_sync_gate_allows_work());
+    let range = NativeSyncRange {
+        from_height: 3,
+        to_height: 4,
+    };
+    let request = node
+        .complete_outbound_sync_response(b, Some(range))
+        .unwrap();
+    assert_eq!(request.range, range);
+    queue
+        .enqueue(NativeSyncImportWork::Response {
+            peer_id: b,
+            best_height: 4,
+            response_tip_height: 4,
+            response_range: Some(range),
+            response_tip_hash: Some(fourth.hash),
+            response_contains_completed_target: true,
+            completed_request: request,
+            blocks: vec![third, fourth.clone()],
+        })
+        .unwrap();
+    pump_native_sync_import_queue(&mut queue, &node, &tx, &done);
+    let finished = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    finish_native_sync_import_owner(&mut queue, &finished);
+    handle_native_sync_import_completion(&node, &handle, &tx, &mut transport, &queue, finished)
+        .await;
+    assert_eq!(node.best_meta(), fourth);
+    assert!(node.mining_sync_gate_allows_work());
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert_eq!(queue.reserved_bytes(), 0);
+}
+
+fn reopen_seeded_liveness_node(path: &Path) -> Arc<NativeNode> {
+    let mut config = test_config(path, LIVENESS_POW_BITS, "unsafe", false);
+    config.seeds.push("127.0.0.1:30333".to_owned());
+    NativeNode::reopen_after_sled_release_for_test(config).expect("reopen seeded liveness node")
+}
+
+#[tokio::test]
+async fn seeded_restart_equal_compact_tip_requires_idle_verified_canonical_head() {
+    let tmp = tempfile::tempdir().unwrap();
+    let peer = [0xad; 32];
+    let best = {
+        let node = liveness_node(tmp.path());
+        let genesis = node.best_meta();
+        let tip = NativeSyncTipAnnouncement {
+            best_height: genesis.height,
+            best_hash: genesis.hash,
+        };
+        assert!(!node.observe_reopened_canonical_head(peer, tip).unwrap());
+        stored_losing_sibling(&node).0
+    };
+    let node = reopen_seeded_liveness_node(tmp.path());
+    assert_eq!(node.best_meta(), best);
+    let (_network, handle) = liveness_network(tmp.path());
+    let tip = NativeSyncTipAnnouncement {
+        best_height: best.height,
+        best_hash: best.hash,
+    };
+    let bodies = NativeBlockBodyTransport::default();
+    let imports = NativeSyncImportQueue::default();
+    let assert_closed = || {
+        assert_eq!(node.sync_status_fields(), (true, 0));
+        assert!(!node.mining_sync_gate_allows_work());
+        assert!(!node.sync_target_observed.load(Ordering::SeqCst));
+        assert!(node.outbound_sync_requests.lock().is_empty());
+    };
+    assert_closed();
+    for wrong in [
+        NativeSyncTipAnnouncement {
+            best_height: best.height + 1,
+            ..tip
+        },
+        NativeSyncTipAnnouncement {
+            best_hash: [0; 32],
+            ..tip
+        },
+        NativeSyncTipAnnouncement {
+            best_hash: [0xba; 32],
+            ..tip
+        },
+    ] {
+        assert!(!node.observe_reopened_canonical_head(peer, wrong).unwrap());
+        assert_closed();
+    }
+    let mut queued = NativeSyncImportQueue::default();
+    queued
+        .enqueue(NativeSyncImportWork::Announce {
+            peer_id: [0xac; 32],
+            meta: best.clone(),
+        })
+        .unwrap();
+    assert!(process_native_sync_tip_announcement_with_pending_work(
+        &node, &handle, peer, tip, &bodies, &queued,
+    )
+    .await
+    .is_err());
+    assert_closed();
+    assert!(node.begin_sync_import());
+    assert!(!node.observe_reopened_canonical_head(peer, tip).unwrap());
+    node.end_sync_import();
+    assert_closed();
+
+    node.fail_next_canonical_readback
+        .store(true, Ordering::Release);
+    assert!(process_native_sync_tip_announcement_with_pending_work(
+        &node, &handle, peer, tip, &bodies, &imports,
+    )
+    .await
+    .is_err());
+    assert_closed();
+    assert!(!node.fail_next_canonical_readback.load(Ordering::Acquire));
+
+    process_native_sync_tip_announcement_with_pending_work(
+        &node, &handle, peer, tip, &bodies, &imports,
+    )
+    .await
+    .expect("exact persisted head resolves initial readiness");
+    assert_eq!(node.sync_status_fields(), (false, best.height));
+    assert!(node.mining_sync_gate_allows_work());
+    assert_eq!(node.best_meta(), best);
+    assert!(node.outbound_sync_requests.lock().is_empty());
+    assert!(!node.observe_reopened_canonical_head(peer, tip).unwrap());
+}
+
+#[tokio::test]
+async fn seeded_restart_equal_compact_tip_cannot_clear_competing_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let best = stored_losing_sibling(&liveness_node(tmp.path())).0;
+    let node = reopen_seeded_liveness_node(tmp.path());
+    let (_network, handle) = liveness_network(tmp.path());
+    let bodies = NativeBlockBodyTransport::default();
+    let imports = NativeSyncImportQueue::default();
+    let other = [0x7c; 32];
+    let competing = NativeSyncTipAnnouncement {
+        best_height: best.height,
+        best_hash: [0x7d; 32],
+    };
+    process_native_sync_tip_announcement_with_pending_work(
+        &node, &handle, other, competing, &bodies, &imports,
+    )
+    .await
+    .unwrap();
+    let target = node.sync_target_evidence_snapshot();
+    assert!(target.unverified_peer_hint);
+    let equal = NativeSyncTipAnnouncement {
+        best_height: best.height,
+        best_hash: best.hash,
+    };
+    assert!(process_native_sync_tip_announcement_with_pending_work(
+        &node, &handle, [0x7e; 32], equal, &bodies, &imports,
+    )
+    .await
+    .is_err());
+    assert_eq!(node.sync_target_evidence_snapshot(), target);
+    assert!(node
+        .outbound_sync_requests
+        .lock()
+        .contains_key(&Some(other)));
+    assert!(!node.mining_sync_gate_allows_work());
 }

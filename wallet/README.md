@@ -11,17 +11,31 @@ cargo run -p wallet-bench -- --smoke
 
 Use `--iterations <N>` to scale workloads or `--json` to emit structured results for dashboards.
 
+## Receiving and mining
+
+In v0.12 use only the canonical **v5** address for both payments and miner payouts. Version 5 identifies the address format. V8 identifies its full authorization commitment. The suite is 7. The 1,663-byte payload includes the 24-byte authorization extension and the 1,568-byte ML-KEM public key. Its lowercase Bech32m form starts with `shca1` and contains **2,672 characters**. Keep it on one line. Verify the complete string using the product decoder and compare it with the intended recipient. A matching length and prefix alone cannot validate it.
+
+A full wallet controls the authorization material. A watch-only wallet can use its viewing material for supported scans, but cannot issue a receive or payout address. Never substitute viewing-key output, a status placeholder or an older address. Obtain a new v5 destination from the full wallet. Preserve existing encrypted records and issued indices.
+
+On the wallet host, set `WALLET_STORE` to the existing **full** store. This offline command registers index zero before returning its public address. Enter the passphrase at the prompt.
+
+```bash
+./target/release/private-spend --wallet "${WALLET_STORE:?existing full wallet required}" bootstrap-address --index 0
+```
+
+Share only the JSON `address` value. The same index returns the same destination. For a new destination, choose a fresh index with `bootstrap-address --index N` or use the network-bound `private-spend` command `address` without an index to allocate the next one. Back up the updated encrypted store. Standalone derivation does not register an index in a wallet. For mining use the public address or a supported full-wallet payout schedule as described in the [miner quickstart](../runbooks/miner_wallet_quickstart.md).
+
 ## CLI usage
 
 The wallet crate exposes a `wallet` binary with the following common flows:
 
 | Command | What it does |
 | --- | --- |
-| `cargo run -p wallet --bin wallet -- generate --count 3 --out export.json` | Derives a fresh root secret, viewing keys, and the first three addresses, then saves them as JSON. |
-| `cargo run -p wallet --bin wallet -- address --root <HEX> --index 0` | Re-derives a single address from a root secret without touching disk. |
+| `cargo run -p wallet --bin wallet -- generate --count 3 --out export.json` | Derives a fresh root secret, viewing keys, and the first three v5 addresses, then saves them as JSON. |
+| `cargo run -p wallet --bin wallet -- address --root <HEX> --index 0` | Derives one v5 address without registering it. Use only isolated test inputs here because command-line arguments can expose secrets. |
 | `cargo run -p wallet --bin wallet -- tx-craft --root <HEX> --inputs inputs.json --recipients recipients.json --ciphertext-out ledger.json --witness-out witness.json` | Crafts a transaction witness plus encrypted note ciphertexts for the provided recipients. `witness.json` is intentionally redacted and does not include `sk_spend`. |
 | `cargo run -p wallet --bin wallet -- scan --ivk ivk.json --ledger ledger.json --out balances.json` | Decrypts ciphertexts with an incoming viewing key and emits the balances it recovers. |
-| `cargo run -p wallet --bin wallet -- init --store ~/.synthetic/wallet.db` | Creates an encrypted wallet store from a random root secret and prompts for the passphrase on the terminal. Use `--root-hex` to import an existing secret or `--viewing-key <PATH>` for watch-only mode. |
+| `cargo run -p wallet --bin wallet -- init --store ~/.synthetic/wallet.db` | Creates an encrypted wallet and prompts for its passphrase. A viewing-key import cannot issue v5 addresses. |
 | `cargo run -p wallet --bin wallet -- status --store ~/.synthetic/wallet.db` | Prompts for the passphrase, then prints the latest cached balances plus any pending transactions (including mined/confirmation status). |
 | `cargo run -p wallet --bin wallet -- node-sync --store ~/.synthetic/wallet.db --ws-url http://127.0.0.1:9944` | Prompts for the passphrase, then performs a one-shot native node RPC sync against the node. HTTP and WebSocket endpoints are both accepted for one-shot commands. |
 | `cargo run -p wallet --bin wallet -- node-daemon --store ~/.synthetic/wallet.db --ws-url ws://127.0.0.1:9944` | Prompts for the passphrase, then runs the native node sync loop continuously with subscriptions. |
@@ -29,7 +43,7 @@ The wallet crate exposes a `wallet` binary with the following common flows:
 | `cargo run -p wallet --bin wallet -- stablecoin-mint --store ~/.synthetic/wallet.db --ws-url ws://127.0.0.1:9944 --recipient <ADDR> --amount 100 --asset-id 4242 --fee 0` | Prompts for the passphrase, then mints shielded stablecoin notes via the Hegemon shielded RPC after binding to the active policy/oracle/attestation commitments. |
 | `cargo run -p wallet --bin wallet -- stablecoin-burn --store ~/.synthetic/wallet.db --ws-url ws://127.0.0.1:9944 --amount 100 --asset-id 4242 --fee 0` | Prompts for the passphrase, then burns shielded stablecoin notes via the Hegemon shielded RPC, returning any change to an internal address. |
 | `cargo run -p wallet --bin wallet -- payment-proof purge --store ~/.synthetic/wallet.db --tx 0x... --output 0` | Prompts for the passphrase, then purges a retained outgoing disclosure record. Proof create/verify commands are unavailable in the SmallWood-only release. |
-| `cargo run -p wallet --bin wallet -- export-viewing-key --store ~/.synthetic/wallet.db --out ivk.json` | Prompts for the passphrase, then exports the `IncomingViewingKey` for a friend. They can run `wallet init --viewing-key ivk.json` to operate a watch-only daemon that detects inbound funds without exposing the root secret. |
+| `cargo run -p wallet --bin wallet -- export-viewing-key --store ~/.synthetic/wallet.db --out ivk.json` | Exports sensitive incoming viewing material. Keep it private. A viewing key cannot issue an address. |
 
 For native node RPC commands (`node-sync`, `node-daemon`, `node-send`), pass `--ws-url`. The flag name is historical: one-shot commands such as `status`, `node-sync`, and `node-send` accept `http://` and `ws://` endpoints, while subscription-backed daemon mode still requires WebSocket. The wallet stores all secrets, tracked notes, pending transactions, and local Merkle tree cursors inside an encrypted file (Argon2 key derivation + ChaCha20-Poly1305). Every mutation writes through to disk using a temp-file + rename flow so abrupt crashes never leave a partially written store.
 
@@ -45,7 +59,7 @@ The sync engine (`wallet node-sync`/`wallet node-daemon`) performs the following
 2. Page commitments and ciphertexts over RPC to rebuild the local `state_merkle::CommitmentTree`, decrypting each ciphertext with the wallet’s incoming viewing key and recording any recovered notes.
 3. Download nullifiers and the latest block height to mark locally tracked notes as spent, refresh pending transaction status (in-mempool vs. mined + confirmation count), and snapshot the latest observed block height.
 
-The daemon repeats that loop continuously (subscriptions or polling), while `wallet node-sync` just runs it once. Watch-only stores (created via `wallet init --viewing-key`) maintain the exact same cursors and Merkle tree but skip all spending operations.
+The daemon repeats that loop continuously (subscriptions or polling), while `wallet node-sync` runs it once. Address issuance and spending are unavailable in watch-only mode.
 
 ### Initiating payments
 
@@ -75,7 +89,7 @@ Targeted payment-proof creation and verification are not available in this relea
 
 Set `--randomize-memo-order` to shuffle memo ordering prior to submission; this prevents deterministic ordering leaks when multiple memos share a bundle and should be enabled for all operators ahead of the public alpha rollout.
 
-To share funds with a friend without handing over your root secret, run `wallet export-viewing-key` and hand them the JSON file. They can call `wallet init --viewing-key friend_ivk.json` followed by `wallet node-daemon ...` to run a watch-only wallet that detects inbound notes addressed to them.
+To receive a payment, share only a registered public v5 address. A viewing key discloses private history and is unnecessary for payments.
 
 Files such as `inputs.json`, `recipients.json`, and `ivk.json` are ordinary JSON documents; see `scripts/wallet-demo.sh` for a complete, reproducible example that creates them automatically.
 

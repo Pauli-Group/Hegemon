@@ -39,6 +39,14 @@ pub struct ProtocolHandle {
 }
 
 impl ProtocolHandle {
+    /// Real bounded protocol queues without a transport identity or sockets.
+    #[cfg(feature = "protocol-test-support")]
+    pub fn isolated_for_test(protocol_id: ProtocolId) -> (impl Sized, Self) {
+        let mut mux = ProtocolMultiplexer::new();
+        let handle = mux.register(protocol_id);
+        (mux, handle)
+    }
+
     pub fn protocol_id(&self) -> ProtocolId {
         self.protocol_id
     }
@@ -486,6 +494,7 @@ pub struct P2PService {
     identity: PeerIdentity,
     addr: SocketAddr,
     seeds: Vec<String>,
+    loopback_seeds_only: bool,
     imported_peers: Vec<String>,
     gossip: GossipHandle,
     peer_manager: PeerManager,
@@ -529,6 +538,7 @@ impl P2PService {
             identity,
             addr,
             seeds,
+            loopback_seeds_only: false,
             imported_peers,
             gossip,
             peer_manager: PeerManager::new(max_peers),
@@ -554,6 +564,37 @@ impl P2PService {
             peer_count_observer: None,
             peer_snapshot_observer: None,
         }
+    }
+
+    /// Restrict a disposable rehearsal to its explicitly configured tunnels.
+    /// Validate literals before any hostname resolution or NAT activity.
+    pub fn restrict_to_loopback_seeds(&mut self) -> Result<(), NetworkError> {
+        if !self.addr.ip().is_loopback()
+            || !self.imported_peers.is_empty()
+            || !self.relay_config.relays.is_empty()
+            || self.relay_config.allow_relay
+            || self.seeds.iter().any(|seed| {
+                !seed
+                    .parse::<SocketAddr>()
+                    .is_ok_and(|addr| addr.ip().is_loopback() && addr.port() != 0)
+            })
+        {
+            return Err(NetworkError::Handshake(
+                "rehearsal requires a loopback listener and numeric loopback seeds only",
+            ));
+        }
+        self.nat_config = NatTraversalConfig::disabled(self.addr);
+        self.loopback_seeds_only = true;
+        Ok(())
+    }
+
+    fn permits_persistent_dial(&self, addr: SocketAddr) -> bool {
+        !self.loopback_seeds_only
+            || (addr.ip().is_loopback()
+                && self
+                    .seeds
+                    .iter()
+                    .any(|seed| seed.parse::<SocketAddr>().ok() == Some(addr)))
     }
 
     pub fn register_protocol(&mut self, protocol_id: ProtocolId) -> ProtocolHandle {
@@ -978,6 +1019,10 @@ impl P2PService {
         identity: PeerIdentity,
         cmd_tx: mpsc::Sender<P2PCommand>,
     ) {
+        // Startup may also have returned addresses from a persisted peer store.
+        if !self.permits_persistent_dial(addr) {
+            return;
+        }
         let inbound_message_budget = self.inbound_message_budget.clone();
         tokio::spawn(async move {
             let mut backoff = RECONNECT_BASE;
@@ -1423,7 +1468,7 @@ impl P2PService {
     }
 
     fn available_oneoff_dial_slots(&self) -> usize {
-        if !self.peer_manager.has_capacity() {
+        if self.loopback_seeds_only || !self.peer_manager.has_capacity() {
             return 0;
         }
         let dial_slots =
@@ -1964,6 +2009,9 @@ impl P2PService {
         &mut self,
         addrs: impl IntoIterator<Item = SocketAddr>,
     ) -> Vec<SocketAddr> {
+        if self.loopback_seeds_only {
+            return Vec::new();
+        }
         let local: HashSet<_> = self.advertised_addrs.iter().copied().collect();
         let mut per_ip_counts = HashMap::<IpAddr, usize>::new();
         for addr in &self.learned_addresses {
@@ -2030,6 +2078,10 @@ impl P2PService {
         identity: PeerIdentity,
         cmd_tx: mpsc::Sender<P2PCommand>,
     ) {
+        // Never dial a discovered address, including a peer punch request.
+        if self.loopback_seeds_only {
+            return;
+        }
         let inbound_message_budget = self.inbound_message_budget.clone();
         tokio::spawn(async move {
             let mut connected = false;
@@ -2234,6 +2286,41 @@ mod tests {
             RelayConfig::default(),
             NatTraversalConfig::disabled(addr),
         )
+    }
+
+    #[test]
+    fn v012_loopback_rehearsal_accepts_only_explicit_seed_dials() {
+        let mut service = test_service("rehearsal", 8);
+        let external: SocketAddr = "8.8.8.8:30333".parse().unwrap();
+        let tunnel: SocketAddr = "127.0.0.1:31422".parse().unwrap();
+        assert!(service.permits_persistent_dial(external));
+        service.seeds = vec![tunnel.to_string()];
+        service.restrict_to_loopback_seeds().unwrap();
+        assert!(service.permits_persistent_dial(tunnel));
+        assert!(!service.permits_persistent_dial(external));
+        assert!(!service.permits_persistent_dial("127.0.0.1:30333".parse().unwrap()));
+        assert!(service.admit_learned_addresses([external]).is_empty());
+        service.learned_addresses.insert(external);
+        assert!(service.reserve_dial_candidates(1).is_empty());
+        assert_eq!(service.available_oneoff_dial_slots(), 0);
+    }
+
+    #[test]
+    fn v012_loopback_rehearsal_rejects_other_discovery_inputs() {
+        let mut service = test_service("rehearsal-inputs", 8);
+        for bad in ["8.8.8.8:30333", "localhost:30333", "127.0.0.1:0"] {
+            service.seeds = vec![bad.to_owned()];
+            assert!(service.restrict_to_loopback_seeds().is_err());
+        }
+        service.seeds.clear();
+        service.imported_peers.push("8.8.8.8:30333".to_owned());
+        assert!(service.restrict_to_loopback_seeds().is_err());
+        service.imported_peers.clear();
+        service.relay_config.relays.push("relay.invalid".to_owned());
+        assert!(service.restrict_to_loopback_seeds().is_err());
+        service.relay_config.relays.clear();
+        service.addr = "0.0.0.0:31421".parse().unwrap();
+        assert!(service.restrict_to_loopback_seeds().is_err());
     }
 
     #[tokio::test]

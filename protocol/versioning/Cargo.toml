@@ -10,6 +10,8 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 sha2 = { version = "0.10", default-features = false }
 
 [features]
+# Only the native test dependency graph needs the historical, isolated CPU vector.
+smzl-cpu-test-support = []
 default = ["std"]
 std = ["codec/std", "scale-info/std", "serde/std", "sha2/std"]
 

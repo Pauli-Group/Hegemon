@@ -4,9 +4,9 @@ use transaction_circuit::hashing_pq::{nullifier_bytes, prf_key as compute_prf_ke
 use transaction_circuit::note::{InputNoteWitness, MerklePath, NoteData};
 
 use crate::{
-    address::ShieldedAddress,
+    address::RecoveredRecipient,
     error::WalletError,
-    keys::{AddressKeyMaterial, DerivedKeys, DiversifierKey, EncryptionSeed, ViewKey},
+    keys::{DerivedKeys, DiversifierKey, EncryptionSeed, NoteScanKey, ViewKey},
     notes::{NoteCiphertext, NotePlaintext},
 };
 
@@ -26,24 +26,42 @@ impl IncomingViewingKey {
         }
     }
 
-    pub fn address_material(&self, index: u32) -> Result<AddressKeyMaterial, WalletError> {
-        AddressKeyMaterial::derive_view_only(
+    /// A viewing key lacks the seven spend-derived authorization words.
+    /// It can scan notes but cannot issue or reconstruct a payment destination.
+    pub fn scan_key(
+        &self,
+        index: u32,
+        version: u8,
+        crypto_suite: u16,
+    ) -> Result<NoteScanKey, WalletError> {
+        NoteScanKey::derive(
             index,
+            version,
+            crypto_suite,
             &self.view_key,
             &self.encryption_seed,
             &self.diversifier_key,
         )
     }
 
-    pub fn shielded_address(&self, index: u32) -> Result<ShieldedAddress, WalletError> {
-        Ok(self.address_material(index)?.shielded_address())
-    }
-
     pub fn decrypt_note(&self, ciphertext: &NoteCiphertext) -> Result<RecoveredNote, WalletError> {
-        let material = self.address_material(ciphertext.diversifier_index)?;
-        let plaintext = ciphertext.decrypt(&material)?;
-        let note_data = plaintext.to_note_data(material.pk_recipient, material.pk_auth);
-        let address = material.shielded_address();
+        let material = self.scan_key(
+            ciphertext.diversifier_index,
+            ciphertext.version,
+            ciphertext.crypto_suite,
+        )?;
+        let plaintext = ciphertext.decrypt_for_scan(&material)?;
+        let note_data = plaintext.to_note_data(material.pk_recipient, [0; 32]);
+        // Preserve the stored record layout. No authorization is known here.
+        let address = RecoveredRecipient {
+            version: ciphertext.version,
+            crypto_suite: ciphertext.crypto_suite,
+            diversifier_index: ciphertext.diversifier_index,
+            pk_recipient: material.pk_recipient,
+            pk_auth: [0; 32],
+            pk_auth_extension: [0; 24],
+            pk_enc: material.public_key(),
+        };
         Ok(RecoveredNote {
             diversifier_index: ciphertext.diversifier_index,
             note: plaintext,
@@ -60,6 +78,10 @@ pub struct FullViewingKey {
     nullifier_key: [u8; 32],
     #[serde(default, with = "serde_bytes32")]
     pk_auth: [u8; 32],
+    // Ephemeral prefix for the generic NoteData commitment. Keep the stored
+    // key format frozen. Only a full wallet can rederive this after opening.
+    #[serde(skip)]
+    current_note_auth: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,6 +106,14 @@ impl OutgoingViewingKey {
 
 impl FullViewingKey {
     pub fn from_keys(keys: &DerivedKeys) -> Self {
+        let mut full = Self::stored_from_keys(keys);
+        // Failure leaves current note recovery unavailable. Never substitute
+        // the historical key for a current ciphertext.
+        full.current_note_auth = keys.spend.poseidon2_v8_authorization().ok().map(|a| a.0);
+        full
+    }
+
+    pub(crate) fn stored_from_keys(keys: &DerivedKeys) -> Self {
         let incoming = IncomingViewingKey::from_keys(keys);
         let mut nullifier_key = [0u8; 32];
         let prf = compute_prf_key(&keys.spend.to_bytes());
@@ -93,6 +123,7 @@ impl FullViewingKey {
             incoming,
             nullifier_key,
             pk_auth: keys.spend.auth_key(),
+            current_note_auth: None,
         }
     }
 
@@ -102,8 +133,16 @@ impl FullViewingKey {
 
     pub fn decrypt_note(&self, ciphertext: &NoteCiphertext) -> Result<RecoveredNote, WalletError> {
         let mut recovered = self.incoming.decrypt_note(ciphertext)?;
-        recovered.note_data.pk_auth = self.pk_auth;
-        recovered.address.pk_auth = self.pk_auth;
+        // Incoming decryption already authenticated the version/suite pair.
+        // This only binds the generic 32-byte NoteData commitment. PrivateSpend
+        // and coinbase independently check all seven words.
+        recovered.note_data.pk_auth = match ciphertext.crypto_suite {
+            protocol_versioning::CRYPTO_SUITE_ETA => self.current_note_auth.ok_or(
+                WalletError::InvalidState("current note authorization requires full wallet keys"),
+            )?,
+            protocol_versioning::CRYPTO_SUITE_GAMMA => self.pk_auth,
+            _ => return Err(WalletError::NoteMismatch("unsupported note suite")),
+        };
         Ok(recovered)
     }
 
@@ -122,7 +161,7 @@ pub struct RecoveredNote {
     pub diversifier_index: u32,
     pub note: NotePlaintext,
     pub note_data: NoteData,
-    pub address: ShieldedAddress,
+    pub address: RecoveredRecipient,
 }
 
 impl RecoveredNote {
@@ -182,6 +221,8 @@ mod tests {
         let ivk = IncomingViewingKey::from_keys(&keys);
         let recovered = ivk.decrypt_note(&ciphertext).unwrap();
         assert_eq!(recovered.note.value, note.value);
+        assert_eq!(recovered.note_data.pk_recipient, address.pk_recipient);
+        assert!(recovered.address.current_address().is_none());
         let fvk = FullViewingKey::from_keys(&keys);
         let nullifier = fvk.compute_nullifier(&recovered.note.rho, 5);
         let again = fvk.compute_nullifier(&note.rho, 5);
@@ -189,7 +230,8 @@ mod tests {
         let ovk = OutgoingViewingKey::from_keys(&keys);
         assert_eq!(
             ovk.pk_recipient(recovered.diversifier_index),
-            recovered.address.pk_recipient
+            keys.view
+                .pk_recipient(&keys.diversifier.derive(recovered.diversifier_index))
         );
     }
 
@@ -216,7 +258,12 @@ mod tests {
         let recovered = FullViewingKey::from_keys(&keys)
             .decrypt_note(&ciphertext)
             .unwrap();
-        let expected_note_data = note.to_note_data(material.pk_recipient, keys.spend.auth_key());
+        let expected_note_data = note.to_note_data(address.pk_recipient, address.pk_auth);
+        let persisted = bincode::serialize(&FullViewingKey::from_keys(&keys)).unwrap();
+        let standalone: FullViewingKey = bincode::deserialize(&persisted).unwrap();
+        assert_eq!(standalone, FullViewingKey::stored_from_keys(&keys));
+        assert!(standalone.decrypt_note(&ciphertext).is_err());
+        assert!(recovered.address.current_address().is_none());
         assert_eq!(recovered.note, note);
         assert_eq!(recovered.note_data.value, expected_note_data.value);
         assert_eq!(recovered.note_data.asset_id, expected_note_data.asset_id);

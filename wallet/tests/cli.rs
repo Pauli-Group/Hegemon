@@ -35,6 +35,20 @@ fn generate_and_address_round_trip() {
         .expect("root hex")
         .to_string();
     let address = export["addresses"][0]["address"].as_str().expect("addr");
+    let derived = RootSecret::from_bytes(hex::decode(&root).unwrap().try_into().unwrap()).derive();
+    for (i, entry) in export["addresses"].as_array().unwrap().iter().enumerate() {
+        let actual = entry["address"].as_str().unwrap();
+        assert_eq!(actual.len(), 2672);
+        assert_eq!(
+            actual,
+            derived
+                .poseidon2_v8_address(i as u32)
+                .unwrap()
+                .shielded_address()
+                .encode()
+                .unwrap()
+        );
+    }
     cargo_bin_cmd!("wallet")
         .args(["address", "--root", &root, "--index", "0"])
         .assert()
@@ -159,6 +173,8 @@ fn tx_craft_and_scan_flow() {
 
     let report: Value = serde_json::from_slice(&fs::read(&report_out).unwrap()).unwrap();
     assert_eq!(report["totals"]["7"].as_u64(), Some(42));
+    assert_eq!(report["recovered"][0]["diversifier_index"], 0);
+    assert!(report["recovered"][0].get("address").is_none());
     #[cfg(unix)]
     assert_private_file(&report_out);
 }

@@ -314,7 +314,7 @@ impl V8TreasuryDescriptor {
                 "RP06 permanent recipient is not bound to its private policy",
             ));
         }
-        ShieldedAddress::from_bytes(&self.receive_address.to_bytes())?;
+        ShieldedAddress::from_bytes(&self.receive_address.to_bytes()?)?;
         Ok(())
     }
     pub fn signer_slot(&self, keys: &DerivedKeys) -> Result<usize, WalletError> {

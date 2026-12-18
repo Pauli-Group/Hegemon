@@ -19,8 +19,6 @@ use crate::{
 };
 
 const KEY_SIZE: usize = 32;
-const ADDRESS_VERSION: u8 = 3;
-const ADDRESS_CRYPTO_SUITE: u16 = CRYPTO_SUITE_GAMMA;
 const POSEIDON2_V8_ADDRESS_CRYPTO_SUITE: u16 = CRYPTO_SUITE_ETA;
 
 /// Derive the legacy 32-byte account id from a deterministic ML-DSA seed.
@@ -105,13 +103,7 @@ impl DerivedKeys {
     }
 
     pub fn address(&self, index: u32) -> Result<AddressKeyMaterial, WalletError> {
-        AddressKeyMaterial::derive_with_spend(
-            index,
-            &self.view,
-            &self.encryption,
-            &self.diversifier,
-            &self.spend,
-        )
+        self.poseidon2_v8_address(index)
     }
 
     pub fn poseidon2_v8_address(&self, index: u32) -> Result<AddressKeyMaterial, WalletError> {
@@ -152,6 +144,25 @@ impl SpendKey {
                     "V8 spend-key field derivation failed: {error:?}"
                 ))
             })
+    }
+
+    pub(crate) fn poseidon2_v8_authorization(&self) -> Result<([u8; 32], [u8; 24]), WalletError> {
+        let spend_words = self.poseidon2_v8_words()?;
+        let authorization_digest = transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_single_key_authorization_digest(spend_words)
+            .map_err(|error| WalletError::Serialization(format!("V8 authorization key derivation failed: {error:?}")))?;
+        let authorization_words: [u64; 4] = authorization_digest[..4]
+            .try_into()
+            .expect("the V8 authorization prefix has four limbs");
+        let mut pk_auth_extension = [0u8; 24];
+        for (limb, word) in authorization_digest[4..].iter().copied().enumerate() {
+            pk_auth_extension[limb * 8..(limb + 1) * 8].copy_from_slice(&word.to_le_bytes());
+        }
+        Ok((
+            transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_words_to_bytes(
+                authorization_words,
+            ),
+            pk_auth_extension,
+        ))
     }
 
     pub fn nullifier_key(&self) -> [u8; KEY_SIZE] {
@@ -224,6 +235,64 @@ impl DiversifierKey {
     }
 }
 
+/// Decryption material has no spending authority and cannot be encoded as an address.
+/// The historical ciphertext domain is needed to read previously received notes.
+#[derive(Clone)]
+pub struct NoteScanKey {
+    version: u8,
+    crypto_suite: u16,
+    pub diversifier_index: u32,
+    pub pk_recipient: [u8; KEY_SIZE],
+    keypair: MlKemKeyPair,
+}
+
+impl core::fmt::Debug for NoteScanKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NoteScanKey").finish_non_exhaustive()
+    }
+}
+impl NoteScanKey {
+    pub(crate) fn derive(
+        index: u32,
+        version: u8,
+        crypto_suite: u16,
+        view: &ViewKey,
+        encryption: &EncryptionSeed,
+        dk: &DiversifierKey,
+    ) -> Result<Self, WalletError> {
+        crate::notes::validate_note_ciphertext_identity(version, crypto_suite)?;
+        let diversifier = dk.derive(index);
+        let pk_recipient = match crypto_suite {
+            CRYPTO_SUITE_ETA => {
+                transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_words_to_bytes(
+                    view.poseidon2_v8_recipient_words(&diversifier)?,
+                )
+            }
+            CRYPTO_SUITE_GAMMA => view.pk_recipient(&diversifier),
+            _ => return Err(WalletError::NoteMismatch("unsupported note suite")),
+        };
+        Ok(Self {
+            version,
+            crypto_suite,
+            diversifier_index: index,
+            pk_recipient,
+            keypair: encryption.derive_keypair(&diversifier, index),
+        })
+    }
+    pub fn version(&self) -> u8 {
+        self.version
+    }
+    pub fn crypto_suite(&self) -> u16 {
+        self.crypto_suite
+    }
+    pub fn secret_key(&self) -> &MlKemSecretKey {
+        self.keypair.secret_key()
+    }
+    pub fn public_key(&self) -> MlKemPublicKey {
+        self.keypair.public_key()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AddressKeyMaterial {
     version: u8,
@@ -244,7 +313,7 @@ impl AddressKeyMaterial {
         diversifier_key: &DiversifierKey,
         spend: &SpendKey,
     ) -> Result<Self, WalletError> {
-        Self::derive_with_components(index, view, encryption, diversifier_key, spend.auth_key())
+        Self::derive_poseidon2_v8_with_spend(index, view, encryption, diversifier_key, spend)
     }
 
     pub fn derive_poseidon2_v8_with_spend(
@@ -256,16 +325,7 @@ impl AddressKeyMaterial {
     ) -> Result<Self, WalletError> {
         let diversifier = diversifier_key.derive(index);
         let recipient_words = view.poseidon2_v8_recipient_words(&diversifier)?;
-        let spend_words = spend.poseidon2_v8_words()?;
-        let authorization_digest = transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_single_key_authorization_digest(spend_words)
-            .map_err(|error| WalletError::Serialization(format!("V8 authorization key derivation failed: {error:?}")))?;
-        let authorization_words: [u64; 4] = authorization_digest[..4]
-            .try_into()
-            .expect("the V8 authorization prefix has four limbs");
-        let mut pk_auth_extension = [0u8; 24];
-        for (limb, word) in authorization_digest[4..].iter().copied().enumerate() {
-            pk_auth_extension[limb * 8..(limb + 1) * 8].copy_from_slice(&word.to_le_bytes());
-        }
+        let (pk_auth, pk_auth_extension) = spend.poseidon2_v8_authorization()?;
         let keypair = encryption.derive_keypair(&diversifier, index);
         Ok(Self {
             version: POSEIDON2_V8_ADDRESS_VERSION,
@@ -276,44 +336,10 @@ impl AddressKeyMaterial {
                 transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_words_to_bytes(
                     recipient_words,
                 ),
-            pk_auth:
-                transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_words_to_bytes(
-                    authorization_words,
-                ),
+            pk_auth,
             pk_auth_extension,
             keypair,
         })
-    }
-
-    pub fn derive_with_components(
-        index: u32,
-        view: &ViewKey,
-        encryption: &EncryptionSeed,
-        diversifier_key: &DiversifierKey,
-        pk_auth: [u8; KEY_SIZE],
-    ) -> Result<Self, WalletError> {
-        let diversifier = diversifier_key.derive(index);
-        let pk_recipient = view.pk_recipient(&diversifier);
-        let keypair = encryption.derive_keypair(&diversifier, index);
-        Ok(Self {
-            version: ADDRESS_VERSION,
-            crypto_suite: ADDRESS_CRYPTO_SUITE,
-            diversifier_index: index,
-            diversifier,
-            pk_recipient,
-            pk_auth,
-            pk_auth_extension: [0u8; 24],
-            keypair,
-        })
-    }
-
-    pub fn derive_view_only(
-        index: u32,
-        view: &ViewKey,
-        encryption: &EncryptionSeed,
-        diversifier_key: &DiversifierKey,
-    ) -> Result<Self, WalletError> {
-        Self::derive_with_components(index, view, encryption, diversifier_key, [0u8; KEY_SIZE])
     }
 
     pub fn shielded_address(&self) -> ShieldedAddress {
@@ -383,7 +409,7 @@ fn derive_subkey(label: &[u8], root: &[u8; KEY_SIZE]) -> [u8; KEY_SIZE] {
     out
 }
 
-/// Fresh-chain V3 wallet KDF profile.
+/// Immutable KDF domains used by v5. Their suffix identifies the key derivation only.
 ///
 /// The consensus-wide BLAKE2b-384 frame supplies domain/part separation. Key
 /// consumers require 32 bytes, so this explicitly takes the leading 32 bytes;

@@ -1,9 +1,11 @@
 use serde::Deserialize;
-use synthetic_crypto::note_encryption::NoteCiphertext as CryptoNoteCiphertext;
+use synthetic_crypto::note_encryption::{
+    NoteCiphertext as CryptoNoteCiphertext, NotePlaintext as CryptoNotePlaintext,
+};
 use transaction_circuit::hashing_pq::ciphertext_hash_bytes;
 use wallet::{
-    AddressKeyMaterial, MemoPlaintext, NoteCiphertext as WalletNoteCiphertext, NotePlaintext,
-    RootSecret, WalletError,
+    keys::NoteScanKey, IncomingViewingKey, MemoPlaintext, NoteCiphertext as WalletNoteCiphertext,
+    NotePlaintext, RootSecret, WalletError,
 };
 
 #[derive(Debug, Deserialize)]
@@ -74,7 +76,7 @@ struct ExpectedDecryptMaterial {
 }
 
 const ML_KEM_COMPACT_LEN_BYTES: usize = 2;
-const DECRYPT_FIXTURE_ADDRESS_INDEX: u32 = 7;
+const DECRYPT_FIXTURE_DIVERSIFIER_INDEX: u32 = 7;
 const ORACLE_NOTE_CIPHERTEXT_VERSION: u8 = 3;
 
 fn decode_hex(input: &str) -> Vec<u8> {
@@ -186,7 +188,7 @@ fn verify_production_profile(profile: &ProductionProfile) {
         wallet::notes::note_ciphertext_aad_bytes(
             3,
             protocol_versioning::CRYPTO_SUITE_GAMMA,
-            DECRYPT_FIXTURE_ADDRESS_INDEX
+            DECRYPT_FIXTURE_DIVERSIFIER_INDEX
         )
         .to_vec(),
         "Lean sample metadata AAD drifted from wallet production AAD bytes"
@@ -709,7 +711,7 @@ fn note_ciphertext_chain_and_da_parsers_match_independent_byte_oracle_on_mutatio
     }
 }
 
-fn material_summary(material: &AddressKeyMaterial) -> ExpectedDecryptMaterial {
+fn material_summary(material: &NoteScanKey) -> ExpectedDecryptMaterial {
     ExpectedDecryptMaterial {
         version: material.version(),
         crypto_suite: material.crypto_suite(),
@@ -717,33 +719,69 @@ fn material_summary(material: &AddressKeyMaterial) -> ExpectedDecryptMaterial {
     }
 }
 
+// The Lean vectors describe historical ciphertexts. Their key and wire bytes
+// are independent of the formats accepted for new payments.
+fn historical_scan_key(root: &RootSecret) -> NoteScanKey {
+    use synthetic_crypto::traits::KemKeyPair;
+
+    let keys = root.derive();
+    let scan = IncomingViewingKey::from_keys(&keys)
+        .scan_key(
+            DECRYPT_FIXTURE_DIVERSIFIER_INDEX,
+            ORACLE_NOTE_CIPHERTEXT_VERSION,
+            protocol_versioning::CRYPTO_SUITE_GAMMA,
+        )
+        .expect("derive historical note scan key");
+    // Pin the original recipient and KEM derivation independently of scan_key.
+    // A matching error on both sides of this round trip must not pass.
+    let diversifier = keys.diversifier.derive(DECRYPT_FIXTURE_DIVERSIFIER_INDEX);
+    assert_eq!(scan.pk_recipient, keys.view.pk_recipient(&diversifier));
+    let kem = keys
+        .encryption
+        .derive_keypair(&diversifier, DECRYPT_FIXTURE_DIVERSIFIER_INDEX);
+    assert_eq!(scan.public_key().as_bytes(), kem.public_key().as_bytes());
+    scan
+}
+
 fn sample_material_note_ciphertext(
     seed: u64,
     memo: &[u8],
-) -> (AddressKeyMaterial, NotePlaintext, WalletNoteCiphertext) {
-    use rand::{rngs::StdRng, SeedableRng};
+) -> (NoteScanKey, NotePlaintext, WalletNoteCiphertext) {
+    use rand::{rngs::StdRng, RngCore, SeedableRng};
 
     let mut rng = StdRng::seed_from_u64(seed);
     let root = RootSecret::from_rng(&mut rng);
-    let keys = root.derive();
-    let material = keys
-        .address(DECRYPT_FIXTURE_ADDRESS_INDEX)
-        .expect("derive fixture address");
-    let address = material.shielded_address();
+    let material = historical_scan_key(&root);
     let note = NotePlaintext::random(100, 0, MemoPlaintext::new(memo.to_vec()), &mut rng);
-    let ciphertext =
-        WalletNoteCiphertext::encrypt(&address, &note, &mut rng).expect("encrypt fixture note");
+    let mut kem_seed = [0; wallet::notes::NOTE_CIPHERTEXT_KEM_RANDOMNESS_LEN];
+    rng.fill_bytes(&mut kem_seed);
+    let wire = CryptoNoteCiphertext::encrypt(
+        &material.public_key(),
+        material.pk_recipient,
+        ORACLE_NOTE_CIPHERTEXT_VERSION,
+        protocol_versioning::CRYPTO_SUITE_GAMMA,
+        DECRYPT_FIXTURE_DIVERSIFIER_INDEX,
+        &CryptoNotePlaintext::new(
+            note.value,
+            note.asset_id,
+            note.rho,
+            note.r,
+            note.memo.as_bytes().to_vec(),
+        ),
+        &kem_seed,
+    )
+    .expect("encrypt historical note fixture")
+    .to_bytes();
+    let ciphertext = WalletNoteCiphertext::from_bytes(&wire).expect("parse historical note");
+    assert_eq!(ciphertext.to_bytes(), wire);
     (material, note, ciphertext)
 }
 
-fn wrong_material(seed: u64) -> AddressKeyMaterial {
+fn wrong_material(seed: u64) -> NoteScanKey {
     use rand::{rngs::StdRng, SeedableRng};
 
     let mut rng = StdRng::seed_from_u64(seed);
-    RootSecret::from_rng(&mut rng)
-        .derive()
-        .address(DECRYPT_FIXTURE_ADDRESS_INDEX)
-        .expect("derive wrong-recipient fixture address")
+    historical_scan_key(&RootSecret::from_rng(&mut rng))
 }
 
 fn lean_model_rejection(case: &DecryptVectorCase) -> Option<&'static str> {
@@ -819,7 +857,7 @@ fn verify_decrypt_case(case: &DecryptVectorCase) {
         case.name
     );
 
-    let production = ciphertext.decrypt(&decrypt_material);
+    let production = ciphertext.decrypt_for_scan(&decrypt_material);
     if case.expected_accept {
         assert_eq!(
             production.expect("valid decrypt fixture must decrypt"),

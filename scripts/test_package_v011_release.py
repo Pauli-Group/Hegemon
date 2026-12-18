@@ -5,7 +5,11 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
+import runpy
 import stat
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +23,8 @@ try:
 except ImportError:  # Direct script invocation.
     import package_v011_release as pack
     import v011_join as join
+
+ADDRESS = runpy.run_path(str(Path(__file__).resolve().with_name("v5_launcher_fixtures.py")))
 
 
 class PackagingTests(unittest.TestCase):
@@ -311,11 +317,91 @@ class PackagingTests(unittest.TestCase):
             for argv, environment in ((["--mine"], {}), ([], {"HEGEMON_MINE": "true"}), ([], {"HEGEMON_SEEDS": "other:30333"}), ([], {"HEGEMON_NODE_BIN": "/other/node"}), ([], {"HEGEMON_MINER_ADDRESS": "shca1" + "q" * 110})):
                 with self.subTest(argv=argv, environment=environment), self.assertRaises(ValueError):
                     join.launch_command(bundle, join.arguments(argv), environment)
-            public = "shca1" + "q" * 110
-            # Syntax-only launcher hygiene; the native node validates the real address.
+            public = ADDRESS["V5"]
             _, env = join.launch_command(bundle, join.arguments(["--mine", "--miner-address", public]), {})
             self.assertEqual(env["HEGEMON_MINE"], "1")
             self.assertEqual(env["HEGEMON_MINER_ADDRESS"], public)
+
+    def test_fixed_v5_public_address_boundaries(self):
+        valid = ADDRESS["V5"]
+        raw = ADDRESS["payload"]()
+        encode = ADDRESS["encode"]
+        self.assertEqual(len(valid), 2672)
+        join.require_v5_address(valid)
+        # A zero extension is valid when the four leading authority words are nonzero.
+        join.require_v5_address(encode(raw[:71] + bytes(24) + raw[95:]))
+        malformed = {
+            "legacy": ADDRESS["SHORT"],
+            "version": encode(b"\x04" + raw[1:]),
+            "suite": encode(b"\x05\x03" + raw[2:]),
+            "suite endian": encode(b"\x05\x00\x07" + raw[3:]),
+            "wrong variant": encode(raw, variant=1),
+            "noncanonical padding": encode(raw, pad=1),
+            "truncated": encode(raw[:-1]),
+            "extra byte": encode(raw + b"\0"),
+            "hrp": "x" + valid[1:],
+            "checksum": valid[:-1] + ("q" if valid[-1] != "q" else "p"),
+            "alphabet": valid[:9] + "b" + valid[10:],
+            "case": valid.upper(),
+            "mixed": valid[:5] + valid[5:].upper(),
+            "whitespace": valid + "\n",
+            "zero recipient": encode(raw[:7] + bytes(32) + raw[39:]),
+            "zero auth prefix": encode(raw[:39] + bytes(32) + raw[71:]),
+        }
+        for i in range(7, 95, 8):
+            malformed[f"noncanonical limb at {i}"] = encode(
+                raw[:i] + ADDRESS["GOLDILOCKS"].to_bytes(8, "little") + raw[i + 8:])
+        for pos, coeff in ((95, 3329), (len(raw) - 35, 3329 << 12)):
+            malformed[f"noncanonical KEM at {pos}"] = encode(
+                raw[:pos] + coeff.to_bytes(3, "little") + raw[pos + 3:])
+        for name, value in malformed.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                join.require_v5_address(value)
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires a POSIX stub executable")
+    def test_packaged_launcher_executes_only_synthetic_node_stub_with_fixed_address(self):
+        host = {("linux", "x86_64"): "linux-x86_64", ("darwin", "arm64"): "macos-arm64",
+                ("darwin", "x86_64"): "macos-x86_64"}.get((sys.platform, platform.machine().lower()))
+        if not host:
+            self.skipTest("no matching bundle platform")
+        bundle, entries = self.fixture_bundle(host)
+        self.assertIn(b"shca1 v5", entries["QUICKSTART.md"][0])
+        node = "bin/hegemon-node"
+        stub = (b"#!/usr/bin/env python3\nimport json, os, sys\n"
+                b"print(json.dumps([sys.argv, os.environ['HEGEMON_MINER_ADDRESS'], "
+                b"os.environ['HEGEMON_MINE'], os.environ['HEGEMON_SEEDS']]))\n")
+        (bundle / node).write_bytes(stub)
+        record = json.loads((bundle / "bundle.json").read_bytes())
+        record["files"][node] = {"sha256": pack.sha(stub), "size": len(stub)}
+        (bundle / "bundle.json").write_bytes(pack.encoded(record))
+        self.set_bundle_software(bundle, "v0.11.8", "0.11.8")
+
+        def run(*args, **overrides):
+            return subprocess.run(
+                ["sh", str(bundle / "start.sh"), *args], cwd=self.root,
+                env={"PATH": os.environ["PATH"], "HOME": str(self.root),
+                     "TMPDIR": str(self.root), **overrides}, text=True,
+                capture_output=True, timeout=10)
+
+        valid, legacy = ADDRESS["V5"], ADDRESS["SHORT"]
+        for result in (run("--mine", "--miner-address", valid),
+                       run(HEGEMON_MINE="1", HEGEMON_MINER_ADDRESS=valid)):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            argv, address, mining, seeds = json.loads(result.stdout)
+            self.assertEqual(argv[0], str(bundle / node))
+            self.assertNotIn(valid, " ".join(argv))
+            self.assertEqual((address, mining, seeds), (valid, "1", ",".join(join.SEEDS)))
+        preview = run("--check-only", "--mine", "--miner-address", valid)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertNotIn(valid, preview.stdout)
+        for result in (run("--mine", "--miner-address", legacy),
+                       run("--check-only", "--mine", "--miner-address", legacy),
+                       run(HEGEMON_MINE="1", HEGEMON_MINER_ADDRESS=legacy),
+                       run("--mine", "--miner-address", "", HEGEMON_MINER_ADDRESS=valid),
+                       run("--mine", "--miner-address", valid, HEGEMON_MINER_ADDRESS=legacy)):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn(legacy, result.stderr)
 
     def test_solo_schedule_is_passed_explicitly_and_cannot_mix_with_a_fixed_recipient(self):
         bundle, _ = self.fixture_bundle()
@@ -333,7 +419,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(env["HEGEMON_MINE"], "1")
                 self.assertNotIn("HEGEMON_MINER_ADDRESS", env)
                 self.assertEqual(env["HEGEMON_SEEDS"], ",".join(join.SEEDS))
-            address = "shca1" + "q" * 110
+            address = ADDRESS["V5"]
             for argv, environment in (
                 (["--mine", "--miner-address", address], {env_name: schedule}),
                 (["--mine", "--solo-payout-schedule", schedule], {"HEGEMON_MINER_ADDRESS": address}),

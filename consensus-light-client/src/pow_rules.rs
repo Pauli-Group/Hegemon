@@ -41,6 +41,39 @@ pub const HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_TIME_ROLLING: Hash32 = [
     0xd5, 0xf9, 0x18, 0x74, 0xce, 0xa4, 0xe4, 0xea, 0xde, 0x6a, 0xc7, 0xf3, 0x1b, 0x2a, 0xda, 0x7a,
     0x29, 0x02, 0xe7, 0x1e, 0x06, 0x5d, 0x02, 0xa4, 0x76, 0xdc, 0x6e, 0x64, 0x6d, 0xa1, 0xa3, 0x8f,
 ];
+/// Only the reviewed source tuple selects the v0.12 block-one rules.
+/// The CPU vector is retained for the original native import regression tests.
+pub const SMZL_CHAIN_ID: Hash32 = [
+    111, 243, 213, 210, 105, 214, 113, 117, 247, 87, 43, 218, 30, 224, 225, 43, 211, 195, 226, 133,
+    159, 106, 87, 168, 246, 104, 142, 82, 249, 168, 241, 28,
+];
+const MAINNET_LAUNCH_CHAINS: &[Hash32] = &[
+    SMZL_CHAIN_ID,
+    #[cfg(feature = "smzl-cpu-test-support")]
+    PROVISIONAL_SMZL_CHAIN_ID,
+];
+
+pub const MAINNET_LAUNCH_RULES_PREIMAGE: &[u8] = b"hegemon.native.rules-mainnet-launch-v1\nbase-time-rolling-rules-hash=d5f91874cea4e4eade6ac7f31b2ada7a2902e71e065d02a476dc6e646da1a38f\nactivation=block-1\nasert-anchor=genesis-target-and-timestamp;virtual-reference-time=genesis-minus-60000ms\nreward-treasury-accrual=block-1;first-payout=block-60\nmining-version-and-time-rolling=block-1\n";
+pub const MAINNET_LAUNCH_RULES_HASH: Hash32 = [
+    0xd2, 0x88, 0x76, 0xb3, 0x44, 0x86, 0xe4, 0xa5, 0x21, 0xff, 0x93, 0x49, 0x2b, 0xa3, 0xad, 0x76,
+    0x66, 0x0d, 0x57, 0x22, 0x31, 0xbf, 0x09, 0x1e, 0x96, 0x26, 0x75, 0x43, 0x02, 0x92, 0x12, 0xe5,
+];
+
+// PROVISIONAL CPU rehearsal only. Never enroll this tuple for public launch.
+pub(super) const PROVISIONAL_SMZL_CHAIN_ID: Hash32 = [
+    16, 222, 196, 224, 6, 120, 201, 224, 245, 208, 10, 134, 207, 95, 130, 9, 101, 246, 239, 162, 8,
+    93, 25, 244, 218, 232, 32, 205, 93, 8, 121, 65,
+];
+
+/// Keep local-only networking and ephemeral transport confined to the CPU vector.
+pub fn is_provisional_smzl(chain: &Hash32) -> bool {
+    *chain == PROVISIONAL_SMZL_CHAIN_ID
+}
+
+pub fn is_fresh_mainnet_launch(chain: &Hash32) -> bool {
+    MAINNET_LAUNCH_CHAINS.contains(chain)
+}
+
 pub const PREMAINNET_CHAIN_ID: Hash32 = [
     0x7b, 0x7b, 0x08, 0x99, 0xd5, 0x44, 0x4f, 0xfd, 0x92, 0xc3, 0x8b, 0x38, 0x18, 0x8e, 0x9c, 0xe4,
     0xf8, 0x91, 0x91, 0x3c, 0xa7, 0xcc, 0xa8, 0x54, 0xfd, 0xca, 0xe0, 0xaa, 0x22, 0xca, 0x1b, 0x49,
@@ -136,7 +169,11 @@ impl PowRulesSchedule {
     pub const fn rules_hash(self, height: u64) -> Hash32 {
         if let Some(activation) = self.time_rolling_activation_height {
             if height >= activation {
-                return HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_TIME_ROLLING;
+                return if activation == 1 {
+                    MAINNET_LAUNCH_RULES_HASH
+                } else {
+                    HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_TIME_ROLLING
+                };
             }
         }
         match self.asert_activation_height {
@@ -154,6 +191,9 @@ impl PowRulesSchedule {
 
 /// Production selection is source-owned. There is no operator override.
 pub fn native_combined_upgrade_activation_height(chain_id: &Hash32) -> Option<u64> {
+    if is_fresh_mainnet_launch(chain_id) {
+        return Some(1);
+    }
     if *chain_id == PREMAINNET_CHAIN_ID {
         return PREMAINNET_COMBINED_UPGRADE_ACTIVATION_HEIGHT;
     }
@@ -165,6 +205,9 @@ pub fn native_combined_upgrade_activation_height(chain_id: &Hash32) -> Option<u6
 }
 
 pub fn native_time_rolling_activation_height(chain_id: &Hash32) -> Option<u64> {
+    if is_fresh_mainnet_launch(chain_id) {
+        return Some(1);
+    }
     if *chain_id == PREMAINNET_CHAIN_ID {
         return PREMAINNET_TIME_ROLLING_ACTIVATION_HEIGHT;
     }
@@ -180,6 +223,13 @@ pub fn native_time_rolling_active(chain_id: &Hash32, height: u64) -> bool {
 }
 
 pub fn native_pow_rules(chain_id: &Hash32) -> PowRulesSchedule {
+    if is_fresh_mainnet_launch(chain_id) {
+        return PowRulesSchedule {
+            asert_activation_height: Some(1),
+            combined_upgrade: true,
+            time_rolling_activation_height: Some(1),
+        };
+    }
     if let Some(height) = native_combined_upgrade_activation_height(chain_id) {
         if let Some(time_height) = native_time_rolling_activation_height(chain_id) {
             return PowRulesSchedule::combined_with_time_rolling_at(height, time_height)
@@ -206,6 +256,7 @@ pub fn is_asert_rules(rules: &Hash32) -> bool {
 
 pub fn is_time_rolling_rules(rules: &Hash32) -> bool {
     *rules == HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_TIME_ROLLING
+        || *rules == MAINNET_LAUNCH_RULES_HASH
 }
 
 /// Both profiles inherit the original combined version and monetary rules.

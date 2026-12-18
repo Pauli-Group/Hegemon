@@ -1,3 +1,5 @@
+pub use protocol_versioning::RELEASE_VERSION;
+
 pub mod address;
 #[cfg(feature = "rpc-client")]
 pub mod async_sync;

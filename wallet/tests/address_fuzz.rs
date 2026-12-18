@@ -3,6 +3,7 @@ use wallet::{RootSecret, ShieldedAddress};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
     fn bech32_roundtrip(seed in prop::array::uniform32(any::<u8>()), index in any::<u32>()) {
         let root = RootSecret::from_bytes(seed);
         let keys = root.derive();
@@ -15,6 +16,7 @@ proptest! {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
     fn tampering_changes_checksum(seed in prop::array::uniform32(any::<u8>()), index in any::<u32>(), flip in any::<usize>()) {
         let root = RootSecret::from_bytes(seed);
         let keys = root.derive();

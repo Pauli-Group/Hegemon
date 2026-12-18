@@ -1,5 +1,8 @@
 import type { NodeConnection } from '../types';
 import {
+  activeConnectionKey,
+  connectionsKey,
+  walletConnectionKey,
   approvedSeeds,
   canonicalTestnetP2pPort,
   defaultDevBasePath,
@@ -305,7 +308,7 @@ export const normalizeRpcControlPlane = (connection: NodeConnection): NodeConnec
   return connection.rpcMethods === 'unsafe' ? connection : { ...connection, rpcMethods: 'unsafe' };
 };
 
-export const normalizeConnection = (connection: NodeConnection): NodeConnection => {
+export const normalizeEditableConnection = (connection: NodeConnection): NodeConnection => {
   const {
     operatorEndpoint: _operatorEndpoint,
     workerName: _workerName,
@@ -409,6 +412,17 @@ export const normalizeConnection = (connection: NodeConnection): NodeConnection 
   return next;
 };
 
+// Partial drafts are useful in a controlled input but must never be persisted
+// or restored as mining instructions. Keep all unrelated connection settings.
+export const normalizeConnection = (connection: NodeConnection): NodeConnection => {
+  const next = normalizeEditableConnection(connection);
+  if ((next.minerAddress !== undefined || next.miningIntent) &&
+      validateShieldedAddressInput(next.minerAddress, 'Miner address')) {
+    return { ...next, minerAddress: undefined, miningIntent: false };
+  }
+  return next;
+};
+
 export const shouldAutoStartDefaultProfile = (connection: NodeConnection): boolean => {
   const normalized = normalizeLocalConnectionEndpoints(connection);
   const role = inferParticipationRole(normalized);
@@ -434,3 +448,55 @@ export const shouldAutoStartDefaultProfile = (connection: NodeConnection): boole
 
 export const findDefaultManagedConnection = (connections: NodeConnection[]) =>
   connections.find((connection) => shouldAutoStartDefaultProfile(connection)) ?? null;
+
+// Never rewrite historical payout data or retired profile settings on startup.
+// Keep active selections and sanitized profiles together in a separate entry.
+const currentProfilesKey = 'hegemon.connectionSettings.v5';
+export function openConnectionSettings(storage: Pick<Storage, 'getItem' | 'setItem'>) {
+  let previous = storage.getItem(currentProfilesKey);
+  const data = previous === null
+    ? {
+        profiles: JSON.parse(storage.getItem(connectionsKey) ?? '[]'),
+        active: storage.getItem(activeConnectionKey),
+        wallet: storage.getItem(walletConnectionKey)
+      }
+    : JSON.parse(previous);
+  if (!Array.isArray(data?.profiles)) throw new Error('Invalid saved connection profiles.');
+  const ids = new Set<string>();
+  const profiles = data.profiles.map((raw: NodeConnection) => {
+    if (typeof raw?.id !== 'string' || !raw.id || ids.has(raw.id) ||
+        typeof raw.label !== 'string' || typeof raw.wsUrl !== 'string') {
+      throw new Error('Invalid or duplicate connection profile.');
+    }
+    ids.add(raw.id);
+    const normalized = normalizeConnection(raw);
+    // An unrelated field such as a label cannot smuggle an old address back
+    // into a rendered profile. Leave the original settings intact on failure.
+    const { minerAddress, ...rest } = normalized;
+    if (/shca1/i.test(JSON.stringify(rest)) ||
+        (previous !== null && (raw.minerAddress !== minerAddress || 'payoutAddress' in raw))) {
+      throw new Error('Unsupported saved connection data.');
+    }
+    return normalized;
+  }) as NodeConnection[];
+
+  return {
+    profiles,
+    active: ids.has(data.active) ? data.active as string : null,
+    wallet: ids.has(data.wallet) ? data.wallet as string : null,
+    save(rows: NodeConnection[], active: string, wallet: string) {
+      if (storage.getItem(currentProfilesKey) !== previous) {
+        throw new Error('Connection settings changed. Reload before editing.');
+      }
+      const profiles = rows.map(normalizeConnection);
+      if (profiles.some(({ minerAddress: _, ...rest }) => /shca1/i.test(JSON.stringify(rest)))) {
+        throw new Error('Use the mining payout field for an address.');
+      }
+      const next = JSON.stringify({ profiles, active, wallet });
+      if (next !== previous) {
+        storage.setItem(currentProfilesKey, next);
+        previous = next;
+      }
+    }
+  };
+}

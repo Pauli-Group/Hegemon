@@ -12,7 +12,7 @@ use core::cmp::Ordering;
 mod asert;
 mod bitcoin_pow;
 mod pow_rules;
-pub use asert::{asert_next_bits, AsertAnchor};
+pub use asert::{asert_next_bits, asert_next_bits_from_genesis, AsertAnchor};
 pub use pow_rules::*;
 #[cfg(test)]
 mod time_rolling_tests;
@@ -83,8 +83,9 @@ pub const HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC: Hash32 = [
     0xa0, 0x8f, 0xc9, 0xec, 0x38, 0x3e, 0xec, 0x2b, 0xff, 0x55, 0x4c, 0x64, 0x08, 0x5b, 0xed, 0x80,
     0x91, 0x60, 0x24, 0x1b, 0x89, 0xce, 0xe8, 0x4c, 0xf2, 0xc8, 0xf2, 0x71, 0x70, 0xa7, 0xe4, 0x1f,
 ];
-/// Frozen genesis rules hash. Native headers select their rules by chain and
-/// height using `native_rules_hash`; manifests and launch identity retain this hash.
+/// Frozen Bitcoin ASIC hash for H0. The SMZL mainnet manifest commits to
+/// `MAINNET_LAUNCH_RULES_HASH`, which applies to headers from H1 onward.
+/// Use `native_rules_hash` for the chain and height being verified.
 pub const HEGEMON_LIGHT_CLIENT_RULES_HASH_ACTIVE: Hash32 =
     HEGEMON_LIGHT_CLIENT_RULES_HASH_BITCOIN_ASIC;
 pub const HEGEMON_NATIVE_LIGHT_CLIENT_VERIFIER_HASH_V1: Hash32 = [

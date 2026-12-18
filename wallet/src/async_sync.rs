@@ -486,27 +486,12 @@ impl AsyncWalletSyncEngine {
 
                     // Debug: log ciphertext details vs expected
                     if std::env::var("WALLET_DEBUG_DECRYPT").is_ok() {
-                        let material = ivk.address_material(entry.ciphertext.diversifier_index)?;
                         eprintln!(
                             "[DEBUG] Ciphertext #{}: version={} suite={} div_idx={}",
                             entry.index,
                             entry.ciphertext.version,
                             entry.ciphertext.crypto_suite,
                             entry.ciphertext.diversifier_index
-                        );
-                        eprintln!("  expected version: {}", material.version());
-                        eprintln!("  expected suite: {}", material.crypto_suite());
-                        eprintln!(
-                            "  version match: {}",
-                            entry.ciphertext.version == material.version()
-                        );
-                        eprintln!(
-                            "  suite match: {}",
-                            entry.ciphertext.crypto_suite == material.crypto_suite()
-                        );
-                        eprintln!(
-                            "  div_idx match: {}",
-                            entry.ciphertext.diversifier_index == material.diversifier_index
                         );
                     }
 
@@ -1099,7 +1084,7 @@ mod tests {
 
         let recovered_full =
             decrypt_recovered_note(Some(&fvk), &ivk, &ciphertext).expect("full key decrypt");
-        assert_eq!(recovered_full.note_data.pk_auth, keys.spend.auth_key());
+        assert_eq!(recovered_full.note_data.pk_auth, address.pk_auth);
 
         let recovered_incoming =
             decrypt_recovered_note(None, &ivk, &ciphertext).expect("incoming key decrypt");

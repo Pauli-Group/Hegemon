@@ -30,3 +30,21 @@ node:
 
 app-no-ssh-e2e:
 	./scripts/check-app-no-ssh-e2e.sh
+
+# Offline v0.12 engineering artifacts. No publishing or authorization step.
+.PHONY: v012-source v012-build v012-package v012-qualify v012-candidate
+v012-source:
+	python3 -I -B scripts/check_v012_release.py source
+
+v012-build: v012-source
+	python3 -I -B scripts/build_smzl_candidate.py --mode release --pins config/mainnet/0.12/smzl.pins.json --network-manifest config/mainnet/0.12/smzl.json
+
+v012-package:
+	python3 -I -B scripts/package_v012_candidate.py create --output-dir target/v012-package
+
+v012-qualify:
+	python3 -I -B scripts/check_v012_release.py qualify --package-dir target/v012-package --output-dir target/v012-qualification
+
+v012-candidate: v012-build
+	$(MAKE) v012-package
+	$(MAKE) v012-qualify

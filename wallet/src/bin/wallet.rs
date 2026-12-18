@@ -53,12 +53,14 @@ enum Commands {
     /// Initialize, sync, and prepare payments for an exactly pinned launch chain.
     #[command(name = "launch", subcommand)]
     Launch(launch_wallet_prepare::LaunchCommands),
+    /// Derive v5 addresses offline. Register nonzero indices in the receiving store before use.
     Generate {
         #[arg(long, default_value_t = 1)]
         count: u32,
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Derive v5 offline. This does not register the index for wallet scanning.
     Address {
         #[arg(long)]
         root: String,
@@ -479,7 +481,7 @@ fn cmd_solo_payout_schedule(args: SoloPayoutArgs) -> Result<()> {
 fn cmd_address(root_hex: &str, index: u32) -> Result<()> {
     let root = parse_root(root_hex)?;
     let keys = root.derive();
-    let address = map_wallet(keys.address(index))?.shielded_address();
+    let address = map_wallet(keys.poseidon2_v8_address(index))?.shielded_address();
     println!("{}", map_wallet(address.encode())?);
     Ok(())
 }
@@ -549,7 +551,7 @@ fn cmd_scan(ivk_path: &Path, ledger_path: &Path, out: Option<&Path>) -> Result<(
                 index: idx as u64,
                 asset_id: note.note.asset_id,
                 value: note.note.value,
-                address: map_wallet(note.address.encode())?,
+                diversifier_index: note.diversifier_index,
             });
         }
     }
@@ -580,19 +582,10 @@ fn cmd_init(args: InitArgs) -> Result<()> {
     };
     let mode = store.mode()?;
     println!("wallet initialized: mode={mode:?}");
-    let first = if mode == WalletMode::Full {
-        store
-            .derived_keys()?
-            .and_then(|keys| keys.address(0).ok())
-            .map(|mat| mat.shielded_address())
+    if mode == WalletMode::Full {
+        println!("first address: {}", store.primary_address()?.encode()?);
     } else {
-        store
-            .incoming_key()
-            .ok()
-            .and_then(|ivk| ivk.shielded_address(0).ok())
-    };
-    if let Some(address) = first {
-        println!("first address: {}", map_wallet(address.encode())?);
+        println!("Watch-only wallet. Receive and mining addresses are unavailable.");
     }
     Ok(())
 }
@@ -668,9 +661,10 @@ fn show_status(store: &WalletStore, metadata: Option<&BTreeMap<u64, String>>) ->
     println!("            WALLET STATUS");
     println!("═══════════════════════════════════════\n");
 
-    // Show primary shielded address (stable, for mining)
-    if let Ok(addr) = store.primary_address() {
-        println!("Shielded Address: {}", addr.encode().unwrap_or_default());
+    if store.mode()? == WalletMode::Full {
+        println!("Shielded Address: {}", store.primary_address()?.encode()?);
+    } else {
+        println!("Watch-only wallet. Receive and mining addresses are unavailable.");
     }
 
     println!();
@@ -1401,6 +1395,10 @@ async fn submit_bundle_with_fallback(
 
 /// Send transaction using native node RPC
 fn cmd_node_send(args: NodeSendArgs) -> Result<()> {
+    let specs: Vec<RecipientSpec> = read_json(&args.recipients)?;
+    let randomized_specs = randomize_recipient_specs(&specs, args.randomize_memo_order);
+    let recipients = parse_recipients(&randomized_specs).map_err(|e| anyhow!(e.to_string()))?;
+    let metadata = transfer_recipients_from_specs(&randomized_specs);
     let passphrase = get_passphrase("Enter wallet passphrase: ")?;
     let store = WalletStore::open(&args.store, &passphrase)?;
     if store.mode()? == WalletMode::WatchOnly {
@@ -1434,11 +1432,6 @@ fn cmd_node_send(args: NodeSendArgs) -> Result<()> {
                 .map_err(|e| anyhow!("Sync failed: {}", e))?;
         }
 
-        // Parse recipients (use store_arc for read operations)
-        let specs: Vec<RecipientSpec> = read_json(&args.recipients)?;
-        let randomized_specs = randomize_recipient_specs(&specs, args.randomize_memo_order);
-        let recipients = parse_recipients(&randomized_specs).map_err(|e| anyhow!(e.to_string()))?;
-        let metadata = transfer_recipients_from_specs(&randomized_specs);
         let output_asset = recipients
             .first()
             .map(|recipient| recipient.asset_id)
@@ -1706,6 +1699,7 @@ fn cmd_node_send(args: NodeSendArgs) -> Result<()> {
 }
 
 fn cmd_stablecoin_mint(args: StablecoinMintArgs) -> Result<()> {
+    let recipient_address = ShieldedAddress::decode(&args.recipient)?;
     let passphrase = get_passphrase("Enter wallet passphrase: ")?;
     let store = WalletStore::open(&args.store, &passphrase)?;
     if store.mode()? == WalletMode::WatchOnly {
@@ -1739,7 +1733,6 @@ fn cmd_stablecoin_mint(args: StablecoinMintArgs) -> Result<()> {
             .await
             .map_err(|e| anyhow!("Sync failed: {}", e))?;
 
-        let recipient_address = ShieldedAddress::decode(&args.recipient)?;
         let memo = MemoPlaintext::new(args.memo.clone().unwrap_or_default().into_bytes());
         let recipients = vec![Recipient {
             address: recipient_address,
@@ -2023,7 +2016,7 @@ impl WalletExport {
         let ovk = OutgoingViewingKey::from_keys(keys);
         let mut addresses = Vec::new();
         for index in 0..count {
-            let shield = map_wallet(keys.address(index))?.shielded_address();
+            let shield = map_wallet(keys.poseidon2_v8_address(index))?.shielded_address();
             let encoded = map_wallet(shield.encode())?;
             addresses.push(AddressExport {
                 index,
@@ -2050,7 +2043,7 @@ struct NoteSummary {
     index: u64,
     asset_id: u64,
     value: u64,
-    address: String,
+    diversifier_index: u32,
 }
 
 #[derive(Serialize)]

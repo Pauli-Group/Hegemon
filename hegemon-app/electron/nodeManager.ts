@@ -1,3 +1,5 @@
+import { hideAddressText } from '../src/lib/address';
+import { requireMiningPayout } from '../src/lib/addressGuards';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { homedir } from 'node:os';
@@ -194,6 +196,7 @@ export class NodeManager extends EventEmitter {
   }
 
   async startNode(options: NodeStartOptions): Promise<void> {
+    requireMiningPayout(options);
     if (this.process) {
       return;
     }
@@ -414,7 +417,7 @@ export class NodeManager extends EventEmitter {
         telemetry: null,
         config: null,
         updatedAt: new Date().toISOString(),
-        error: error instanceof Error ? error.message : 'RPC endpoint rejected'
+        error: error instanceof Error ? hideAddressText(error.message) : 'RPC endpoint rejected'
       };
     }
     const reachable = await this.ping(httpUrl);
@@ -501,7 +504,10 @@ export class NodeManager extends EventEmitter {
       bestNumber,
       genesisHash: genesisHash ?? null,
       mining: mining ? Boolean(mining.is_mining) : null,
-      minerAddress: this.managedConnectionId === request.connectionId ? this.managedMinerAddress : null,
+      // The RPC reports mining activity, but does not attest a payout.
+      // Only show the address supplied to this managed process at launch.
+      minerAddress: this.process && this.managedConnectionId === request.connectionId &&
+        httpUrl === this.managedRpcEndpoint() ? this.managedMinerAddress : null,
       miningThreads: mining?.threads ?? null,
       miningSyncGateOpen,
       bootstrapAuthoring:
@@ -629,6 +635,10 @@ export class NodeManager extends EventEmitter {
     const authToken = process.env.HEGEMON_MINING_RPC_TOKEN?.trim();
     const endpoint = this.resolveMiningRpcEndpoint(httpUrl, Boolean(authToken));
     if (enabled) {
+      if (!this.process || (endpoint && normalizeRpcEndpoint(endpoint) !== normalizeRpcEndpoint(this.managedRpcEndpoint()))) {
+        throw new Error('The external node does not report its payout. Start mining on that node after validating its payout, or launch a managed node with a current address.');
+      }
+      requireMiningPayout({ mineOnStart: true, minerAddress: this.managedMinerAddress ?? undefined });
       const params: Record<string, unknown> = threads ? { threads } : {};
       if (authToken) {
         params.auth_token = authToken;
@@ -692,7 +702,7 @@ export class NodeManager extends EventEmitter {
 
     const payload = await response.json();
     if (payload.error) {
-      throw new Error(payload.error.message || `RPC ${method} error`);
+      throw new Error(hideAddressText(payload.error.message || `RPC ${method} error`));
     }
 
     return payload.result;
@@ -701,7 +711,7 @@ export class NodeManager extends EventEmitter {
   private appendLogs(chunk: string) {
     const lines = chunk.split('\n').filter(Boolean);
     for (const line of lines) {
-      this.logs.push(line);
+      this.logs.push(hideAddressText(line));
     }
     if (this.logs.length > 200) {
       this.logs = this.logs.slice(-200);

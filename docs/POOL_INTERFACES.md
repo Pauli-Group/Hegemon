@@ -44,7 +44,9 @@ Internet. Keep any wallet submission control plane separate from this role.
 
 Before requesting work, compare the approved release/binary, manifest chain
 identity, genesis hash (`chain_getBlockHash` at height zero), active rules and
-configured full payout address. A matching algorithm name or seed hostname
+configured full payout address. In v0.12 use only the full wallet’s canonical
+v5 public address (suite 7). A watch-only wallet cannot issue a payout address.
+A matching algorithm name or seed hostname
 alone does not establish that the daemon is on the intended chain. Enable
 NTP/chrony; the native future-timestamp bound applies to mined work.
 

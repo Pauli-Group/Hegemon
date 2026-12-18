@@ -27,6 +27,8 @@ use crate::{
     WalletError,
 };
 
+const UNAVAILABLE_ADDRESS: &str = "—";
+
 pub async fn serve_wallet_api(
     addr: SocketAddr,
     store: Arc<WalletStore>,
@@ -231,19 +233,11 @@ fn snapshot_status(store: &Arc<WalletStore>) -> Result<WalletStatusResponse, Wal
     let latest = store.last_synced_height()?;
     let pending = store.pending_transactions()?;
     let recent = store.recent_transactions()?;
-    let primary_address = if mode == WalletMode::Full {
-        store
-            .derived_keys()?
-            .and_then(|keys| keys.address(0).ok())
-            .and_then(|mat| mat.shielded_address().encode().ok())
-    } else {
-        store
-            .incoming_key()
-            .ok()
-            .and_then(|ivk| ivk.shielded_address(0).ok())
-            .and_then(|addr| addr.encode().ok())
-    }
-    .unwrap_or_else(|| "—".to_string());
+    // Incoming viewing material cannot derive the full V8 authorization key.
+    let primary_address = match mode {
+        WalletMode::Full => store.primary_address()?.encode()?,
+        WalletMode::WatchOnly => UNAVAILABLE_ADDRESS.to_owned(),
+    };
     let pending_records: Vec<TransferRecord> = pending
         .iter()
         .map(|tx| render_transfer(tx, latest))
@@ -262,14 +256,18 @@ fn snapshot_status(store: &Arc<WalletStore>) -> Result<WalletStatusResponse, Wal
     })
 }
 
+// Older records remain available even when their address is retired.
+fn display_address(encoded: Option<&str>) -> String {
+    encoded
+        .filter(|address| ShieldedAddress::decode(address).is_ok())
+        .unwrap_or(UNAVAILABLE_ADDRESS)
+        .to_owned()
+}
+
 fn render_transfer(tx: &PendingTransaction, latest_height: u64) -> TransferRecord {
     let tx_id = tx.tx_id.external_id();
     let amount: u64 = tx.recipients.iter().map(|rec| rec.value).sum();
-    let address = tx
-        .recipients
-        .first()
-        .map(|rec| rec.address.clone())
-        .unwrap_or_else(|| "—".to_string());
+    let address = display_address(tx.recipients.first().map(|rec| rec.address.as_str()));
     let memo = tx.recipients.first().and_then(|rec| rec.memo.clone());
     TransferRecord {
         id: tx_id.clone(),
@@ -291,11 +289,7 @@ fn render_transfer(tx: &PendingTransaction, latest_height: u64) -> TransferRecor
 fn render_recent_transfer(tx: &RecentTransaction, latest_height: u64) -> TransferRecord {
     let tx_id = tx.tx_id.external_id();
     let amount: u64 = tx.recipients.iter().map(|rec| rec.value).sum();
-    let address = tx
-        .recipients
-        .first()
-        .map(|rec| rec.address.clone())
-        .unwrap_or_else(|| "—".to_string());
+    let address = display_address(tx.recipients.first().map(|rec| rec.address.as_str()));
     let memo = tx.recipients.first().and_then(|rec| rec.memo.clone());
     TransferRecord {
         id: tx_id.clone(),
@@ -324,8 +318,8 @@ fn process_transfer_submission(
 ) -> Result<TransferRecord, WalletError> {
     let specs = payload.recipients.clone();
     let fee = payload.fee;
-    let metadata = transfer_recipients_from_specs(&specs);
     let recipients = parse_recipients(&specs)?;
+    let metadata = transfer_recipients_from_specs(&specs);
     let built = build_transaction(store.as_ref(), &recipients, fee)?;
     store.mark_notes_pending(&built.spent_note_indexes, true)?;
     match client.submit_transaction(&built.bundle) {
@@ -431,7 +425,7 @@ pub fn transfer_recipients_from_specs(specs: &[RecipientSpec]) -> Vec<TransferRe
     specs
         .iter()
         .map(|spec| TransferRecipient {
-            address: spec.address.clone(),
+            address: display_address(Some(&spec.address)),
             value: spec.value,
             asset_id: spec.asset_id,
             memo: spec.memo.clone(),
@@ -443,6 +437,28 @@ pub fn transfer_recipients_from_specs(specs: &[RecipientSpec]) -> Vec<TransferRe
 mod tests {
     use super::*;
     use axum::http::{header::AUTHORIZATION, HeaderValue};
+
+    #[test]
+    fn snapshot_status_v5_full_and_watch_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::RootSecret::from_bytes([41; 32]);
+        let keys = root.derive();
+        let expected = keys.poseidon2_v8_address(0).unwrap().shielded_address();
+        let viewing = crate::IncomingViewingKey::from_keys(&keys);
+        let full = Arc::new(
+            WalletStore::create_from_root(dir.path().join("full"), "test-only", root).unwrap(),
+        );
+        let watch = Arc::new(
+            WalletStore::import_viewing_key(dir.path().join("watch"), "test-only", viewing)
+                .unwrap(),
+        );
+        let status = snapshot_status(&full).unwrap();
+        let decoded = ShieldedAddress::decode(&status.primary_address).unwrap();
+        assert_eq!(decoded.version, 5);
+        assert_eq!(decoded, expected);
+        assert_eq!(snapshot_status(&watch).unwrap().primary_address, "—");
+        assert_eq!(display_address(Some("shca1retired")), "—");
+    }
 
     #[test]
     fn require_auth_rejects_missing_token() {

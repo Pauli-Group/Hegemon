@@ -3933,6 +3933,294 @@ fn canonical_commits_wait_for_the_epoch_then_revalidate_without_deadlock() {
     );
 }
 
+// Deterministic single-thread interleavings at the real writer boundaries.
+thread_local! {
+    static DURING_STORED_REPLAY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    static AFTER_CANONICAL_UNLOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    // Armed for a specific committed hash and consumed only at the poison store.
+    static V8_READBACK_FAULT: std::cell::Cell<Option<[u8; 32]>> =
+        const { std::cell::Cell::new(None) };
+    static CHANGE_GENERATION_ON_READBACK: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn observe_stored_replay() {
+    let hook = DURING_STORED_REPLAY.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+pub(super) fn inject_v8_readback_fault(
+    node: &NativeNode,
+    store: &poseidon2_v8_state::Poseidon2V8StateStore,
+) {
+    let Some(hash) = V8_READBACK_FAULT.with(|slot| slot.get()) else {
+        return;
+    };
+    // Confirm both parts of the real shared transaction before removing
+    // just the disposable V8 tip. Let the normal readback detect its loss.
+    node.ensure_native_storage_healthy().unwrap();
+    let tip = store.tip().unwrap();
+    assert_eq!(tip.block_hash(), hash);
+    assert_eq!(node.hash_by_height(tip.height()).unwrap(), Some(hash));
+    assert!(node
+        .poseidon2_v8_tree
+        .remove(b"canonical_tip_v1")
+        .unwrap()
+        .is_some());
+}
+
+pub(super) fn check_poison_before_unlock(node: &NativeNode) {
+    if V8_READBACK_FAULT.with(|slot| slot.take().is_some())
+        || AFTER_CANONICAL_UNLOCK.with(|slot| slot.borrow().is_some())
+    {
+        assert!(node.native_storage_poisoned.load(Ordering::Acquire));
+        assert!(node.block_publication.try_read().is_none());
+        assert!(node.block_store_persistence_lock.try_lock().is_none());
+        assert!(node.pending_action_persistence_lock.try_lock().is_none());
+    }
+}
+
+pub(super) fn observe_canonical_unlock() {
+    let hook = AFTER_CANONICAL_UNLOCK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+pub(super) fn inject_generation_change_on_readback() -> bool {
+    CHANGE_GENERATION_ON_READBACK.with(|flag| flag.replace(false))
+}
+
+fn publication_chunk_request(node: &Arc<NativeNode>, hash: &[u8; 32]) -> Value {
+    dispatch_rpc_request(
+        node,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "chain_getBlockActionsChunk",
+            "params": [hex32(hash), 0],
+        }),
+    )
+}
+
+#[test]
+fn canonical_publication_failure_poisoned_at_first_unlock() {
+    let mut exposed = Vec::new();
+    for writer in ["mined", "announced", "stored", "suffix"] {
+        for change_generation in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let bits = 0x207f_ffff;
+            let node = NativeNode::open(test_config(tmp.path(), bits, "unsafe", false)).unwrap();
+            let genesis = node.best_meta();
+            let work = node.prepare_work().unwrap();
+            let seal = mine_native_round(work.clone(), 0).unwrap();
+            let block = mined_empty_child(&genesis, 1, bits, 1);
+            let hash = if writer == "mined" {
+                seal.work_hash
+            } else {
+                block.hash
+            };
+            if writer == "stored" {
+                node.validate_and_persist_noncanonical_sync_batch(
+                    genesis.hash,
+                    std::slice::from_ref(&block),
+                )
+                .unwrap();
+            }
+            node.fail_next_canonical_readback
+                .store(!change_generation, Ordering::Release);
+            CHANGE_GENERATION_ON_READBACK.with(|flag| flag.set(change_generation));
+            let waiter = Arc::clone(&node);
+            let observed = std::rc::Rc::new(std::cell::Cell::new(None));
+            let result = std::rc::Rc::clone(&observed);
+            AFTER_CANONICAL_UNLOCK.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    assert!(waiter.block_publication.try_write().is_some());
+                    assert!(waiter.block_store_persistence_lock.try_lock().is_some());
+                    assert!(waiter.pending_action_persistence_lock.try_lock().is_some());
+                    assert_eq!(waiter.best_meta().hash, hash);
+                    let response = publication_chunk_request(&waiter, &hash);
+                    result.set(Some((
+                        waiter.native_storage_poisoned.load(Ordering::Acquire),
+                        response.get("result").is_none(),
+                        response["error"]["message"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("fail-stop")),
+                    )));
+                }));
+            });
+            let error = match writer {
+                "mined" => node.import_mined_block(&work, seal).unwrap_err(),
+                "announced" => node.import_announced_block(block).unwrap_err(),
+                "stored" => node
+                    .reorganize_stored_chain_to_best(hash, 1)
+                    .unwrap_err()
+                    .into(),
+                "suffix" => node.commit_sync_tip_extension_batch(&[block]).unwrap_err(),
+                _ => unreachable!(),
+            };
+            let fault = if change_generation {
+                "state changed"
+            } else {
+                "readback"
+            };
+            assert!(error.to_string().contains(fault), "{writer}: {error:#}");
+            let at_unlock = observed.take().expect("writer reached the unlock boundary");
+            if at_unlock != (true, true, true) {
+                exposed.push((writer, fault, at_unlock));
+            }
+            assert!(node.ensure_native_storage_healthy().is_err());
+        }
+    }
+    assert!(
+        exposed.is_empty(),
+        "unprotected unlocks (poisoned, no result, fail-stop): {exposed:?}"
+    );
+}
+
+fn assert_v8_readback_failure_poisoned_before_unlock(mined: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let bits = 0x207f_ffff;
+    let genesis = genesis_meta(bits).unwrap();
+    let binding = test_poseidon2_v8_binding_for_genesis(genesis.hash);
+    let _binding = poseidon2_v8_verifier::install_poseidon2_v8_test_binding(binding);
+    let node = NativeNode::open(test_config(tmp.path(), bits, "safe", false)).unwrap();
+    let (hash, error, context) = if mined {
+        let work = node.prepare_work().unwrap();
+        let seal = mine_native_round(work.clone(), 0).unwrap();
+        let hash = seal.work_hash;
+        V8_READBACK_FAULT.with(|slot| slot.set(Some(hash)));
+        (
+            hash,
+            node.import_mined_block(&work, seal).unwrap_err(),
+            "native V8 mined commit readback failed",
+        )
+    } else {
+        let child = mined_empty_child(&genesis, 1, bits, 1);
+        V8_READBACK_FAULT.with(|slot| slot.set(Some(child.hash)));
+        (
+            child.hash,
+            node.commit_sync_tip_extension_batch(&[child]).unwrap_err(),
+            "native V8 reorg commit readback failed",
+        )
+    };
+    assert_eq!(
+        error.to_string(),
+        format!("{context}: missing V8 stablecoin canonical tip")
+    );
+    assert!(V8_READBACK_FAULT.with(|slot| slot.get().is_none()));
+    assert!(node.block_publication.try_write().is_some());
+    assert!(node.block_store_persistence_lock.try_lock().is_some());
+    assert!(node.pending_action_persistence_lock.try_lock().is_some());
+
+    // These exits precede the outer flush and RAM publication. Neither the
+    // old in-memory head nor the newly written height may serve a chunk.
+    assert_eq!(node.best_meta().hash, genesis.hash);
+    assert_eq!(node.hash_by_height(1).unwrap(), Some(hash));
+    for requested in [genesis.hash, hash] {
+        let response = publication_chunk_request(&node, &requested);
+        assert!(response.get("result").is_none(), "{response}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .is_some_and(|s| s.contains("fail-stop poisoned")),
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn v8_mined_readback_failure_poisoned_before_unlock() {
+    assert_v8_readback_failure_poisoned_before_unlock(true);
+}
+
+#[test]
+fn v8_suffix_readback_failure_poisoned_before_unlock() {
+    assert_v8_readback_failure_poisoned_before_unlock(false);
+}
+
+#[test]
+fn canonical_publication_chunk_reads_during_side_branch_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bits = 0x207f_ffff;
+    let node = NativeNode::open(test_config(tmp.path(), bits, "safe", false)).unwrap();
+    let common = vec![node.best_meta(), mine_empty_native_block(&node)];
+    let tip = mine_empty_native_block(&node);
+    let fork = mined_empty_child_for_chain_at(&common, bits, 17, tip.timestamp_ms + 1_000);
+    assert_ne!(fork.hash, tip.hash);
+
+    // Execute the real dispatcher while the validating writer still owns
+    // the long block-store epoch. It cannot make progress until we return.
+    let reader = Arc::clone(&node);
+    let hash = tip.hash;
+    DURING_STORED_REPLAY.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            assert!(reader.block_store_persistence_lock.try_lock().is_none());
+            let start = Instant::now();
+            let response = publication_chunk_request(&reader, &hash);
+            eprintln!("chunk during side-branch replay: {:?}", start.elapsed());
+            assert_eq!(response["result"]["block_hash"], hex32(&hash), "{response}");
+            assert_eq!(response["result"]["chunk"], "0x00");
+            assert!(reader.block_store_persistence_lock.try_lock().is_none());
+        }));
+    });
+    assert_eq!(
+        node.validate_and_persist_noncanonical_sync_batch(common[1].hash, &[fork])
+            .unwrap(),
+        1
+    );
+    assert!(DURING_STORED_REPLAY.with(|slot| slot.borrow().is_none()));
+    assert_eq!(node.best_meta(), tip);
+}
+
+#[test]
+fn canonical_publication_chunk_waits_are_bounded_and_fail_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let node = NativeNode::open(test_config(tmp.path(), 0x207f_ffff, "safe", false)).unwrap();
+    let block = mine_empty_native_block(&node);
+
+    // Hold the publication lock beyond each wait budget. No sleep, worker,
+    // network request or scheduling race is needed to force either outcome.
+    let mut writer = Some(node.block_publication.write());
+    let start = Instant::now();
+    let busy = publication_chunk_request(&node, &block.hash);
+    let initial = start.elapsed();
+    assert_eq!(busy["error"]["code"], -32058, "{busy}");
+    assert!(busy.get("result").is_none());
+    drop(writer.take());
+    let start = Instant::now();
+    let err = node
+        .canonical_action_body_chunk_with_recheck(block.hash, 0, || {
+            writer = Some(node.block_publication.write());
+        })
+        .unwrap_err();
+    let final_check = start.elapsed();
+    drop(writer.take());
+    assert!(err.is::<node_impl::NativeChunkPublicationBusy>(), "{err:#}");
+    eprintln!("held publication lock: initial={initial:?}, final={final_check:?}");
+    assert!(initial < Duration::from_secs(5) && final_check < Duration::from_secs(5));
+    assert_eq!(
+        publication_chunk_request(&node, &block.hash)["result"]["chunk"],
+        "0x00"
+    );
+
+    // Even if the requested hash remains canonical, a failed publication
+    // of its child invalidates a response already built for the parent.
+    let work = node.prepare_work().unwrap();
+    let seal = mine_native_round(work.clone(), 0).unwrap();
+    let err = node
+        .canonical_action_body_chunk_with_recheck(block.hash, 0, || {
+            node.fail_next_canonical_readback
+                .store(true, Ordering::Release);
+            node.import_mined_block(&work, seal).unwrap_err();
+        })
+        .unwrap_err();
+    assert_eq!(node.hash_by_height(block.height).unwrap(), Some(block.hash));
+    assert!(err.to_string().contains("fail-stop poisoned"), "{err:#}");
+}
+
 #[test]
 fn canonical_postcommit_readback_failure_publishes_durable_state_and_fail_stops() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -39548,7 +39836,7 @@ fn test_sidecar_transfer_action_with_stablecoin(
     action
 }
 
-fn test_outbound_bridge_action(payload: &[u8]) -> PendingAction {
+pub(super) fn test_outbound_bridge_action(payload: &[u8]) -> PendingAction {
     let args = OutboundBridgeArgsV1 {
         destination_chain_id: [42u8; 32],
         app_family_id: FAMILY_BRIDGE,

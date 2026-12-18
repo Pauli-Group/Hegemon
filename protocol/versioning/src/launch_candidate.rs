@@ -1,12 +1,33 @@
 //! Separate identities and release authority for the launch successors.
 //!
-//! Recognition never enables authoring or import. The source registry remains
-//! empty until the complete changed relations and their lifecycle evidence are
-//! qualified. Historical V8 authorization cannot authorize these tuples.
+//! Proof routing requires exact source tuples and verification at each height.
+//! A routing capability never grants release or deployment authority.
 
 use crate::{ProofAuthorityClass, TxProofBackend, VersionBinding};
 
 pub use crate::launch_candidate_identity::*;
+
+/// An omitted marker leaves historical manifest bytes unchanged; explicit null
+/// is not an alternate spelling of omission.
+pub fn deserialize_genesis_message_sha256<'de, D>(
+    input: D,
+) -> Result<Option<alloc::string::String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <alloc::string::String as serde::Deserialize>::deserialize(input).map(Some)
+}
+
+/// The marker is an optional, canonical SHA-256 commitment for mainnet only.
+pub fn valid_genesis_message_sha256(profile_is_mainnet: bool, value: Option<&str>) -> bool {
+    value.is_none_or(|value| {
+        profile_is_mainnet
+            && value.len() == 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchProofKind {
@@ -152,7 +173,7 @@ impl LaunchProofCapability {
     }
 }
 
-const AUTHORIZED_LAUNCH_PROOF_CAPABILITIES: &[LaunchProofCapability] = &[LaunchProofCapability {
+const PREMAINNET_SMZL: LaunchProofCapability = LaunchProofCapability {
     kind: LaunchProofKind::PrivateSpend,
     chain_id: [
         123, 123, 8, 153, 213, 68, 79, 253, 146, 195, 139, 56, 24, 142, 156, 228, 248, 145, 145,
@@ -189,7 +210,48 @@ const AUTHORIZED_LAUNCH_PROOF_CAPABILITIES: &[LaunchProofCapability] = &[LaunchP
     ],
     max_proof_actions_per_block: 8,
     max_total_proofs: None,
-}];
+};
+
+const AUTHORIZED_LAUNCH_PROOF_CAPABILITIES: &[LaunchProofCapability] = &[
+    PREMAINNET_SMZL,
+    // Mainnet SMZL inherits only the unchanged relation, empty roots and proof limits.
+    LaunchProofCapability {
+        chain_id: [
+            111, 243, 213, 210, 105, 214, 113, 117, 247, 87, 43, 218, 30, 224, 225, 43, 211, 195,
+            226, 133, 159, 106, 87, 168, 246, 104, 142, 82, 249, 168, 241, 28,
+        ],
+        genesis_hash: [
+            37, 101, 15, 225, 206, 235, 44, 233, 70, 251, 171, 45, 58, 59, 93, 127, 12, 98, 79, 77,
+            152, 50, 135, 159, 218, 226, 230, 13, 143, 98, 2, 179,
+        ],
+        manifest_digest: [
+            14, 143, 165, 188, 184, 29, 245, 164, 71, 158, 155, 112, 4, 210, 238, 78, 236, 91, 201,
+            108, 51, 166, 84, 54, 195, 10, 40, 165, 47, 72, 71, 108, 132, 49, 90, 100, 119, 14,
+            147, 74, 248, 47, 156, 217, 190, 0, 107, 153, 103, 154, 94, 1, 110, 173, 138, 195, 34,
+            123, 148, 111, 13, 34, 24, 35,
+        ],
+        ..PREMAINNET_SMZL
+    },
+    // Historical native CPU tests only. Never selected by an ordinary release build.
+    #[cfg(feature = "smzl-cpu-test-support")]
+    LaunchProofCapability {
+        chain_id: [
+            16, 222, 196, 224, 6, 120, 201, 224, 245, 208, 10, 134, 207, 95, 130, 9, 101, 246, 239,
+            162, 8, 93, 25, 244, 218, 232, 32, 205, 93, 8, 121, 65,
+        ],
+        genesis_hash: [
+            46, 64, 157, 201, 143, 162, 110, 68, 244, 190, 59, 216, 104, 247, 7, 202, 71, 133, 86,
+            212, 8, 249, 191, 42, 70, 167, 93, 116, 41, 200, 14, 224,
+        ],
+        manifest_digest: [
+            168, 212, 12, 223, 96, 154, 219, 149, 21, 53, 178, 207, 234, 238, 142, 194, 153, 85,
+            161, 1, 187, 33, 117, 165, 90, 215, 84, 0, 227, 96, 203, 197, 46, 57, 142, 87, 196,
+            219, 210, 150, 93, 9, 177, 109, 240, 99, 250, 175, 88, 143, 133, 197, 150, 158, 198,
+            94, 170, 137, 22, 71, 179, 81, 94, 106,
+        ],
+        ..PREMAINNET_SMZL
+    },
+];
 
 /// Load an exact release tuple for startup or historical verification. Every
 /// carried proof must still pass `allows` at its own height. An empty registry

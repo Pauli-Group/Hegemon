@@ -16,17 +16,24 @@ import type {
 } from './types';
 import blockMinedAudio from './assets/sounds/block-mined.wav';
 import blockReceivedAudio from './assets/sounds/block-received.wav';
+import { addressDraftError, currentAddress, requireAddress } from './lib/address';
+import {
+  requireCurrentFields,
+  requireDisclosure,
+  requireSpendingWallet,
+  visibleContact,
+  visibleDisclosureRecords,
+  visibleWalletStatus
+} from './lib/addressGuards';
 import { computeNodeDisplayState, legacyContactWarning } from './appGuards';
 
 
 import {
-  activeConnectionKey,
   approvedSeedEntries,
   approvedSeeds,
   blockAlertEnabledKey,
   canonicalTestnetP2pPort,
   connectionModeLabels,
-  connectionsKey,
   defaultDevBasePath,
   defaultDevConnectionLabel,
   defaultMineThreads,
@@ -45,13 +52,9 @@ import {
   minWalletPassphraseLength,
   participationRoleLabels,
   participationRoleMeta,
-  shieldedAddressDataCharset,
   shieldedAddressLength,
-  shieldedAddressPrefix,
-  shieldedAddressSeparatorPattern,
   walletAutoLockEnabledKey,
   walletAutoLockMinutesKey,
-  walletConnectionKey,
   walletHistoryPageSize,
   walletStorePathKey
 } from './lib/config';
@@ -76,7 +79,6 @@ import {
   humanizeWalletAddressError,
   isWalletSessionClosedError,
   makeId,
-  normalizeShieldedAddressInput,
   normalizeTxId,
   parseDisclosureInput,
   parseTimestamp,
@@ -92,7 +94,8 @@ import {
   inferRpcPort,
   isLoopbackHttpEndpoint,
   isLoopbackRpcEndpoint,
-  normalizeConnection,
+  openConnectionSettings,
+  normalizeEditableConnection,
   normalizeLocalConnectionEndpoints,
   normalizeNetworkDisplayName,
   normalizeRpcControlPlane,
@@ -192,6 +195,8 @@ export default function App() {
   const autoStartAttemptedRef = useRef<Set<string>>(new Set());
   const manuallyStoppedRef = useRef<Set<string>>(new Set());
 
+  const [recipientDraftError, setRecipientDraftError] = useState<string | null>(null);
+  const [contactDraftError, setContactDraftError] = useState<string | null>(null);
   const [recipientAddress, setRecipientAddress] = useState('');
   const [sendAmount, setSendAmount] = useState('');
   const [sendMemo, setSendMemo] = useState('');
@@ -216,37 +221,23 @@ export default function App() {
 
   const [sendAttempts, setSendAttempts] = useState<SendAttempt[]>([]);
 
+  const connectionSettings = useRef<ReturnType<typeof openConnectionSettings> | null>(null);
   useEffect(() => {
-    const storedConnections = window.localStorage.getItem(connectionsKey);
-    if (storedConnections) {
-      try {
-        const parsed = JSON.parse(storedConnections) as NodeConnection[];
-        if (parsed.length) {
-          const normalizedStored = parsed.map(normalizeConnection);
-          const normalized = findDefaultManagedConnection(normalizedStored)
-            ? normalizedStored
-            : [buildDefaultConnection(), ...normalizedStored];
-          setConnections(normalized);
-          const storedActive = window.localStorage.getItem(activeConnectionKey);
-          const storedWallet = window.localStorage.getItem(walletConnectionKey);
-          setActiveConnectionId(
-            storedActive && normalized.find((conn) => conn.id === storedActive) ? storedActive : normalized[0].id
-          );
-          setWalletConnectionId(
-            storedWallet && normalized.find((conn) => conn.id === storedWallet) ? storedWallet : normalized[0].id
-          );
-          return;
-        }
-      } catch (error) {
-        setConnections([buildDefaultConnection()]);
-        return;
-      }
+    try {
+      const saved = openConnectionSettings(window.localStorage);
+      connectionSettings.current = saved;
+      const normalized = saved.profiles.length === 0
+        ? buildDefaultConnections()
+        : findDefaultManagedConnection(saved.profiles)
+          ? saved.profiles
+          : [buildDefaultConnection(), ...saved.profiles];
+      setConnections(normalized);
+      setActiveConnectionId(saved.active ?? normalized[0].id);
+      setWalletConnectionId(saved.wallet ?? normalized[0].id);
+    } catch {
+      connectionSettings.current = null;
+      setNodeError('Unable to load saved connections. Existing profiles are unchanged. Saving is disabled.');
     }
-    const fallback = buildDefaultConnections();
-    setConnections(fallback);
-    const defaultId = fallback[0]?.id ?? '';
-    setActiveConnectionId(defaultId);
-    setWalletConnectionId(defaultId);
   }, []);
 
   useEffect(() => {
@@ -290,25 +281,13 @@ export default function App() {
   }, [storePath]);
 
   useEffect(() => {
-    if (connections.length === 0) {
-      return;
+    if (!connections.length || !activeConnectionId || !walletConnectionId) return;
+    try {
+      connectionSettings.current?.save(connections, activeConnectionId, walletConnectionId);
+    } catch {
+      setNodeError('Unable to save connection changes. Reload before editing further.');
     }
-    window.localStorage.setItem(connectionsKey, JSON.stringify(connections));
-  }, [connections]);
-
-  useEffect(() => {
-    if (!activeConnectionId) {
-      return;
-    }
-    window.localStorage.setItem(activeConnectionKey, activeConnectionId);
-  }, [activeConnectionId]);
-
-  useEffect(() => {
-    if (!walletConnectionId) {
-      return;
-    }
-    window.localStorage.setItem(walletConnectionKey, walletConnectionId);
-  }, [walletConnectionId]);
+  }, [connections, activeConnectionId, walletConnectionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -319,17 +298,11 @@ export default function App() {
         if (cancelled) {
           return;
         }
-        if (stored !== null) {
-          setContacts(stored);
-          return;
-        }
+        setContacts((stored ?? []).filter(visibleContact));
+        setContactsLoaded(true);
       } catch {
         if (!cancelled) {
           setContactsError('Failed to load contacts.');
-        }
-      } finally {
-        if (!cancelled) {
-          setContactsLoaded(true);
         }
       }
     };
@@ -431,7 +404,7 @@ export default function App() {
           return conn;
         }
         const patch = typeof update === 'function' ? update(conn) : update;
-        return normalizeConnection({ ...conn, ...patch });
+        return normalizeEditableConnection({ ...conn, ...patch });
       })
     );
   };
@@ -724,7 +697,7 @@ export default function App() {
     const rpcPort = inferRpcPort(normalizedConnection);
     const normalizedMinerAddress =
       normalizedRole === 'authoring_pool'
-        ? normalizeShieldedAddressInput(normalizedConnection.minerAddress ?? '')
+        ? (normalizedConnection.minerAddress ?? '')
         : '';
     if (normalizedConnection !== activeConnection) {
       updateActiveConnection({
@@ -927,7 +900,7 @@ export default function App() {
       try {
         resolvedStorePath = resolveStorePath();
         const status = await window.hegemon.wallet.status(resolvedStorePath, unlockToken, true);
-        setWalletStatus(status);
+        setWalletStatus(visibleWalletStatus(status));
         setWalletError(null);
         return true;
       } catch (error) {
@@ -955,7 +928,7 @@ export default function App() {
       try {
         const resolvedStorePath = resolveStorePath();
         const records = await window.hegemon.wallet.disclosureList(resolvedStorePath, unlockToken);
-        setDisclosureRecords(records);
+        setDisclosureRecords(visibleDisclosureRecords(records));
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Disclosure list failed.';
         const code = (error as { code?: string }).code;
@@ -990,7 +963,7 @@ export default function App() {
         resolvedStorePath,
         createPassphrase
       );
-      setWalletStatus(session.status);
+      setWalletStatus(visibleWalletStatus(session.status));
       setActiveUnlockToken(session.unlockToken);
       setCreatePassphrase('');
       setCreatePassphraseConfirm('');
@@ -1015,7 +988,7 @@ export default function App() {
         resolvedStorePath,
         openPassphrase
       );
-      setWalletStatus(session.status);
+      setWalletStatus(visibleWalletStatus(session.status));
       setActiveUnlockToken(session.unlockToken);
       setOpenPassphrase('');
       setCreatePassphrase('');
@@ -1094,12 +1067,12 @@ export default function App() {
 
   const handleCopyAddress = async () => {
     setAddressCopyError(null);
-    if (!walletStatus?.primaryAddress) {
+    if (!primaryAddress) {
       setAddressCopyError('Open or sync a wallet before copying the address.');
       return;
     }
     try {
-      await window.hegemon.clipboard.writeText(walletStatus.primaryAddress);
+      await window.hegemon.clipboard.writeText(primaryAddress);
       setAddressCopied(true);
       window.setTimeout(() => setAddressCopied(false), 2000);
     } catch {
@@ -1123,10 +1096,10 @@ export default function App() {
   };
 
   const handleUseWalletAddressForMining = () => {
-    if (!activeConnection || !walletStatus?.primaryAddress) {
+    if (!activeConnection || !primaryAddress) {
       return;
     }
-    const payoutAddress = normalizeShieldedAddressInput(walletStatus.primaryAddress);
+    const payoutAddress = primaryAddress;
     updateActiveConnection((connection) => ({
       participationRole: 'authoring_pool',
       minerAddress: payoutAddress,
@@ -1223,8 +1196,9 @@ export default function App() {
     let attemptId: string | null = null;
     setWalletError(null);
     try {
-      const normalizedRecipientAddress = normalizeShieldedAddressInput(recipientAddress);
-      const recipientAddressError = validateShieldedAddressInput(normalizedRecipientAddress, 'Recipient address');
+      if (!walletStatus) throw new Error('Open a full wallet before sending.');
+      requireSpendingWallet(walletStatus);
+      const recipientAddressError = validateShieldedAddressInput(recipientAddress, 'Recipient address');
       if (recipientAddressError) {
         throw new Error(recipientAddressError);
       }
@@ -1262,7 +1236,7 @@ export default function App() {
       const resolvedStorePath = resolveStorePath();
       const recipients = [
         {
-          address: normalizedRecipientAddress,
+          address: recipientAddress,
           value: amount,
           asset_id: 0,
           memo: sendMemo || null
@@ -1330,7 +1304,7 @@ export default function App() {
         id: attemptId,
         storePath: resolvedStorePath,
         createdAt,
-        recipient: normalizedRecipientAddress,
+        recipient: recipientAddress,
         amount,
         fee,
         memo: sendMemo || undefined,
@@ -1384,8 +1358,7 @@ export default function App() {
     if (!contactsLoaded || contactsSaving || !newContactName || !newContactAddress) {
       return;
     }
-    const normalizedContactAddress = normalizeShieldedAddressInput(newContactAddress);
-    const contactAddressError = validateShieldedAddressInput(normalizedContactAddress, 'Contact address');
+    const contactAddressError = validateShieldedAddressInput(newContactAddress, 'Contact address');
     if (contactAddressError) {
       setContactsError(contactAddressError);
       return;
@@ -1393,13 +1366,13 @@ export default function App() {
     const newEntry: Contact = {
       id: makeId(),
       name: newContactName,
-      address: normalizedContactAddress,
+      address: newContactAddress,
       verified: newContactVerified,
       notes: newContactNotes || undefined,
       lastUsed: undefined,
       chainSpecId: activeSummary?.config?.chainSpecId,
       chainSpecName: activeSummary?.config?.chainSpecName,
-      protocolVersion: '0.10'
+      protocolVersion: '0.12'
     };
     const nextContacts = [newEntry, ...contacts];
 
@@ -1463,6 +1436,7 @@ export default function App() {
         disclosureTxId,
         outputIndex
       );
+      requireDisclosure(result);
       setWalletDisclosureOutput(JSON.stringify(result, null, 2));
       setDisclosureCopied(false);
       setDisclosureCopyError(null);
@@ -1479,12 +1453,15 @@ export default function App() {
     try {
       const unlockToken = requireActiveUnlockToken();
       const parsed = parseDisclosureInput(disclosureInput);
+      requireDisclosure(parsed);
       const result: WalletDisclosureVerifyResult = await window.hegemon.wallet.disclosureVerify(
         resolveStorePath(),
         unlockToken,
         deriveHttpUrl(wsUrl, activeConnection?.httpUrl),
         parsed
       );
+      requireAddress(result.recipient_address, 'Disclosure recipient');
+      requireCurrentFields(result);
       setWalletDisclosureVerifyOutput(JSON.stringify(result, null, 2));
     } catch (error) {
       setWalletError(error instanceof Error ? error.message : 'Disclosure verify failed.');
@@ -1680,12 +1657,13 @@ export default function App() {
   const maxInputsLine = walletReady
     ? `Max ${formatNumber(walletStatus?.notes?.maxInputs)} inputs/tx`
     : 'Open wallet to inspect inputs';
-  const primaryAddress = walletStatus?.primaryAddress ?? '';
-  const primaryAddressLabel = primaryAddress ? formatAddress(primaryAddress) : walletReady ? 'N/A' : 'Locked';
-  const normalizedPrimaryAddress = normalizeShieldedAddressInput(primaryAddress);
-  const runningMinerAddress = normalizeShieldedAddressInput(activeSummary?.minerAddress ?? '');
-  const savedMinerAddress = normalizeShieldedAddressInput(activeConnection?.minerAddress ?? '');
-  const effectiveMinerPayoutAddress = runningMinerAddress || savedMinerAddress;
+  const primaryAddress = currentAddress(walletStatus?.primaryAddress);
+  const primaryAddressLabel = primaryAddress ? formatAddress(primaryAddress) : walletReady ? 'Current address unavailable' : 'Locked';
+  const runningMinerAddress = currentAddress(activeSummary?.minerAddress ?? '');
+  const savedMinerAddress = currentAddress(activeConnection?.minerAddress ?? '');
+  const effectiveMinerPayoutAddress = activeSummary?.mining
+    ? runningMinerAddress
+    : runningMinerAddress || savedMinerAddress;
   const effectiveMinerPayoutLabel = effectiveMinerPayoutAddress
     ? formatAddress(effectiveMinerPayoutAddress)
     : activeSummary?.mining
@@ -1694,12 +1672,12 @@ export default function App() {
   const savedMinerPayoutLabel = savedMinerAddress ? formatAddress(savedMinerAddress) : 'Not set';
   const miningPayoutMatchesWallet = Boolean(
     walletReady &&
-      normalizedPrimaryAddress &&
+      primaryAddress &&
       effectiveMinerPayoutAddress &&
-      normalizedPrimaryAddress === effectiveMinerPayoutAddress
+      primaryAddress === effectiveMinerPayoutAddress
   );
   const savedMiningPayoutMatchesWallet = Boolean(
-    walletReady && normalizedPrimaryAddress && savedMinerAddress && normalizedPrimaryAddress === savedMinerAddress
+    walletReady && primaryAddress && savedMinerAddress && primaryAddress === savedMinerAddress
   );
   const miningPayoutPendingRestart = Boolean(
     runningMinerAddress && savedMinerAddress && runningMinerAddress !== savedMinerAddress
@@ -1733,27 +1711,26 @@ export default function App() {
   const miningPayoutDetail = miningPayoutMissing
     ? 'Mining is active, but the app cannot see a payout address.'
     : miningPayoutMismatch
-      ? 'Local block rewards are not going to the displayed receiving address.'
+      ? 'The mining payout configured at launch differs from the receiving address.'
       : activeSummary?.mining === true && miningPayoutMatchesWallet
-        ? 'Local block rewards pay the wallet address shown above.'
+        ? 'The payout configured at launch matches this wallet address.'
         : activeSummary?.mining === true && effectiveMinerPayoutAddress
           ? 'Mining is active. Unlock the wallet to compare this payout with the receiving address.'
         : savedMinerAddress
           ? 'This address will be used when local mining starts.'
           : 'Set this wallet address before enabling local mining.';
-  const recipientAddressError = recipientAddress
+  const recipientAddressError = recipientDraftError ?? (recipientAddress
     ? validateShieldedAddressInput(recipientAddress, 'Recipient address')
-    : null;
-  const normalizedRecipientAddress = normalizeShieldedAddressInput(recipientAddress);
-  const recipientAddressLengthLabel = `${normalizedRecipientAddress.length}/${shieldedAddressLength}`;
+    : null);
+  const recipientAddressLengthLabel = `${recipientAddress.length}/${shieldedAddressLength}`;
   const recipientAddressTone = recipientAddressError
     ? 'text-guard'
-    : normalizedRecipientAddress
+    : recipientAddress
       ? 'text-proof'
       : 'text-surfaceMuted/70';
-  const newContactAddressError = newContactAddress
+  const newContactAddressError = contactDraftError ?? (newContactAddress
     ? validateShieldedAddressInput(newContactAddress, 'Contact address')
-    : null;
+    : null);
   const minerAddressError =
     roleAllowsLocalMining && activeConnection?.minerAddress
       ? validateShieldedAddressInput(activeConnection.minerAddress, 'Miner address')
@@ -1781,7 +1758,7 @@ export default function App() {
   const contactsByAddress = useMemo(() => {
     const map = new Map<string, Contact>();
     contacts.forEach((contact) => {
-      const normalized = normalizeShieldedAddressInput(contact.address);
+      const normalized = currentAddress(contact.address);
       if (normalized) {
         map.set(normalized, contact);
       }
@@ -1790,7 +1767,7 @@ export default function App() {
   }, [contacts]);
   const getContactForAddress = useCallback(
     (address: string | null | undefined) => {
-      const normalized = normalizeShieldedAddressInput(address ?? '');
+      const normalized = currentAddress(address ?? '');
       return normalized ? contactsByAddress.get(normalized) ?? null : null;
     },
     [contactsByAddress]
@@ -1799,17 +1776,16 @@ export default function App() {
   const effectiveMinerPayoutContact = getContactForAddress(effectiveMinerPayoutAddress);
   const savedMinerAddressContact = getContactForAddress(savedMinerAddress);
   const configuredMinerAddressContact = getContactForAddress(activeConnection?.minerAddress);
-  const configuredMinerAddressNormalized = normalizeShieldedAddressInput(activeConnection?.minerAddress ?? '');
   const sendBlockedReason = !walletReady
     ? 'Open or init a wallet to send funds.'
-    : walletSummary?.reachable === false
-      ? 'Wallet connection is offline. Select a reachable node or fix the RPC endpoint.'
-      : genesisMismatch
-        ? 'Genesis mismatch between the wallet store and the selected node.'
-        : recipientAddressError
-          ? recipientAddressError
-        : null;
-  const canSend = !walletBusy && !sendBlockedReason;
+    : walletStatus?.walletMode !== 'full' || !primaryAddress
+      ? 'Sending requires a full wallet with a current receiving address.'
+      : walletSummary?.reachable === false
+        ? 'Wallet connection is offline. Select a reachable node or fix the RPC endpoint.'
+        : genesisMismatch
+          ? 'Genesis mismatch between the wallet store and the selected node.'
+          : recipientAddressError;
+  const canSend = !walletBusy && !sendBlockedReason && Boolean(recipientAddress);
 
   const normalizedStorePath = storePath.trim();
   const pendingTransactions = walletStatus?.pending ?? [];
@@ -2300,7 +2276,7 @@ export default function App() {
             <div className="proof-row">
               <span>Genesis</span>
               <strong className="mono" title={displayedNodeGenesis ?? ''}>{formatHash(displayedNodeGenesis)}</strong>
-              <em>0.10 identity</em>
+              <em>Connected chain</em>
             </div>
           </div>
         </details>
@@ -2568,12 +2544,18 @@ export default function App() {
                       className="mono min-h-28 text-xs"
                       rows={5}
                       value={activeConnection.minerAddress ?? ''}
-                      onChange={(event) => updateActiveConnection({ minerAddress: event.target.value })}
+                      onChange={(event) => {
+                        const error = addressDraftError(event.target.value, 'Miner address');
+                        setNodeError(error);
+                        updateActiveConnection(error
+                          ? { minerAddress: undefined, miningIntent: false }
+                          : { minerAddress: event.target.value });
+                      }}
                       placeholder="shca1..."
                       spellCheck={false}
                     />
                     {minerAddressError ? <p className="text-xs text-guard">{minerAddressError}</p> : null}
-                    {!minerAddressError && configuredMinerAddressNormalized ? (
+                    {!minerAddressError && savedMinerAddress ? (
                       <p className={`text-xs ${configuredMinerAddressContact ? 'text-proof' : 'text-amber'}`}>
                         {configuredMinerAddressContact
                           ? `Saved contact: ${configuredMinerAddressContact.name}${configuredMinerAddressContact.verified ? ' · verified' : ''}`
@@ -3465,7 +3447,7 @@ export default function App() {
           </div>
           <div className="mining-payout-current">
             <div className="mining-payout-current-header">
-              <span>Current payout</span>
+              <span>{runningMinerAddress ? 'Payout at launch' : 'Saved payout'}</span>
               {effectiveMinerPayoutContact ? (
                 <span className="contact-match ok">
                   {effectiveMinerPayoutContact.name}
@@ -3666,7 +3648,7 @@ export default function App() {
           <span className="flex items-center justify-between gap-3">
             <span className="label">Recipient address</span>
             <span className={`text-xs ${recipientAddressTone}`}>
-              {normalizedRecipientAddress
+              {recipientAddress
                 ? recipientAddressError
                   ? `Invalid ${recipientAddressLengthLabel}`
                   : `Valid ${recipientAddressLengthLabel}`
@@ -3677,7 +3659,11 @@ export default function App() {
             className="mono min-h-32 text-xs"
             rows={5}
             value={recipientAddress}
-            onChange={(event) => setRecipientAddress(event.target.value)}
+            onChange={(event) => {
+              const error = addressDraftError(event.target.value, 'Recipient address');
+              setRecipientDraftError(error);
+              setRecipientAddress(error ? '' : event.target.value);
+            }}
             placeholder="shca1..."
             spellCheck={false}
           />
@@ -3690,7 +3676,8 @@ export default function App() {
               value=""
               onChange={(event) => {
                 const contact = contacts.find((entry) => entry.id === event.target.value);
-                if (contact) {
+                if (contact && visibleContact(contact) && !legacyContactWarning(contact)) {
+                  setRecipientDraftError(null);
                   setRecipientAddress(contact.address);
                 }
               }}
@@ -3702,7 +3689,7 @@ export default function App() {
                 return (
                   <option key={contact.id} value={contact.id} disabled={Boolean(contactAddressError || contactWarning)}>
                     {contact.name} - {formatAddress(contact.address)}
-                    {contactAddressError ? ' (invalid)' : contactWarning ? ' (legacy; recreate for 0.10)' : ''}
+                    {contactAddressError ? ' (invalid)' : contactWarning ? ' (legacy contact)' : ''}
                   </option>
                 );
               })}
@@ -3900,7 +3887,11 @@ export default function App() {
         </label>
         <label className="space-y-2">
           <span className="label">Address</span>
-          <input value={newContactAddress} onChange={(event) => setNewContactAddress(event.target.value)} placeholder="shca1..." />
+          <input value={newContactAddress} onChange={(event) => {
+            const error = addressDraftError(event.target.value, 'Contact address');
+            setContactDraftError(error);
+            setNewContactAddress(error ? '' : event.target.value);
+          }} placeholder="shca1..." />
           {newContactAddressError ? <p className="text-xs text-guard">{newContactAddressError}</p> : null}
         </label>
         <label className="space-y-2">
@@ -4123,7 +4114,23 @@ export default function App() {
       </div>
       <label className="space-y-2">
         <span className="label">Disclosure JSON</span>
-        <textarea rows={8} value={disclosureInput} onChange={(event) => setDisclosureInput(event.target.value)} />
+        <textarea
+          rows={8}
+          value={disclosureInput}
+          onChange={(event) => {
+            const text = event.target.value;
+            if (/shca1/i.test(text)) {
+              try {
+                requireDisclosure(parseDisclosureInput(text));
+              } catch {
+                setDisclosureInput('');
+                setWalletError('Paste a complete disclosure with a current recipient address.');
+                return;
+              }
+            }
+            setDisclosureInput(text);
+          }}
+        />
       </label>
       <button className="secondary" onClick={handleDisclosureVerify} disabled={walletBusy || !walletReady}>
         Verify disclosure package

@@ -320,7 +320,7 @@ impl WalletStore {
     ) -> Result<Self, WalletError> {
         let derived = root.derive();
         let ivk = IncomingViewingKey::from_keys(&derived);
-        let fvk = FullViewingKey::from_keys(&derived);
+        let fvk = FullViewingKey::stored_from_keys(&derived);
         let ovk = OutgoingViewingKey::from_keys(&derived);
         let state = WalletState {
             mode: WalletMode::Full,
@@ -592,7 +592,18 @@ impl WalletStore {
     }
 
     pub fn full_viewing_key(&self) -> Result<Option<FullViewingKey>, WalletError> {
-        self.with_state(|state| Ok(state.full_viewing_key.clone()))
+        self.with_state(|state| {
+            let Some(stored) = state.full_viewing_key.as_ref() else {
+                return Ok(None);
+            };
+            let Some(keys) = state.derived.as_ref() else {
+                return Ok(Some(stored.clone()));
+            };
+            if stored != &FullViewingKey::stored_from_keys(keys) {
+                return Err(WalletError::InvalidState("viewing key identity mismatch"));
+            }
+            Ok(Some(FullViewingKey::from_keys(keys)))
+        })
     }
 
     pub fn derived_keys(&self) -> Result<Option<DerivedKeys>, WalletError> {
@@ -726,25 +737,16 @@ impl WalletStore {
         self.with_state(|state| Ok(state.private_spend_notes.clone()))
     }
 
-    /// Returns the stable legacy primary shielded address (index 0).
+    /// Index zero is always registered, including in restored and read-only stores.
     pub fn primary_address(&self) -> Result<ShieldedAddress, WalletError> {
         self.with_state(|state| {
             let keys = state.derived.as_ref().ok_or(WalletError::WatchOnly)?;
-            let material = keys.address(0)?;
-            Ok(material.shielded_address())
+            Ok(keys.poseidon2_v8_address(0)?.shielded_address())
         })
     }
 
     pub fn next_address(&self) -> Result<ShieldedAddress, WalletError> {
-        self.with_mut(|state| {
-            let keys = state.derived.as_ref().ok_or(WalletError::WatchOnly)?;
-            let material = keys.address(state.next_address_index)?;
-            state.next_address_index = state
-                .next_address_index
-                .checked_add(1)
-                .ok_or(WalletError::InvalidState("address index overflow"))?;
-            Ok(material.shielded_address())
-        })
+        self.next_private_spend_address()
     }
 
     pub fn reserve_internal_address(&self) -> Result<ShieldedAddress, WalletError> {
@@ -3291,7 +3293,7 @@ fn validate_legacy_wallet_key_material(state: &WalletState) -> Result<(), Wallet
         if state.mode != WalletMode::Full
             || state.derived.as_ref() != Some(&derived)
             || state.incoming != IncomingViewingKey::from_keys(&derived)
-            || state.full_viewing_key.as_ref() != Some(&FullViewingKey::from_keys(&derived))
+            || state.full_viewing_key.as_ref() != Some(&FullViewingKey::stored_from_keys(&derived))
             || state.outgoing.as_ref() != Some(&OutgoingViewingKey::from_keys(&derived))
         {
             return Err(WalletError::InvalidState(
@@ -5074,14 +5076,14 @@ mod tests {
             policy_root: [3; 7],
             policy_nullifier_key: [4; 5],
             signer_tags: [[5; 7]; 6],
-            receive_address: crate::address::ShieldedAddress::default(),
+            receive_address: store.primary_address().unwrap(),
         };
         let old_plan = crate::poseidon2_v8_multisig::V8TreasuryPlanV14 {
             account_id: descriptor.account_id,
             source_commitment: [6; 7],
             source_position: 7,
             source_note_words: vec![8; 18],
-            recipient_address: crate::address::ShieldedAddress::default(),
+            recipient_address: store.primary_address().unwrap(),
             public_words: vec![9; 10],
             output_note_words: [vec![10; 18], vec![11; 18]],
             output_ciphertexts: [Some(vec![12; 13]), Some(vec![14; 15])],
@@ -5461,6 +5463,57 @@ mod tests {
     }
 
     #[test]
+    fn stored_note_metadata_and_issuance_survive_encrypted_reopen() {
+        let temp = tempdir().unwrap();
+        let root = RootSecret::from_bytes([71; 32]);
+        let keys = root.derive();
+        let ivk = IncomingViewingKey::from_keys(&keys);
+        let address = keys.address(2).unwrap().shielded_address();
+        let mut rng = StdRng::seed_from_u64(71);
+        let note = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
+        let ciphertext = NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
+        for watch in [true, false] {
+            let path = temp.path().join(if watch { "watch" } else { "full" });
+            let store = if watch {
+                WalletStore::import_viewing_key(&path, "fixture", ivk.clone()).unwrap()
+            } else {
+                WalletStore::create_from_root(&path, "fixture", root.clone()).unwrap()
+            };
+            let mut recovered = ivk.decrypt_note(&ciphertext).unwrap();
+            // Positional record as stored before the address change. No text codec.
+            recovered.address.version = 3;
+            recovered.address.crypto_suite = 3;
+            if !watch {
+                recovered.address.pk_auth = keys.spend.auth_key();
+                recovered.note_data.pk_auth = keys.spend.auth_key();
+                store.private_spend_address(2).unwrap();
+            }
+            let data = bincode::serialize(&recovered).unwrap();
+            let commitment = felts_to_bytes48(&recovered.note_data.commitment());
+            store.append_commitments(&[(0, commitment)]).unwrap();
+            store.register_ciphertext_index(0).unwrap();
+            store.record_recovered_note(recovered, 0, 0).unwrap();
+            drop(store);
+            let before = std::fs::read(&path).unwrap();
+            let reopened = WalletStore::open_read_only(&path, "fixture").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(reopened.incoming_key().unwrap(), ivk);
+            let tracked = reopened.tracked_notes().unwrap();
+            assert_eq!(tracked.len(), 1);
+            assert_eq!(bincode::serialize(&tracked[0].note).unwrap(), data);
+            assert!(tracked[0].note.address.current_address().is_none());
+            if watch {
+                assert!(matches!(reopened.primary_address(), Err(WalletError::WatchOnly)));
+            } else {
+                assert_eq!(reopened.signing_seed().unwrap(), [71; 32]);
+                let full = reopened.full_viewing_key().unwrap().unwrap();
+                assert_eq!(full.decrypt_note(&ciphertext).unwrap().note_data.pk_auth, address.pk_auth);
+                assert_eq!(reopened.primary_address().unwrap(), keys.address(0).unwrap().shielded_address());
+            }
+        }
+    }
+
+    #[test]
     fn wallet_state_v9_without_note_sources_migrates() {
         let temp = tempdir().unwrap();
         let path = temp.path().join("wallet.dat");
@@ -5625,8 +5678,7 @@ mod tests {
         seed: u64,
     ) -> (NoteCiphertext, RecoveredNote, [u8; 48]) {
         let mut rng = StdRng::seed_from_u64(seed);
-        let mut address = store.primary_address().unwrap();
-        address.pk_auth = pk_auth;
+        let address = store.primary_address().unwrap();
         let note = NotePlaintext::random(0, 0, MemoPlaintext::default(), &mut rng);
         let ciphertext = NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
         let note_data = note.to_note_data(address.pk_recipient, pk_auth);
@@ -5637,7 +5689,7 @@ mod tests {
                 diversifier_index: address.diversifier_index,
                 note,
                 note_data,
-                address,
+                address: crate::address::RecoveredRecipient::without_authority(address),
             },
             commitment,
         )
@@ -5851,7 +5903,9 @@ mod tests {
             .unwrap()
             .decrypt_note(&ciphertext)
             .unwrap();
-        let commitment = felts_to_bytes48(&recovered.note_data.commitment());
+        let output = note.to_note_data(address.pk_recipient, address.pk_auth);
+        let commitment = felts_to_bytes48(&output.commitment());
+        assert_eq!(commitment, felts_to_bytes48(&recovered.note_data.commitment()));
         store.append_commitments(&[(0, commitment)]).unwrap();
 
         assert_eq!(
@@ -6055,7 +6109,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(9);
         let note = NotePlaintext::random(10, 0, crate::notes::MemoPlaintext::default(), &mut rng);
         let ciphertext = crate::notes::NoteCiphertext::encrypt(&address, &note, &mut rng).unwrap();
@@ -6079,7 +6133,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(42);
 
         let note1 = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
@@ -6128,7 +6182,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(17);
 
         let note = NotePlaintext::random(25, 0, MemoPlaintext::default(), &mut rng);
@@ -6183,7 +6237,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(73);
 
         let note = NotePlaintext::random(
@@ -6380,7 +6434,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(77);
 
         let note_a = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
@@ -6409,7 +6463,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(123);
 
         let note = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
@@ -6435,7 +6489,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(124);
 
         let note_a = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
@@ -6469,7 +6523,7 @@ mod tests {
         let path = dir.path().join("wallet.dat");
         let store = WalletStore::create_full(&path, "passphrase").unwrap();
         let ivk = store.incoming_key().unwrap();
-        let address = ivk.shielded_address(0).unwrap();
+        let address = store.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(91);
 
         let note = NotePlaintext::random(10, 0, MemoPlaintext::default(), &mut rng);
@@ -7303,3 +7357,7 @@ mod recovery_schema20_tests {
         assert!(recovered.recovery.notes_are_empty_for_schema_test());
     }
 }
+
+#[cfg(test)]
+#[path = "v012_public_migration.rs"]
+mod v012_public_migration;

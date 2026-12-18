@@ -413,7 +413,7 @@ mod enabled {
         Ok(())
     }
     fn address(s: &str) -> WalletdResult<(ShieldedAddress, [u64; 4], D)> {
-        let a = ShieldedAddress::decode(s).map_err(op)?;
+        let a = ShieldedAddress::decode(s).map_err(|_| err("full V8 address required"))?;
         if a.version != wallet::address::POSEIDON2_V8_ADDRESS_VERSION {
             return Err(err("full V8 address required"));
         }
@@ -1184,6 +1184,11 @@ mod enabled {
                 let r: Prepare = parse(p.clone())?;
                 confirm(r.confirm)?;
                 validate_archive_choice(&r)?;
+                // Validate every supplied destination before RPC or issuing change.
+                address(&r.recipient)?;
+                for target in r.change_recipient.iter().chain(&r.delegate_credential_recipient) {
+                    address(target)?;
+                }
                 r.online.clone()
             }
             "recovery.submit" => {

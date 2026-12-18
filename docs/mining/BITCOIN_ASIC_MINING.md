@@ -13,8 +13,10 @@ Use a release and genesis approved for the chosen network before joining it.
 Start the native node with its mining authoring mode and unsafe loopback RPC enabled.
 For ASIC-only mining, disable the CPU miner but explicitly permit authoring with
 `HEGEMON_MINE=0 HEGEMON_BOOTSTRAP_AUTHORING=1`. Set `HEGEMON_MINER_ADDRESS` to
-the intended Hegemon reward address; leaving it unset forfeits the reward and
-is appropriate only for the disposable PoW smoke test below.
+the intended public reward address. For v0.12 use only a canonical v5 address
+from the full wallet (V8, suite 7, 2,672 characters). Watch-only issuance is
+unavailable. Keep the wallet off the adapter host. Omit the reward address
+only for the disposable PoW smoke test below.
 For the shared testnet, use the verified seed list consistently on all miners:
 
     HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"

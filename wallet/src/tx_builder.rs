@@ -1511,8 +1511,7 @@ fn build_accumulator_output(
     }
     let auth_key = smallwood_accumulator_auth_key_bytes(opening)
         .map_err(|err| WalletError::InvalidState(Box::leak(err.to_string().into_boxed_str())))?;
-    let mut address = store.primary_address()?;
-    address.pk_auth = auth_key;
+    let address = store.primary_address()?;
     let note = NotePlaintext::random(0, NATIVE_ASSET_ID, MemoPlaintext::default(), rng);
     let ciphertext = NoteCiphertext::encrypt(&address, &note, rng)?;
     let note_data = note.to_note_data(address.pk_recipient, auth_key);
@@ -1521,7 +1520,7 @@ fn build_accumulator_output(
         diversifier_index: address.diversifier_index,
         note,
         note_data: note_data.clone(),
-        address,
+        address: crate::address::RecoveredRecipient::without_authority(address),
     };
     Ok((
         OutputNoteWitness { note: note_data },
@@ -1543,8 +1542,7 @@ fn build_value_lock_output(
             "multisig value-lock note must carry value",
         ));
     }
-    let mut address = store.primary_address()?;
-    address.pk_auth = auth_key;
+    let address = store.primary_address()?;
     let note = NotePlaintext::random(value, asset_id, MemoPlaintext::default(), rng);
     let ciphertext = NoteCiphertext::encrypt(&address, &note, rng)?;
     let note_data = note.to_note_data(address.pk_recipient, auth_key);
@@ -1553,7 +1551,7 @@ fn build_value_lock_output(
         diversifier_index: address.diversifier_index,
         note,
         note_data: note_data.clone(),
-        address,
+        address: crate::address::RecoveredRecipient::without_authority(address),
     };
     Ok((
         OutputNoteWitness { note: note_data },
@@ -2146,7 +2144,7 @@ mod tests {
         let recipient_store = WalletStore::create_full(&recipient_path, "passphrase").unwrap();
 
         let sender_fvk = sender.full_viewing_key().unwrap().unwrap();
-        let sender_addr = sender_fvk.incoming().shielded_address(0).unwrap();
+        let sender_addr = sender.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(seed);
 
         for (position, value) in [(0u64, 150_000_000u64), (1u64, 160_000_000u64)] {
@@ -2189,7 +2187,7 @@ mod tests {
             return [0u8; 48];
         }
         let fvk = store.full_viewing_key().unwrap().unwrap();
-        let address = fvk.incoming().shielded_address(position as u32).unwrap();
+        let address = store.private_spend_address(position as u32).unwrap();
         let note = NotePlaintext::random(value, asset_id, MemoPlaintext::default(), rng);
         let ciphertext = NoteCiphertext::encrypt(&address, &note, rng).unwrap();
         let recovered = fvk.decrypt_note(&ciphertext).unwrap();
@@ -2600,7 +2598,7 @@ mod tests {
         let recipient_store = WalletStore::create_full(&recipient_path, "passphrase").unwrap();
 
         let sender_fvk = sender.full_viewing_key().unwrap().unwrap();
-        let sender_addr = sender_fvk.incoming().shielded_address(0).unwrap();
+        let sender_addr = sender.primary_address().unwrap();
         let mut rng = StdRng::seed_from_u64(123);
 
         for (position, value) in [(0u64, 150_000_000u64), (1u64, 160_000_000u64)] {

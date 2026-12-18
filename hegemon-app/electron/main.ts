@@ -1,9 +1,23 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session } from 'electron';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireAddress } from '../src/lib/address';
+import {
+  preserveHiddenContacts,
+  requireClipboardText,
+  requireContacts,
+  requireCurrentFields,
+  requireDisclosure,
+  requireRecipients,
+  requireSpendingWallet,
+  visibleContact,
+  visibleDisclosureRecords,
+  visibleSendResult,
+  visibleWalletStatus
+} from '../src/lib/addressGuards';
 import { NodeManager } from './nodeManager';
 import { WalletdClient } from './walletdClient';
 import { normalizeLoopbackWalletOneShotRpcEndpoint } from './rpcEndpoint';
@@ -13,13 +27,9 @@ import type {
   NodeSummaryRequest,
   Contact,
   DialogOpenOptions,
-  WalletDisclosureRecord,
-  WalletDisclosureCreateResult,
-  WalletDisclosureVerifyResult,
   WalletSendPlanRequest,
   WalletSendPlanResult,
   WalletSendRequest,
-  WalletSendResult,
   WalletStatus,
   WalletSyncResult,
   WalletUnlockSession
@@ -46,7 +56,7 @@ const walletUnlockTtlMs = (() => {
   }
   return parsed;
 })();
-type WalletUnlockState = {
+type WalletUnlockState = Pick<WalletStatus, 'walletMode' | 'primaryAddress'> & {
   token: string;
   storePath: string;
   expiresAt: number;
@@ -148,47 +158,47 @@ const loadAppIcon = () => {
   return null;
 };
 
-const loadContacts = async (): Promise<Contact[] | null> => {
-  const filePath = resolveContactsPath();
+let loadedContactDigest: string | null | undefined;
+const contactDigest = (raw: string | null) =>
+  raw === null ? null : createHash('sha256').update(raw).digest('hex');
+
+const readContacts = async (): Promise<string | null> => {
   try {
-    const raw = await readFile(filePath, 'utf-8');
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-      const stamped = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupPath = join(app.getPath('userData'), `${contactsFileName}.corrupt-${stamped}`);
-      try {
-        await rename(filePath, backupPath);
-      } catch (renameError) {
-        console.warn('Failed to backup corrupt contacts file.', renameError);
-      }
-      console.warn(`Contacts file was corrupt. Backed up to ${backupPath}.`, error);
-      return [];
-    }
+    return await readFile(resolveContactsPath(), 'utf-8');
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error) {
-      const err = error as NodeJS.ErrnoException;
-      if (err.code === 'ENOENT') {
-        return null;
-      }
-    }
-    console.error('Failed to load contacts.', error);
-    return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('Cannot read existing contacts.');
   }
+};
+
+const parseContacts = (raw: string | null): Contact[] => {
+  if (raw === null) return [];
+  try {
+    const contacts = JSON.parse(raw);
+    if (Array.isArray(contacts)) return contacts;
+  } catch {
+    // Never move, replace or log an unreadable address book.
+  }
+  throw new Error('Cannot parse existing contacts. The original file is unchanged.');
 };
 
 const saveContacts = async (contacts: Contact[]) => {
   const filePath = resolveContactsPath();
-  const payload = JSON.stringify(contacts, null, 2);
+  requireContacts(contacts);
 
   const nextWrite = contactsWriteQueue.then(async () => {
+    // Retain legacy records on disk without exposing or accepting them over IPC.
+    const raw = await readContacts();
+    if (contactDigest(raw) !== loadedContactDigest) throw new Error('Contacts changed. Reload before saving.');
+    const existing = parseContacts(raw);
+    const payload = JSON.stringify(preserveHiddenContacts(existing, contacts), null, 2);
     await mkdir(dirname(filePath), { recursive: true, mode: privateDirectoryMode });
     await chmodPrivate(dirname(filePath), privateDirectoryMode);
     const tmpPath = `${filePath}.tmp-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     await writeFile(tmpPath, payload, { encoding: 'utf-8', mode: privateFileMode });
     await chmodPrivate(tmpPath, privateFileMode);
     await rename(tmpPath, filePath);
+    loadedContactDigest = contactDigest(payload);
     await chmodPrivate(filePath, privateFileMode);
   });
 
@@ -294,12 +304,15 @@ const resolveStorePathForSession = (storePath: string) => {
 const issueWalletUnlockSession = (storePath: string, status: WalletStatus): WalletUnlockSession => {
   const token = randomBytes(32).toString('hex');
   const expiresAt = Date.now() + walletUnlockTtlMs;
+  const visible = visibleWalletStatus(status);
   walletUnlockState = {
+    walletMode: visible.walletMode,
+    primaryAddress: visible.primaryAddress,
     token,
     storePath: resolveStorePathForSession(storePath),
     expiresAt
   };
-  return { status, unlockToken: token, expiresAt };
+  return { status: visible, unlockToken: token, expiresAt };
 };
 
 const requireWalletUnlock = (storePath: string, unlockToken: string) => {
@@ -319,6 +332,7 @@ const requireWalletUnlock = (storePath: string, unlockToken: string) => {
     throw new Error('Wallet unlock token expired. Re-open the wallet.');
   }
   state.expiresAt = Date.now() + walletUnlockTtlMs;
+  return state;
 };
 
 app.whenReady().then(() => {
@@ -390,9 +404,7 @@ ipcMain.handle('node:setMining', async (_event, request: NodeMiningRequest) => {
 ipcMain.handle('node:logs', async () => nodeManager.getLogs());
 
 ipcMain.handle('clipboard:writeText', async (_event, text: string) => {
-  if (typeof text !== 'string' || text.length === 0) {
-    throw new Error('Clipboard text is required.');
-  }
+  requireClipboardText(text);
   clipboard.writeText(text);
 });
 
@@ -413,8 +425,11 @@ ipcMain.handle('wallet:status', async (_event, storePath: string, unlockToken: s
   if (noSync) {
     // `status.get` is local; flag retained for renderer compatibility.
   }
-  requireWalletUnlock(storePath, unlockToken);
-  return walletdClient.status() as Promise<WalletStatus>;
+  const state = requireWalletUnlock(storePath, unlockToken);
+  const visible = visibleWalletStatus(await walletdClient.status());
+  state.primaryAddress = visible.primaryAddress;
+  state.walletMode = visible.walletMode;
+  return visible;
 });
 
 ipcMain.handle('wallet:sync', async (
@@ -432,13 +447,14 @@ ipcMain.handle('wallet:sync', async (
 });
 
 ipcMain.handle('wallet:send', async (_event, request: WalletSendRequest) => {
-  requireWalletUnlock(request.storePath, request.unlockToken);
+  requireSpendingWallet(requireWalletUnlock(request.storePath, request.unlockToken));
+  requireRecipients(request.recipients);
   const admittedRequest = {
     ...request,
     wsUrl: normalizeLoopbackWalletOneShotRpcEndpoint(request.wsUrl)
   };
   try {
-    return (await walletdClient.send(admittedRequest)) as WalletSendResult;
+    return visibleSendResult(await walletdClient.send(admittedRequest));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const normalized = message.toLowerCase();
@@ -453,12 +469,13 @@ ipcMain.handle('wallet:send', async (_event, request: WalletSendRequest) => {
     // Recover from stale anchor state (e.g. after fork recovery/reorg) by forcing a
     // wallet rescan against the current chain and retrying submission once.
     await walletdClient.sync(admittedRequest.wsUrl, true);
-    return (await walletdClient.send(admittedRequest)) as WalletSendResult;
+    return visibleSendResult(await walletdClient.send(admittedRequest));
   }
 });
 
 ipcMain.handle('wallet:sendPlan', async (_event, request: WalletSendPlanRequest) => {
-  requireWalletUnlock(request.storePath, request.unlockToken);
+  requireSpendingWallet(requireWalletUnlock(request.storePath, request.unlockToken));
+  requireRecipients(request.recipients);
   return walletdClient.sendPlan(request) as Promise<WalletSendPlanResult>;
 });
 
@@ -478,11 +495,13 @@ ipcMain.handle(
     output: number
   ) => {
     requireWalletUnlock(storePath, unlockToken);
-    return walletdClient.disclosureCreate(
+    const result = await walletdClient.disclosureCreate(
       normalizeLoopbackWalletOneShotRpcEndpoint(wsUrl),
       txId,
       output
-    ) as Promise<WalletDisclosureCreateResult>;
+    );
+    requireDisclosure(result);
+    return result;
   }
 );
 
@@ -496,20 +515,30 @@ ipcMain.handle(
     packageJson: object
   ) => {
     requireWalletUnlock(storePath, unlockToken);
-    return walletdClient.disclosureVerify(
+    requireDisclosure(packageJson);
+    const result = await walletdClient.disclosureVerify(
       normalizeLoopbackWalletOneShotRpcEndpoint(wsUrl),
       packageJson
-    ) as Promise<WalletDisclosureVerifyResult>;
+    );
+    requireAddress(result.recipient_address, 'Disclosure recipient');
+    requireCurrentFields(result);
+    return result;
   }
 );
 
 ipcMain.handle('wallet:disclosureList', async (_event, storePath: string, unlockToken: string) => {
   requireWalletUnlock(storePath, unlockToken);
-  return walletdClient.disclosureList() as Promise<WalletDisclosureRecord[]>;
+  return visibleDisclosureRecords(await walletdClient.disclosureList());
 });
 
 ipcMain.handle('contacts:list', async () => {
-  return loadContacts();
+  await contactsWriteQueue;
+  loadedContactDigest = undefined;
+  const raw = await readContacts();
+  const visible = parseContacts(raw).filter(visibleContact);
+  requireContacts(visible);
+  loadedContactDigest = contactDigest(raw);
+  return raw === null ? null : visible;
 });
 
 ipcMain.handle('contacts:save', async (_event, contacts: Contact[]) => {

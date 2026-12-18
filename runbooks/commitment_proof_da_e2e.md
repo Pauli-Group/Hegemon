@@ -35,12 +35,14 @@ printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "testwallet2" \
   | ./target/release/walletd --store /tmp/hegemon-wallet-b --mode create
 ```
 
-Fetch the miner’s shielded address:
+This development procedure uses disposable full wallets. For v0.12 accept only canonical v5 addresses. The walletd filters below reject watch-only and missing output. The product decoder must still validate both addresses. Stop on any error.
+
+Fetch the miner’s shielded address.
 
 ```bash
 HEGEMON_MINER_ADDRESS=$(printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "testwallet1" \
   | ./target/release/walletd --store /tmp/hegemon-wallet-a --mode open \
-  | jq -r '.result.primaryAddress')
+  | jq -er 'select(.ok == true and .result.walletMode == "full") | .result.primaryAddress | strings | select(length == 2672 and startswith("shca1"))') || exit 1
 ```
 
 ## 3. Start the dev node with commitment proofs enabled
@@ -78,7 +80,7 @@ Get the recipient address:
 ```bash
 RECIPIENT=$(printf '%s\n{"id":1,"method":"status.get","params":{}}\n' "testwallet2" \
   | ./target/release/walletd --store /tmp/hegemon-wallet-b --mode open \
-  | jq -r '.result.primaryAddress')
+  | jq -er 'select(.ok == true and .result.walletMode == "full") | .result.primaryAddress | strings | select(length == 2672 and startswith("shca1"))') || exit 1
 ```
 
 Create a recipients JSON (1 HGM = 100000000 units):

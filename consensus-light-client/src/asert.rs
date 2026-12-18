@@ -37,8 +37,47 @@ pub fn asert_next_bits(
     target_spacing_ms: u64,
     half_life_ms: u64,
 ) -> Result<u32, LightClientError> {
+    if anchor.height == 0 {
+        return Err(LightClientError::InvalidAsertAnchor);
+    }
     asert_next_bits_with_limit(
         anchor,
+        parent_height,
+        parent_timestamp_ms,
+        target_spacing_ms,
+        half_life_ms,
+        BITCOIN80_POW_LIMIT_BITS,
+    )
+}
+
+/// Use an authenticated block-zero target and timestamp for a fresh network.
+/// A virtual reference time one interval before genesis leaves block one's
+/// difficulty equal to the manifest target. No old chain history is involved.
+/// Later targets still depend on the already validated parent, never the
+/// timestamp of the child being verified.
+pub fn asert_next_bits_from_genesis(
+    genesis_timestamp_ms: u64,
+    genesis_pow_bits: u32,
+    parent_height: u64,
+    parent_timestamp_ms: u64,
+    target_spacing_ms: u64,
+    half_life_ms: u64,
+) -> Result<u32, LightClientError> {
+    if parent_timestamp_ms < genesis_timestamp_ms
+        || (parent_height == 0 && parent_timestamp_ms != genesis_timestamp_ms)
+        || (parent_height != 0 && parent_timestamp_ms == genesis_timestamp_ms)
+    {
+        return Err(LightClientError::InvalidAsertAnchor);
+    }
+    let reference = genesis_timestamp_ms
+        .checked_sub(target_spacing_ms)
+        .ok_or(LightClientError::InvalidAsertAnchor)?;
+    asert_next_bits_with_limit(
+        AsertAnchor {
+            height: 0,
+            parent_timestamp_ms: reference,
+            pow_bits: genesis_pow_bits,
+        },
         parent_height,
         parent_timestamp_ms,
         target_spacing_ms,
@@ -58,7 +97,7 @@ fn asert_next_bits_with_limit(
     if target_spacing_ms == 0 || half_life_ms == 0 {
         return Err(LightClientError::InvalidAsertParameters);
     }
-    if anchor.height == 0 || parent_height < anchor.height || parent_height == u64::MAX {
+    if parent_height < anchor.height || parent_height == u64::MAX {
         return Err(LightClientError::InvalidAsertAnchor);
     }
     let reference_target = bitcoin80_validate_compact(anchor.pow_bits)?;
@@ -138,6 +177,44 @@ fn scale_target(reference: Hash32, factor: u32, shift: i128, limit: Hash32) -> H
 mod tests {
     use super::*;
     use num_bigint::BigUint;
+
+    #[test]
+    fn fresh_genesis_asert_preserves_first_target_and_commits_to_parent_time() {
+        let genesis = 1_800_000_000_000;
+        let bits = 0x1e10_8ef7;
+        let spacing = 60_000;
+        let half_life = 3_600_000;
+        let next = |height, time| {
+            asert_next_bits_from_genesis(genesis, bits, height, time, spacing, half_life)
+        };
+        assert_eq!(next(0, genesis), Ok(bits));
+        assert_eq!(next(1, genesis + spacing), Ok(bits));
+        assert_eq!(next(60, genesis + 60 * spacing), Ok(bits));
+        assert_ne!(next(1, genesis + spacing + half_life), Ok(bits));
+        assert_eq!(
+            next(0, genesis + 1),
+            Err(LightClientError::InvalidAsertAnchor)
+        );
+        assert_eq!(next(1, genesis), Err(LightClientError::InvalidAsertAnchor));
+        assert_eq!(
+            asert_next_bits_from_genesis(spacing - 1, bits, 0, spacing - 1, spacing, half_life),
+            Err(LightClientError::InvalidAsertAnchor)
+        );
+        assert_eq!(
+            asert_next_bits(
+                AsertAnchor {
+                    height: 0,
+                    parent_timestamp_ms: genesis - spacing,
+                    pow_bits: bits
+                },
+                0,
+                genesis,
+                spacing,
+                half_life
+            ),
+            Err(LightClientError::InvalidAsertAnchor)
+        );
+    }
 
     const SPACING: u64 = 60_000;
     const HALF_LIFE: u64 = 3_600_000;

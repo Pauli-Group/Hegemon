@@ -4,7 +4,7 @@ The native binary selects a new network with `--network pre-mainnet --network-ma
 
 ## Freeze the public network manifest
 
-For the actual pre-mainnet, use the operator-approved single-key treasury address after an encrypted backup and successful restore/address rehearsal. Keep the wallet and passphrase outside Git, retain the backup checksum independently, and store a copy on separate encrypted storage. Do not generate a replacement key during manifest preparation. Disposable rehearsals may use their separately generated test recipients. Use the canonical V8 address, including the full authorization policy and encryption public key, in a manifest with these fields in this schema:
+For the actual pre-mainnet, use the operator-approved single-key treasury address after an encrypted backup and successful restore/address rehearsal. Keep the wallet and passphrase outside Git, retain the backup checksum independently, and store a copy on separate encrypted storage. Do not generate a replacement key during manifest preparation. Disposable rehearsals may use their separately generated test recipients. Use the canonical v5 address (V8, suite 7, 2,672 Bech32m characters) from the full wallet, including the full authorization policy and encryption public key, in a manifest with these fields in this schema:
 
     {
       "schema": "hegemon.native.network-manifest.v1",
@@ -13,12 +13,14 @@ For the actual pre-mainnet, use the operator-approved single-key treasury addres
       "pow_bits": <qualified positive canonical Bitcoin compact target as an integer>,
       "rules_hash": "<lowercase 64-hex compiled active rules hash>",
       "launch_reference_rules_hash": "<lowercase 64-hex compiled launch reference rules hash>",
-      "funding_address": "<canonical public V8 treasury address>",
+      "funding_address": "<canonical public v5 treasury address with full V8 authorization>",
       "funding_subsidy_numerator": 1,
       "funding_subsidy_denominator": 5
     }
 
 This is a schema illustration, not an executable manifest. A generated manifest must contain actual values. Finalize the combined reward, HTLC and proof consensus rules before freezing both rules fields. `rules_hash` retains the compiled header rules value. Mandatory `launch_reference_rules_hash` separately commits the base rules, the 12-parent RP06/Claim/Refund window, age-zero HTLC Lock, block-end roots, static stable roots, actual-inclusion source checks and fork-bound receipts. The node rejects unknown fields, either missing or mismatched compiled rules field, invalid target encoding, a non-V8 recipient, missing funding or a fraction other than 1/5. Formatting and JSON field input order have no effect because the decoder reserializes the typed object in a fixed field order before hashing. The identifier is BLAKE3 over the bytes `hegemon.native.network-id.v1`, a zero byte, and that compact typed JSON.
+
+Watch-only wallets cannot issue a funding or mining address. A separate test recipient never establishes control of the pinned treasury.
 
 The funding policy's public keys and threshold do not include the resulting network identifier. The manifest already contains that policy's address. Operation intent and proof public context bind the full identifier separately, avoiding a circular address calculation. Private signing keys and wallet secrets must never enter the public manifest.
 
@@ -32,7 +34,7 @@ At deliberate first-author bootstrap, with a disposable mining payout address:
 
     HEGEMON_MINE=1 \
     HEGEMON_MINE_THREADS=2 \
-    HEGEMON_MINER_ADDRESS='<public qualified V8 mining address>' \
+    HEGEMON_MINER_ADDRESS='<qualified public v5 mining address with full V8 authorization>' \
     HEGEMON_BOOTSTRAP_AUTHORING=1 \
     /opt/hegemon/pre-mainnet/bin/hegemon-node \
       --network pre-mainnet \

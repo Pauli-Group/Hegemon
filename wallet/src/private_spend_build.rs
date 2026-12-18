@@ -289,7 +289,7 @@ pub struct OutputRequest {
     pub value: u64,
 }
 fn recipient(a: &ShieldedAddress) -> Result<([u64; 4], relation::Digest), WalletError> {
-    ShieldedAddress::from_bytes(&a.to_bytes())?;
+    ShieldedAddress::from_bytes(&a.to_bytes()?)?;
     if a.version != crate::address::POSEIDON2_V8_ADDRESS_VERSION || a.crypto_suite != 7 {
         return Err(invalid(
             "private spend requires full native recipient authority",

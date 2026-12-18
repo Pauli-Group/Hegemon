@@ -251,7 +251,7 @@ These intended guarantees are tracked in code and formal artifacts rather than i
 HGN deliberately removes every discrete-log or factoring dependency that Shor’s algorithm could exploit. The `crypto/` crate standardizes on lattice- and hash-based primitives—ML-DSA for authenticated envelopes, SLH-DSA for long-lived trust roots, and ML-KEM for note encryption—so the intended transaction path has no RSA, elliptic-curve, or pairing target. V8 uses Poseidon2 only as an algebraic hash inside the transaction relation and SHA-512 for the SmallWood transcript. Neither is a Shor target, but that fact alone does not establish transaction-proof security. The compiled relation refinement, whole-proof zero-knowledge simulator, proof-system composition, finite quantum-random-oracle bound, lifetime query accounting, and implementation refinement remain release requirements.
 
 #### Privacy architecture and upgrade continuity
-The privacy layer is engineered as a single, MASP-style shielded pool from genesis with no transparent escape hatches: commitments, nullifiers, balance conservation, and diversified address derivation all stay inside transparent STARK proofs built on hash- and lattice-only primitives (ML-DSA/SLH-DSA signatures, ML-KEM note encryption, and hash-based commitments). Selective disclosure relies on incoming/outgoing/full viewing keys rather than transparent outputs, preserving address privacy while enabling audits. The protocol removes discrete-log assumptions and trusted setups entirely, accepting larger proof payloads to gain post-quantum resilience. Versioned circuits and commitment proofs keep the shielded pool intact during upgrades so the privacy set stays unified as the protocol evolves.
+The privacy layer is engineered as a single, MASP-style shielded pool from genesis with no transparent escape hatches: commitments, nullifiers and balance conservation are checked by transparent STARK proofs built on hash- and lattice-only primitives (ML-DSA/SLH-DSA signatures, ML-KEM note encryption, and hash-based commitments). Selective disclosure relies on incoming/outgoing/full viewing keys rather than transparent outputs, preserving address privacy while enabling audits. The protocol removes discrete-log assumptions and trusted setups entirely, accepting larger proof payloads to gain post-quantum resilience. Versioned circuits and commitment proofs keep the shielded pool intact during upgrades so the privacy set stays unified as the protocol evolves.
 
 **Quantitative privacy assessment (in bits):**
 
@@ -508,7 +508,9 @@ Key options:
 Environment variables:
 - `HEGEMON_MINE=1` - Enable mining
 - `HEGEMON_MINE_THREADS=N` - Mining thread count
-- `HEGEMON_MINER_ADDRESS=<shielded_addr>` - Shielded address for coinbase rewards
+- `HEGEMON_MINER_ADDRESS=<public_v5_address>` - Fixed public coinbase destination. Use the full wallet’s canonical v5 address (V8 authorization, suite 7). For payout rotation, unset the fixed address and select a supported `HEGEMON_SOLO_PAYOUT_SCHEDULE`.
+
+For v0.12 payments and mining, copy the complete lowercase `shca1` Bech32m string (2,672 characters). Validate it with the wallet decoder and confirm the intended recipient. A watch-only wallet cannot issue a destination. On the full-wallet host, use `private-spend --wallet PATH bootstrap-address --index 0` to retrieve the primary address offline. Register additional indices in the encrypted wallet before sharing them and back up the updated store. See [receiving and mining](wallet/README.md#receiving-and-mining).
 
 ### Isolated local development pairing
 

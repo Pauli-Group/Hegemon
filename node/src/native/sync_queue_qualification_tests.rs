@@ -249,6 +249,7 @@ async fn finish_queued_response(
         &fixture.handle,
         &fixture.handle.sender(),
         bodies,
+        queue,
         completion,
     )
     .await;
@@ -394,6 +395,7 @@ async fn live_blocked_queue_old_completion_preserves_new_target_and_continues() 
         &fixture.handle,
         &fixture.handle.sender(),
         &mut bodies,
+        &queue,
         completion,
     )
     .await;

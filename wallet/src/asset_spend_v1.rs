@@ -1155,6 +1155,7 @@ fn addressed_note<R: TryCryptoRng + ?Sized>(
     Ok(n)
 }
 fn address_authority(address: &crate::ShieldedAddress) -> Result<Digest, WalletError> {
+    address.validate()?;
     if address.version != crate::address::POSEIDON2_V8_ADDRESS_VERSION {
         return Err(invalid("asset address requires current full authority"));
     }
