@@ -22,7 +22,10 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "01c6a96378024bb081aad243c48c26582893805b198297555614e6999ffd6013"
+CONTRACT_SHA256 = "ba05544ff2b1b5a70fdd656c5e19ed17b77c25a46ac0a4cd5822d54e3ce4434e"
+FIXTURE = "release-evidence/v0.12-smzl-8773b738/manifest.json"
+LOCK = "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
+RELATION = "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411"
 VERSION = "0.12.0"
 # No caller-controlled file or success receipt can supply release authority.
 INDEPENDENT_APPROVAL_SHA256 = None
@@ -65,6 +68,48 @@ def contract():
     return data
 
 
+def verify_backend_fixture(data, pins):
+    """Authenticate the new proof set without extending historical authority."""
+    verifier = load_module("check_v0115_current_binary_proofs")
+    historical, _, _, _ = verifier.load_modules(ROOT)
+    path = ROOT / data["proof_fixture"]
+    require(path == ROOT / FIXTURE and digest(path) == data["controls"][FIXTURE],
+            "wrong backend fixture")
+    fixture, _ = historical.validate_fixture(path, ROOT)
+    prior = historical.strict_json(ROOT / "release-evidence/v0.11-current-proof-fixture/manifest.json")
+    require(fixture["source_inputs"][:40] == prior["source_inputs"][:40]
+            and fixture["source_inputs"][40]["path"] == prior["source_inputs"][40]["path"] == "Cargo.lock"
+            and fixture["relation_digest"] != prior["relation_digest"]
+            and [case["statement"] for case in fixture["cases"]]
+            == [case["statement"] for case in prior["cases"]],
+            "unexpected relation inputs or statement corpus")
+    require(all(row["proof"]["bytes"] == 171281 for row in fixture["cases"]),
+            "noncanonical SMZL frame size")
+    # Independently reconstruct the digest from the compiler's literal includes.
+    # The v0.11.5 checker still enforces its own lock and identity on its sources.
+    old = load_module("check_ntime_rolling_candidate")
+    source = old.safe_file(ROOT, "circuits/transaction/src/private_spend.rs").read_text()
+    types = old.safe_file(ROOT, "circuits/transaction/src/private_spend/types.rs").read_text()
+    require(f'pub const RELATION_ID: &str = "{old.RELATION_ID}";' in types
+            and fixture["relation_id"] == old.RELATION_ID, "relation ID differs")
+    pairs = re.findall(r'\(\s*"([^"]+)"\s*,\s*include_bytes!\("([^"]+)"\)\s*,?\s*\)', source)
+    require(len(pairs) == 41 and all(a == b for a, b in pairs), "exact 41 relation inputs required")
+    h = hashlib.sha512(b"Hegemon.PrivateSpend.SourceManifest.v1" + old.RELATION_ID.encode())
+    inputs = []
+    for label, name in pairs:
+        absolute = Path(os.path.abspath(ROOT / "circuits/transaction/src" / name))
+        relative = absolute.relative_to(ROOT).as_posix()
+        body = old.safe_file(ROOT, relative).read_bytes()
+        for value in (label.encode(), body):
+            h.update(len(value).to_bytes(8, "little") + value)
+        inputs.append(old.row(ROOT, relative))
+    require(inputs == fixture["source_inputs"]
+            and h.hexdigest() == fixture["relation_digest"] == pins["relation_digest"] == RELATION
+            and digest(ROOT / "Cargo.lock") == fixture["cargo_lock_sha256"] == LOCK,
+            "compiled SMZL source relation or lock differs")
+    return fixture
+
+
 def source():
     data = contract()
     inputs = (ROOT / INVENTORY).read_text().splitlines()
@@ -95,16 +140,7 @@ def source():
     product = (ROOT / "protocol/versioning/src/lib.rs").read_text()
     require(re.findall(r'^pub const RELEASE_VERSION: &str = "([^"]+)";$', product, re.M)
             == [VERSION], "wrong release label")
-    # Reuse the pinned historical SMZL proof grammar, never its network authority.
-    verifier = load_module("check_v0115_current_binary_proofs")
-    historical, _, _, _ = verifier.load_modules(ROOT)
-    fixture, _ = historical.validate_fixture(ROOT / data["proof_fixture"], ROOT)
-    require(fixture["relation_digest"] == pins["relation_digest"], "SMZL relation mismatch")
-    # Recompute the 41-input source relation, including the exact lockfile.
-    # Reuse only the digest routine. Historical review scopes are ineligible.
-    proof = load_module("check_ntime_rolling_candidate").proof_identity(ROOT)
-    require(len(proof["source_inputs"]) == 41 and proof["relation_digest"] == pins["relation_digest"],
-            "compiled SMZL source relation differs from pinned identity")
+    proof = verify_backend_fixture(data, pins)
     return dict(schema="hegemon.smzl-source.v1", source_head=head, source_index_tree=tree,
                 relation_inputs=proof["source_inputs"], cargo_lock_sha256=proof["cargo_lock_sha256"],
                 source_tree_sha256=source_digest, contract_sha256=CONTRACT_SHA256,
@@ -262,6 +298,7 @@ def qualify(directory, destination):
     # Exact retained public proof cases. Ownership checks and negative controls stay intact.
     command = [sys.executable, "-I", "-B", "scripts/check_v0115_current_binary_proofs.py",
                "--node-bin", str(ROOT / labels[0][2]), "--artifact-manifest", str(ROOT / BUILD_MANIFEST),
+               "--fixture-manifest", str(ROOT / FIXTURE),
                "--output", str(out / "backend")]
     with (out / "backend.log").open("xb") as log:
         subprocess.run(command, cwd=ROOT, env=package.build.build_env(), stdout=log,
@@ -269,6 +306,8 @@ def qualify(directory, destination):
     proof = json.loads((out / "backend/receipt.json").read_bytes())
     require(proof["node_sha256"] == node_sha and proof["target_triple"] == host
             and proof["artifact_manifest_sha256"] == record["artifact_manifest_sha256"]
+            and proof["fixture_manifest_sha256"] == contract()["controls"][FIXTURE]
+            and proof["cargo_lock_sha256"] == before["cargo_lock_sha256"]
             and proof["relation_digest"] == before["pins"]["relation_digest"]
             and proof["cases_verified"] == 5 and proof["production_authorized"] is False
             and proof["execution_harness"]["actual_owned_runs"] == 35

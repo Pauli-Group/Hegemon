@@ -549,6 +549,13 @@ and the [v0.11.3 release checklist](docs/releases/v0.11.3.md).
 ### Independent transaction proofs and proof sidecars (product block path)
 
 For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.0 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
+The experimental dependency build uses release-evidence/v0.12-smzl-8773b738.
+The generation receipt names the parent that ran the five disposable proof
+cases. Check the 41 source hashes and the locked relation again at the
+packaging commit. Each statement must match the historical test corpus. The
+source-bound harness verifies the fresh proofs and 30 negative cases using
+the actual node. This leaves historical carrier compatibility, chain
+admission and independent production approval open.
 Reject wrong profiles, altered identities and foreign stores in both
 directions. Use scoped tests and disposable state. Keep all listeners and
 seeds on numeric loopback, use private transport, and start with separate

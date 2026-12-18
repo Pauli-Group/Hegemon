@@ -24,6 +24,35 @@ class Controls(unittest.TestCase):
         self.assertIsNone(data["approval"])
         self.assertFalse(data["production_authorized"])
 
+    def test_current_relation_and_fixed_proof_set(self):
+        data = check.contract()
+        proof = check.verify_backend_fixture(data, data["identity"])
+        self.assertEqual(len(proof["cases"]), 5)
+        self.assertEqual(len(proof["source_inputs"]), 41)
+        for update in ({"proof_fixture": "release-evidence/v0.11-current-proof-fixture/manifest.json"},
+                       {"controls": {check.FIXTURE: "0" * 64}}):
+            with self.assertRaisesRegex(ValueError, "wrong backend fixture"):
+                check.verify_backend_fixture(dict(data, **update), data["identity"])
+        for key, value in (("LOCK", "0" * 64), ("RELATION", "0" * 128)):
+            with patch.object(check, key, value), self.assertRaisesRegex(ValueError, "or lock differs"):
+                check.verify_backend_fixture(data, data["identity"])
+        with self.assertRaisesRegex(ValueError, "or lock differs"):
+            check.verify_backend_fixture(data, dict(data["identity"], relation_digest="0" * 128))
+
+    def test_mutated_current_proof_fails(self):
+        import shutil
+        verifier = check.load_module("check_v0115_current_binary_proofs")
+        historical, _, _, _ = verifier.load_modules(check.ROOT)
+        with tempfile.TemporaryDirectory() as d:
+            directory = Path(d).resolve() / "fixture"
+            shutil.copytree((check.ROOT / check.FIXTURE).parent, directory)
+            path = directory / "ordinary.proof"
+            raw = bytearray(path.read_bytes())
+            raw[len(raw) // 2] ^= 1
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(historical.CheckError, "fixture bytes or hash changed"):
+                historical.validate_fixture(directory / "manifest.json", check.ROOT)
+
     def test_changed_contract(self):
         with tempfile.TemporaryDirectory() as d:
             target = Path(d) / check.CONTRACT
