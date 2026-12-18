@@ -8,7 +8,19 @@ import importlib.util
 import json
 import subprocess
 import tempfile
-import tomllib
+import sys
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    # Python 3.10 is used by the offline Linux builder. Require the same
+    # TOML decoding API and never fall back on a parse failure.
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError as exc:
+        if exc.name != "tomli":
+            raise
+        from pip._vendor import tomli as tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -39,8 +51,8 @@ class CurrentReleaseTests(unittest.TestCase):
             self.fail("no waiver requires a packaged graph exception")
 
         self.assertEqual(scope.check(ROOT, self.current_policy(), runner=forbidden), 0)
-        with (ROOT / "Cargo.lock").open("rb") as stream:
-            locked = {(p["name"], p["version"]) for p in tomllib.load(stream)["package"]}
+        document = tomllib.loads((ROOT / "Cargo.lock").read_bytes().decode("utf-8"))
+        locked = {(p["name"], p["version"]) for p in document["package"]}
         self.assertTrue(locked)
         for advisory, name, version, _ in scope.FINDINGS:
             with self.subTest(advisory=advisory):

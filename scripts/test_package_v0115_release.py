@@ -52,7 +52,11 @@ class PackagingTests(unittest.TestCase):
         # record is distinct and only the bundle's canonical path is aliased.
         historical_release = self.source / pack.CANONICAL_RELEASE_PATH
         historical_release.write_bytes((HERE.parent / pack.CANONICAL_RELEASE_PATH).read_bytes())
-        self.lock = (HERE.parent / 'Cargo.lock').read_bytes()
+        # These synthetic v0.11.5 assets must describe that exact release.
+        # The current checkout's lock is a separate negative control below.
+        self.lock = base.join.checked_bytes(
+            HERE.parent, 'scripts/tests/fixtures/expired-release-scope/Cargo.lock.txt')
+        self.assertEqual(hashlib.sha256(self.lock).hexdigest(), pack.LOCK_SHA256)
         (self.source / 'Cargo.lock').write_bytes(self.lock)
         self.build, self.tree, self.tree_sha = '1' * 40, '2' * 40, '3' * 64
         self.commit = '4' * 40
@@ -224,6 +228,17 @@ class PackagingTests(unittest.TestCase):
         forged['cargo_lock_sha256'] = 'f' * 64
         with self.assertRaisesRegex(ValueError, 'qualified Cargo.lock'):
             pack.validate_profile(forged, self.source)
+
+    def test_active_lock_cannot_replace_the_qualified_v0115_lock(self):
+        active = base.join.checked_bytes(HERE.parent, 'Cargo.lock')
+        digest = hashlib.sha256(active).hexdigest()
+        self.assertNotEqual(digest, pack.LOCK_SHA256)
+        with self.assertRaisesRegex(ValueError, 'qualified Cargo[.]lock'):
+            pack.validate_profile(dict(self.profile, cargo_lock_sha256=digest), self.source)
+        # The fixture's git show must also reject those bytes under the old pin.
+        self.lock = active
+        with self.assertRaisesRegex(ValueError, 'binary Cargo[.]lock digest'):
+            pack.verify_build_source(self.source, self.profile)
 
     def test_historical_metadata_is_preserved_and_versioned_metadata_is_bundled(self):
         path = self.source / pack.CANONICAL_RELEASE_PATH
