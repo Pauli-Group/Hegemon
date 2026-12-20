@@ -13,14 +13,14 @@ sys.path.insert(0, str(HERE))
 import check_maintenance_scope as scope
 
 require = scope.require
-TAG = "v0.12.1"
-TITLE = "Hegemon v0.12.1 — Wallet and peer discovery update"
+TAG = "v0.12.2"
+TITLE = "Hegemon v0.12.2 — Peer connectivity update"
 REPOS = ("Pauli-Group/Hegemon", "HegemonProtocol/Hegemon")
-CONTROLLER = "4304c3d8b3e0c52cd74f4b539ca2a6311aaf597c"
-RUN = 50578036217
-NOTES = HERE.parent / "docs/releases/V0.12.1.md"
-RECORD = HERE.parent / "config/maintenance/v0.12.1.json"
-SUMS = ("SHA256SUMS", "SHA256SUMS-v0.12.1")
+CONTROLLER = "4ec1dc908bcf04f6cfdf8d76f7528b1d23b130a6"
+RUN = 50591155743
+NOTES = HERE.parent / "docs/releases/V0.12.2.md"
+RECORD = HERE.parent / "config/maintenance/v0.12.2.json"
+SUMS = ("SHA256SUMS", "SHA256SUMS-v0.12.2")
 
 
 def api(repo, path, method="GET", data=None):
@@ -48,7 +48,12 @@ def checksum_bytes(files):
     return "".join(f"{files[name]}  {name}\n" for name in sorted(set(files) - set(SUMS))).encode()
 
 
+def require_run():
+    require(RUN > 0 and re.fullmatch("[0-9a-f]{40}", CONTROLLER), "unreviewed build or run")
+
+
 def validate(record):
+    require_run()
     require(record["tag"] == TAG and record["source"] == scope.HEAD
             and record["controller"] == CONTROLLER and record["run"] == RUN
             and record["notes"] == scope.sha(NOTES.read_bytes()), "unreviewed release record")
@@ -89,6 +94,7 @@ def check_tag(repo, published):
 
 
 def stage(work):
+    require_run()
     manifest = json.loads((work / "assembly.json").read_bytes())
     folder = (work / "assets").resolve(strict=True)
     require(manifest["driver"] == CONTROLLER and manifest["run_id"] == RUN

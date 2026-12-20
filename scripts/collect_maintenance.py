@@ -18,7 +18,7 @@ import check_maintenance_scope as scope
 
 BUILD_REPO = "Pauli-Group/Hegemon"
 WORKFLOW = ".github/workflows/release-maintenance.yml"
-CONTROLLER = "4304c3d8b3e0c52cd74f4b539ca2a6311aaf597c"
+CONTROLLER = "4ec1dc908bcf04f6cfdf8d76f7528b1d23b130a6"
 LABELS = set(assembly.companion.base.PLATFORMS)
 BRANCH = "codex/maintenance-release"
 require = scope.require
@@ -42,13 +42,16 @@ def verify_run(run, jobs, artifacts, run_id):
         require(job["run_id"] == run_id and job["head_sha"] == CONTROLLER
                 and job["conclusion"] == "success", "wrong build job")
         steps = {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
+        if job["name"] == "Build and test linux-x86_64":
+            require("Verify retirement of the pre-mainnet launcher and its historical fixture" in steps,
+                    "missing launcher retirement check")
         require({"Enforce the exact maintenance scope before running candidate code",
                  "Verify native identity and package locally for isolated tests",
                  "Test the packaged launcher, isolated genesis and retained SMZL proofs",
                  "Exercise the native network tests including seed fallback and authenticated referrals",
                  "Exercise the wallet regression suites with default features",
                  "Retain only tested release products and evidence"} <= steps, "missing checks")
-    expected = {"maintenance-v0121-" + label + "-1": label for label in LABELS}
+    expected = {"maintenance-v0122-" + label + "-1": label for label in LABELS}
     require(len(artifacts) == 4 and {a["name"] for a in artifacts} == set(expected),
             "wrong bundle inventory")
     for a in artifacts:

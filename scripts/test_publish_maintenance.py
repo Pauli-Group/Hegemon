@@ -15,6 +15,18 @@ import publish_maintenance as release
 
 class Publication(unittest.TestCase):
     def setUp(self):
+        self.assertEqual(release.TAG, "v0.12.2")
+        self.assertEqual(release.CONTROLLER, collect.CONTROLLER)
+        self.assertEqual(release.SUMS, ("SHA256SUMS", "SHA256SUMS-v0.12.2"))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        notes = Path(temp.name) / "V0.12.2.md"
+        notes.write_text("Synthetic maintenance notes")
+        for mock in (patch.object(release, "NOTES", notes), patch.object(release, "RUN", 123),
+                     patch.object(release, "CONTROLLER", "f" * 40),
+                     patch.object(collect, "CONTROLLER", "f" * 40)):
+            mock.start()
+            self.addCleanup(mock.stop)
         self.repo = release.REPOS[0]
         self.files = {name: release.scope.sha(name.encode()) for name in release.expected_names()}
         for name in release.SUMS:
@@ -62,7 +74,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.writes, ["releases/12"])
 
     def test_wrong_source_tag_notes_or_release(self):
-        for key, bad in (("target_commitish", "main"), ("tag_name", "v0.12.2"),
+        for key, bad in (("target_commitish", "main"), ("tag_name", "v0.12.1"),
                          ("body", "other"), ("prerelease", True), ("name", "other")):
             with self.subTest(key=key), patch.dict(self.draft, {key: bad}):
                 self.blocked()
@@ -86,7 +98,7 @@ class Publication(unittest.TestCase):
                 self.blocked()
 
     def test_record_requires_complete_evidence(self):
-        for key, bad in (("source", "b" * 40), ("tag", "v0.12.2"), ("run", 1), ("controller", "c" * 40),
+        for key, bad in (("source", "b" * 40), ("tag", "v0.12.1"), ("run", 1), ("controller", "c" * 40),
                          ("notes", ""), ("files", {}), ("drafts", {})):
             with self.subTest(key=key), patch.dict(self.record, {key: bad}):
                 self.blocked()
@@ -106,6 +118,36 @@ class Publication(unittest.TestCase):
         for value in (run, dict(run, conclusion="failure"), dict(run, head_sha="d" * 40)):
             with self.assertRaises(ValueError):
                 collect.verify_run(value, [], [], release.RUN)
+
+    def test_previous_bundles_and_unpinned_publication_rejected(self):
+        run = dict(id=release.RUN, head_sha=release.CONTROLLER, head_branch=collect.BRANCH,
+                   path=collect.WORKFLOW, event="push", run_attempt=1,
+                   repository=dict(full_name=self.repo), head_repository=dict(full_name=self.repo),
+                   status="completed", conclusion="success")
+        steps = [dict(name=name, conclusion="success") for name in (
+            "Enforce the exact maintenance scope before running candidate code",
+            "Verify native identity and package locally for isolated tests",
+            "Test the packaged launcher, isolated genesis and retained SMZL proofs",
+            "Exercise the native network tests including seed fallback and authenticated referrals",
+            "Exercise the wallet regression suites with default features",
+            "Retain only tested release products and evidence")]
+        jobs = [dict(name="Build and test " + label, run_id=release.RUN, head_sha=release.CONTROLLER,
+                     conclusion="success", steps=steps) for label in collect.LABELS]
+        artifacts = [dict(name=f"maintenance-v0122-{label}-1", id=i, expired=False,
+                          size_in_bytes=100, digest="sha256:" + "b" * 64, workflow_run=run)
+                     for i, label in enumerate(collect.LABELS, 1)]
+        with self.assertRaisesRegex(ValueError, "launcher retirement"):
+            collect.verify_run(run, jobs, artifacts, release.RUN)
+        linux = next(job for job in jobs if job["name"] == "Build and test linux-x86_64")
+        linux["steps"] = steps + [dict(
+            name="Verify retirement of the pre-mainnet launcher and its historical fixture",
+            conclusion="success")]
+        self.assertEqual(set(collect.verify_run(run, jobs, artifacts, release.RUN)), collect.LABELS)
+        artifacts[0]["name"] = artifacts[0]["name"].replace("v0122", "v0121")
+        with self.assertRaisesRegex(ValueError, "bundle inventory"):
+            collect.verify_run(run, jobs, artifacts, release.RUN)
+        with patch.object(release, "RUN", 0), patch.dict(self.record, run=0):
+            self.blocked()
 
     def test_reject_unexpected_archive_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
