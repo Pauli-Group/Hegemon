@@ -33,13 +33,13 @@ PINS = {
     RULES: "0205f7e54489d911dbea3620de94bc2b21a0b95dae2d96a4ee66605c9c403437",
     LIGHT: "bf89d3fb5992cc09b84c677690acab34da8ff9d2a52eccc6546ccdbd3191c264",
     PROFILE: "a3b6dd28180eeba9862676b81485c4c080f62fb4c52e36a92387134c594272aa",
-    VERSION: "246984ef07b52a6993c7c1026fcedba993738902746c706f4816770035633fea",
+    VERSION: "ee4efba5676d27e30b588ea80bad982602457b4a7f905a952cb9cb6cd3c57d71",
     REWARD: "425e976ee0fea68e502f790727f1f24ac7fa71c5b44b6ef90f26b0f268f45b52",
     "consensus-light-client/Cargo.toml": "599fb02394f56456d981f890badd8fa31a26aa2ddfecc8a6442a742eb187d340",
     "node/Cargo.toml": "181134a01280c47e709244d4de84b4ff8d08f40b7e1770e43584b595bf4e5cb4",
     "protocol/versioning/Cargo.toml": "085da30edbdf72a5627a1c5b88418419d8aac7d90a0ee7fe89a34404c351e6f5",
     DIR+"smzl.json": "e5981d97b0e1cbde0bdf399e68f36b0fc6ea7bcf94ba069ea95d13f5a445e788",
-    DIR+"smzl.pins.json": "0761df1b7ec0c59924431ddd35f5898f8d5461b75d0f6a75185435f8a0f904e8",
+    DIR+"smzl.pins.json": "0dcc5ac6e585844537ac85ef5497a4ea28bdbc42fc2f4e402c43057f6e26c558",
     DIR+"smzl-PROVISIONAL.json": "f64fdb4bc9a00989bbb49683508cabcf87e91a08ada3b82577acf63ea8587ab5",
     DIR+"smzl-PROVISIONAL.pins.json": "e3c55cccfc7f55d84739eb32d5b41ea7b7aa06d1de194e88a3b03c74d12a27f6",
     OLD: "50a1c137b7d8d7d03181b7b9e1d353d98cfd26e708e178c75dd7925dff271a8c",
@@ -176,7 +176,7 @@ def verify_source(root=ROOT):
     files = {name: read(root, name) for name in PINS}
     pre = historical(files)
     require(re.findall(r'^pub const RELEASE_VERSION: &str = "([^"]+)";$', files[VERSION].decode(),
-                       re.M) == ["0.12.0"], "product version differs")
+                       re.M) == ["0.12.1"], "product version differs")
     combined, ntime = launch_schedule(files[RULES].decode())
     for name, digest in PINS.items():
         require(sha(files[name]) == digest, "source pin differs " + name)
@@ -197,7 +197,7 @@ def verify_source(root=ROOT):
     require(len({legacy, pre["chain_id"], launch["chain_id"], cpu["chain_id"]}) == 4,
             "overlapping network identity")
     return dict(schema="hegemon.v012.ntime-source.v1", scope="source-preparation-only",
-                software_version="0.12.0", historical_pre_mainnet=pre, chain_id=launch["chain_id"],
+                software_version="0.12.1", historical_pre_mainnet=pre, chain_id=launch["chain_id"],
                 genesis_hash=launch["genesis_hash"], combined_activation_height=combined,
                 ntime_activation_height=ntime,
                 ntime_rules_hash=array(rules, "MAINNET_LAUNCH_RULES_HASH"),

@@ -405,7 +405,7 @@ fn private_spend_trusted_node_mirror_persists_policy_payload_and_rolls_back_atom
             &keys,
             [
                 payload(&keys, ordinary(&keys), 0, 51),
-                payload(&keys, ordinary(&keys), 7, 52),
+                payload(&keys, ordinary(&keys), 219_940_000, 52),
             ],
             [[71; 7], [72; 7]],
             161,
@@ -433,6 +433,9 @@ fn private_spend_trusted_node_mirror_persists_policy_payload_and_rolls_back_atom
         .unwrap();
     assert_eq!(delta.commitments, 2);
     assert_eq!(delta.ciphertexts, 2);
+    assert_eq!((delta.recovered, delta.spent), (2, 0));
+    let payout = store.private_spend_balance().unwrap().ordinary_available;
+    assert_eq!(payout.atoms, 219_940_000);
     let records = store.private_spend_notes().unwrap();
     assert_eq!(records.len(), 2);
     assert_eq!((records[0].position, records[1].position), (0, 1));
@@ -452,12 +455,21 @@ fn private_spend_trusted_node_mirror_persists_policy_payload_and_rolls_back_atom
             163,
         )],
     );
-    store
+    let delta = store
         .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&second, context())
         .unwrap();
+    assert_eq!((delta.recovered, delta.spent), (2, 1));
     assert!(store.private_spend_notes().unwrap()[0].spent);
     drop(store);
     let reopened = WalletStore::open(&path, "test").unwrap();
+    assert_eq!(
+        reopened
+            .private_spend_balance()
+            .unwrap()
+            .ordinary_available
+            .atoms,
+        payout.atoms
+    );
     let records = reopened.private_spend_notes().unwrap();
     assert_eq!(records.len(), 4);
     assert!(
@@ -490,6 +502,13 @@ fn private_spend_trusted_node_mirror_persists_policy_payload_and_rolls_back_atom
         bincode::serialize(&reopened.private_spend_notes().unwrap()).unwrap(),
         before
     );
+    // Reconciliation visits the same journal on every block. No prior
+    // recovery or previously spent input should be reported again.
+    let empty = block(before_tip, 153, vec![]);
+    let delta = reopened
+        .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&empty, context())
+        .unwrap();
+    assert_eq!(delta, Poseidon2V8SyncDelta::default());
     reopened
         .rollback_poseidon2_v8_to(first.height, first.hash)
         .unwrap();
@@ -498,6 +517,14 @@ fn private_spend_trusted_node_mirror_persists_policy_payload_and_rolls_back_atom
     assert!(!remaining[0].spent);
     reopened.rollback_poseidon2_v8_to(0, GENESIS).unwrap();
     assert!(reopened.private_spend_notes().unwrap().is_empty());
+    assert_eq!(
+        reopened
+            .private_spend_balance()
+            .unwrap()
+            .ordinary_available
+            .atoms,
+        0
+    );
 }
 
 #[test]
@@ -561,6 +588,7 @@ fn private_spend_mirror_pending_reward_does_not_shift_outputs_and_releases_after
         .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&first, context)
         .unwrap();
     assert_eq!(first_delta.commitments, 2);
+    assert_eq!(first_delta.recovered, 2);
     assert!(store.poseidon2_v8_owned_notes().unwrap().is_empty());
     assert_eq!(
         store
@@ -602,6 +630,7 @@ fn private_spend_mirror_pending_reward_does_not_shift_outputs_and_releases_after
         .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&released, context)
         .unwrap();
     assert_eq!(delta.commitments, 3);
+    assert_eq!((delta.recovered, delta.spent), (3, 0));
     assert_eq!(
         store
             .private_spend_notes()
@@ -631,9 +660,10 @@ fn private_spend_mirror_pending_reward_does_not_shift_outputs_and_releases_after
     // A competing release block has no private outputs: the restored pending
     // reward therefore occupies position 2, with the original reward identity.
     let replacement = block(before_release, 221, vec![]);
-    reopened
+    let delta = reopened
         .apply_poseidon2_v8_launch_canonical_block_for_retained_test(&replacement, context)
         .unwrap();
+    assert_eq!((delta.recovered, delta.spent), (1, 0));
     let replacement_rewards = reopened.poseidon2_v8_owned_notes().unwrap();
     assert_eq!(replacement_rewards.len(), 1);
     assert_eq!(replacement_rewards[0].position, 2);

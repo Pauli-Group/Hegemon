@@ -637,7 +637,7 @@ fn v012_ordinary_cli_and_legacy_are_disjoint() {
                 .unwrap(),
         )
     };
-    assert_eq!(protocol_versioning::RELEASE_VERSION, "0.12.0");
+    assert_eq!(protocol_versioning::RELEASE_VERSION, "0.12.1");
     let implicit = parse(&[]).unwrap();
     let legacy = parse(&["--network", "legacy"]).unwrap();
     let dev = parse(&["--network", "development"]).unwrap();

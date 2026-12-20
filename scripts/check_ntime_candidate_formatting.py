@@ -53,7 +53,7 @@ def verify_formatting_source(root):
                 and receipt.get('production_authorized') is False
                 and receipt.get('publishable') is False
                 and isinstance(receipt.get('pins'), dict)
-                and receipt['pins'].get('version') == '0.12.0'
+                and receipt['pins'].get('version') == '0.12.1'
                 and receipt['pins'].get('proof') == 'SMZL'
                 and receipt['pins'].get('mode') == 'release',
                 'expected the unapproved v0.12 SMZL source receipt')

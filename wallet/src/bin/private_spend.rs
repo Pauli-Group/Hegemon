@@ -2,6 +2,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use jsonrpsee_core::{client::ClientT, rpc_params};
+use protocol_versioning::launch_reference_policy::LAUNCH_REFERENCE_WINDOW;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -18,7 +19,7 @@ use wallet::{
         TreasuryFinalTemplate,
     },
     private_spend_rpc::{prepare_submit_request, SourcePrivateSpendAuthority},
-    store::PrivateSpendBalance,
+    store::{PrivateSpendAttemptStatus, PrivateSpendBalance, WalletMode},
     DerivedKeys, ShieldedAddress, WalletStore,
 };
 use zeroize::Zeroizing;
@@ -210,9 +211,25 @@ enum Command {
     /// Print local positions and values, never private openings or policies.
     Notes,
     Attempts,
+    /// Cancel a Prepared attempt before the wallet has retained a candidate.
     Cancel {
         attempt: String,
     },
+    /// Release the listed expired candidates' ordinary HGN inputs together.
+    ///
+    /// Put --wallet, --manifest, --genesis and optional --rpc before this
+    /// subcommand. Supply local 64-hex IDs from attempts or status.
+    ///
+    /// Back up the encrypted wallet first. Success upgrades its file format.
+    /// Use a fully synced trusted node and the sole active copy of your wallet.
+    /// Stop if any copy may have exported or submitted these payments. This command
+    /// cannot bypass uncertain submissions. A reorg can restore reservations.
+    AbandonExpired {
+        /// One or more local attempt IDs, each 64 hex characters.
+        #[arg(required = true, num_args = 1.., value_name = "ATTEMPT", value_parser = unhex::<32>)]
+        ids: Vec<[u8; 32]>,
+    },
+    /// Build one payment. Submit it promptly before building another.
     Ordinary {
         #[arg(long,num_args=1..=2)]
         inputs: Vec<u64>,
@@ -784,14 +801,47 @@ fn print_notes(store: &WalletStore) -> Result<()> {
     println!("{}", balance_summary(&balance));
     Ok(())
 }
+// Only an upper bound for the display. Some operations have shorter windows.
+fn last_possible_inclusion(parent: u64) -> u64 {
+    parent
+        .saturating_add(LAUNCH_REFERENCE_WINDOW)
+        .saturating_add(1)
+}
+
+fn require_abandonment_tip(status: &Value, height: u64, hash: [u8; 32]) -> Result<()> {
+    ensure!(
+        status["syncing"] == false
+            && status["peers"].as_u64().is_some_and(|peers| peers > 0)
+            && status["sync_target_height"]
+                .as_u64()
+                .is_some_and(|target| target <= height)
+            && status["height"] == height
+            && unhex::<32>(status["best_hash"].as_str().context("missing best hash")?)? == hash,
+        "abandon-expired requires a connected, synced node at the wallet tip"
+    );
+    Ok(())
+}
+
 fn print_attempts(store: &WalletStore) -> Result<()> {
     for a in store.private_spend_attempts()? {
-        println!(
+        print!(
             "{} {:?} mined={:?}",
             hex::encode(a.id),
             a.status,
             a.mined_in
-        )
+        );
+        if matches!(
+            a.status,
+            PrivateSpendAttemptStatus::Candidate | PrivateSpendAttemptStatus::Abandoned
+        ) {
+            print!(
+                " reference_parent_height={} last_possible_inclusion={} reservation_active={}",
+                a.reference_parent_height,
+                last_possible_inclusion(a.reference_parent_height),
+                a.reservation_active
+            );
+        }
+        println!();
     }
     Ok(())
 }
@@ -1102,6 +1152,12 @@ async fn main() -> Result<()> {
     } else {
         WalletStore::open(&args.wallet, &phrase)?
     };
+    if matches!(&args.command, Command::AbandonExpired { .. }) {
+        ensure!(
+            store.mode()? == WalletMode::Full,
+            "abandon-expired requires a full wallet"
+        );
+    }
     sync(&store, &node, &token).await?;
     let r = reference(&store, &token)?;
     let submission_authority = if matches!(&args.command, Command::Submit { .. }) {
@@ -1130,6 +1186,17 @@ async fn main() -> Result<()> {
             print_attempts(&store)?;
         }
         Command::Cancel { attempt } => store.cancel_private_spend_preparation(unhex(&attempt)?)?,
+        Command::AbandonExpired { ids } => {
+            let tip = store.poseidon2_v8_tip()?;
+            let status = rpc(&args.rpc, "hegemon_consensusStatus", None).await?;
+            require_abandonment_tip(&status, tip.height, tip.block_hash)?;
+            store.abandon_expired_private_spend_candidates(token.context(), &ids, tip)?;
+            println!(
+                "abandoned={} synced_height={} retained_for_reorg=true",
+                ids.len(),
+                tip.height
+            );
+        }
         Command::ExportRefundHandoff { attempt, path } => {
             let pw = Zeroizing::new(rpassword::prompt_password(
                 "Encrypted refund handoff passphrase: ",
@@ -1271,6 +1338,7 @@ async fn main() -> Result<()> {
         command => {
             let keys = store.derived_keys()?.context("watch-only wallet")?;
             let change = store.next_private_spend_address()?;
+            let is_ordinary = matches!(&command, Command::Ordinary { .. });
             let is_claim = matches!(&command, Command::Claim { .. });
             let is_lock = matches!(&command, Command::Lock { .. });
             let is_policy_lock = matches!(&command, Command::PolicyLock { .. });
@@ -1533,6 +1601,13 @@ async fn main() -> Result<()> {
                 is_policy_lock,
                 policy_handoff.as_deref(),
             )?;
+            if is_ordinary && std::io::stderr().is_terminal() {
+                eprintln!(
+                    "Payment built locally. Submit promptly before building another. Last possible inclusion block {} (reference block {}).",
+                    last_possible_inclusion(r.parent_height),
+                    r.parent_height
+                );
+            }
         }
     }
     Ok(())
@@ -1661,6 +1736,63 @@ mod balance_display_tests {
 #[cfg(test)]
 mod bootstrap_tests {
     use super::*;
+
+    #[test]
+    fn abandon_expired_requires_explicit_attempt_ids_and_network_settings() {
+        let parse = |ids: &[&str]| {
+            Args::try_parse_from(
+                [
+                    "private-spend",
+                    "--wallet",
+                    "existing.store",
+                    "abandon-expired",
+                ]
+                .into_iter()
+                .chain(ids.iter().copied()),
+            )
+        };
+        let a = hex::encode([1u8; 32]);
+        let b = hex::encode([2u8; 32]);
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--all"]).is_err());
+        assert!(parse(&[&a, "bad"]).is_err());
+        assert!(parse(&[&hex::encode([0u8; 48])]).is_err());
+        assert!(parse(&[&a]).is_ok());
+        let args = parse(&[&a, &b]).unwrap();
+        assert!(validate_network_args(&args).is_err());
+        let Command::AbandonExpired { ids } = args.command else {
+            panic!("expected abandon-expired");
+        };
+        assert_eq!(ids, vec![[1u8; 32], [2u8; 32]]);
+    }
+
+    #[test]
+    fn displayed_inclusion_bound_accounts_for_the_next_block() {
+        assert_eq!(last_possible_inclusion(1978), 1991);
+        assert_eq!(last_possible_inclusion(u64::MAX - 1), u64::MAX);
+    }
+
+    #[test]
+    fn abandon_expired_requires_connected_synced_exact_tip() {
+        let hash = [8; 32];
+        let status = serde_json::json!({
+            "height": 2002, "best_hash": format!("0x{}", hex::encode(hash)),
+            "syncing": false, "peers": 5, "sync_target_height": 2002,
+        });
+        require_abandonment_tip(&status, 2002, hash).unwrap();
+        assert!(require_abandonment_tip(&status, 2001, hash).is_err());
+        assert!(require_abandonment_tip(&status, 2002, [9; 32]).is_err());
+        for (key, bad) in [
+            ("syncing", Value::Bool(true)),
+            ("peers", Value::from(0)),
+            ("sync_target_height", Value::from(2003)),
+            ("best_hash", Value::Null),
+        ] {
+            let mut value = status.clone();
+            value[key] = bad;
+            assert!(require_abandonment_tip(&value, 2002, hash).is_err());
+        }
+    }
 
     #[test]
     fn offline_commands_need_no_launch_settings() {

@@ -13,21 +13,21 @@ import sys
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = "config/mainnet/0.12/ci-source.json"
+LOCK = "config/mainnet/0.12/ci-source-v0121.json"
 CHECKER = "scripts/check_v012_release.py"
 RECORDS = "release-evidence/v0.12-production/"
 INDEX = RECORDS + "review.json"
 EMPTY_SLOT = b"INDEPENDENT_APPROVAL_SHA256 = None"
 SLOT = re.compile(rb'^INDEPENDENT_APPROVAL_SHA256 = (None|"[0-9a-f]{64}")$', re.M)
-PARENT = "66ff0b474ffb91345e538bf506f476c0cc0da900"
+PARENT = "539c6c30def0f287e53eba093bc313dddbd3da48"
 FROZEN = "311214bae54f7f36323c8fcf62da077e25e4f737"
 BASE = "ad77c8d564944972b6ae5e7cab26fcf500972aff"
 PREVIOUS = {
-    "node/src/native/launch_v8_verifier.rs": "bfc7acc00648627cb89f99a1fb9d5dc13b922ba4d13198cda5a38bf8bf182a3d",
-    "node/src/native/launch_v8_verifier/historical_smzl.rs": "d9cf8cb3dcd78ee8f4295fc114b25fa310b9c444c70b476e3d642a7a850d4c8c",
-    "node/src/native/network_profile.rs": "1fb4be0cdfb2b91e1f916d156049a5fd7542eb6bde71a6b743e4c3c9a04a897e",
-    ".github/workflows/ntime-rolling.yml": "367f2268140cc1ccf72afd38d4317632bfb6efe70165929f434793ba7525a61e",
-    "scripts/check-core.sh": "9b0456c07a28b7014ec0c43f7d293d11c866ba567f32abd885b84f69f7a352ca",
+    "node/src/native/launch_v8_verifier.rs": "50755fcf033e4bc2c3bf2f1343dbfc123aba23aab625dfcc9ee7dd818bee5de4",
+    "node/src/native/launch_v8_verifier/historical_smzl.rs": "5ebb9125e2f95b6b18f11e57a8eff596bdc5364c6d8a0e571bf52a37c2067746",
+    "node/src/native/network_profile.rs": "a3b6dd28180eeba9862676b81485c4c080f62fb4c52e36a92387134c594272aa",
+    ".github/workflows/ntime-rolling.yml": "38f1fdf5826fda92ae13485422e7bd21de8714428d0ccc2d409dc4a37b77dc63",
+    "scripts/check-core.sh": "d43ae4f5f11c5302e42f23d18d8c577e6f4279456f9ca2fec2be4dfe0de14abb",
 }
 
 
@@ -167,6 +167,10 @@ def implementation_rows(snapshot, first, files, m):
     live = snapshot["source_inventory"]
     original = git("show", first + ":" + CHECKER)
     parent = git("show", PARENT + ":" + CHECKER)
+    # Only the maintenance label, the one added regression source and
+    # the contract hash may change in the v0.12.0 authorization checker.
+    parent = parent.replace(b'VERSION = "0.12.0"', b'VERSION = "0.12.1"')
+    parent = parent.replace(b'len(inputs) == 570', b'len(inputs) == 571')
     expected, count = re.subn(rb'^CONTRACT_SHA256 = "[a-f0-9]{64}"$',
                               b'CONTRACT_SHA256 = "' + snapshot["contract_sha256"].encode() + b'"',
                               parent, flags=re.M)

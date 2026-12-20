@@ -548,7 +548,7 @@ and the [v0.11.3 release checklist](docs/releases/v0.11.3.md).
 
 ### Independent transaction proofs and proof sidecars (product block path)
 
-For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.0 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
+For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.1 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
 The experimental dependency build uses release-evidence/v0.12-smzl-8773b738.
 The generation receipt names the parent that ran the five disposable proof
 cases. Check the 41 source hashes and the locked relation again at the
@@ -644,6 +644,40 @@ intermediate root with a correct final tip, and cover reward maturity across
 restart/reorg, reservations and exact balance formatting. This maintenance
 reuses unchanged proof/formal evidence; it does not change proof verification,
 wallet serialization, encryption/KDF parameters or consensus.
+
+#### Wallet status and sync in v0.12.1
+
+`wallet status` uses `WalletStore::private_spend_balance` for the pinned
+native mirror and prints legacy balances separately. The block mutation
+reports recovered PrivateSpend outputs and newly spent inputs after the
+wallet has reconciled and saved them. The mirror already counts their
+commitments and ciphertexts. `node-sync` reports changes during this pass,
+including both private notes and native rewards. An empty pass leaves
+the saved balance intact.
+
+#### Abandoning expired local PrivateSpend candidates
+
+After authenticated sync, `private-spend abandon-expired ID [ID ...]`
+requires a connected node reporting sync complete, no higher sync target and
+the exact wallet tip height and hash. The operator must use a trusted node
+and confirm no other copy exported or submitted the selected payments.
+The V20 journal records inputs and public statements. It cannot establish
+the hidden operation type or exclude a divergent copy.
+
+With the writer lock held, check the pinned network and tip, each canonical
+reference and action binding, live reservation conflicts, unspent ordinary
+HGN inputs and their canonical witnesses. Only unmined `Candidate` records
+with tip height greater than the reference height plus the shared window
+qualify. Reject associated handoffs and secret releases. A detached mined
+receipt moves a candidate to `SubmissionUncertain`. An invalid ID aborts the
+whole selection. One encrypted write records every selected abandonment.
+The CLI never exports or submits during abandonment.
+
+Use `cargo test --locked -p wallet --lib private_spend_journal::expiry_tests`
+and `cargo test --locked -p wallet --bin private-spend` to exercise expiry,
+reopening, replacement, rollback, rejected batches and CLI preconditions.
+The synthetic retained actions test framing and accounting. No proof is
+generated or broadcast in the expiry tests.
 
 #### Ongoing native HGN correction (October22,2026)
 

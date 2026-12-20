@@ -1,10 +1,11 @@
-//! Encrypted V17 journal. WalletStore owns the exclusive process writer lock;
-//! every mutation below rolls back memory on failure and uses its atomic fsync.
+//! Encrypted private spend journal. WalletStore owns the exclusive process writer lock.
+//! Each journal mutation rolls back memory on failure and uses the atomic writer.
 use super::*;
 use crate::poseidon2_v8_sync::LaunchWalletContext;
 use crate::private_spend_build::{PreparedPrivateSpend, TreasuryFinalTemplate};
 use protocol_shielded_pool::private_spend_transport as transport;
 use protocol_versioning::launch_candidate::{self, LaunchProofKind};
+use protocol_versioning::launch_reference_policy::LAUNCH_REFERENCE_WINDOW;
 use transaction_circuit::private_spend as relation;
 use zeroize::Zeroize;
 type Digest = [u64; 7];
@@ -17,6 +18,9 @@ pub enum PrivateSpendAttemptStatus {
     Candidate,
     SubmissionUncertain,
     Submitted,
+    /// The encrypted body stays in the journal. A rollback can revive its hold,
+    /// but this wallet will never export or submit the old action again.
+    Abandoned,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct StoredPrivateTemplate {
@@ -65,6 +69,8 @@ impl std::fmt::Debug for StoredPrivateAttempt {
 pub struct PrivateSpendAttemptView {
     pub id: [u8; 32],
     pub status: PrivateSpendAttemptStatus,
+    pub reference_parent_height: u64,
+    pub reservation_active: bool,
     pub mined_in: Option<(u64, [u8; 32])>,
     pub inputs_consumed: bool,
 }
@@ -132,7 +138,25 @@ fn expected(chain: [u8; 32]) -> Result<transport::ExpectedContext, WalletError> 
     transport::ExpectedContext::new(chain, relation::relation_digest()[..48].try_into().unwrap())
         .map_err(|_| err("private journal transport context"))
 }
+impl StoredPrivateAttempt {
+    fn expired_at(&self, tip: u64) -> bool {
+        tip.checked_sub(self.parent_height)
+            .is_some_and(|age| age > LAUNCH_REFERENCE_WINDOW)
+    }
+
+    fn reservation_active(&self, tip: Option<u64>) -> bool {
+        self.status != PrivateSpendAttemptStatus::Abandoned
+            || !tip.is_some_and(|height| self.expired_at(height))
+    }
+}
+
 impl WalletState {
+    pub(super) fn has_abandoned_private_spend(&self) -> bool {
+        self.private_spend_attempts
+            .iter()
+            .any(|r| r.status == PrivateSpendAttemptStatus::Abandoned)
+    }
+
     pub(super) fn validate_private_spend_source_pin(&self) -> Result<(), WalletError> {
         if self
             .private_spend_relation_digest
@@ -158,15 +182,23 @@ impl WalletState {
         Ok(())
     }
     pub(super) fn private_spend_reserved_nullifiers(&self) -> impl Iterator<Item = Digest> + '_ {
+        let tip = self.poseidon2_v8.tip().ok().map(|t| t.height);
         self.private_spend_attempts
             .iter()
+            .filter(move |r| r.reservation_active(tip))
             .flat_map(|r| r.inputs.iter().map(|i| i.nullifier))
     }
     /// A rollback can revive another route's abandoned reservation after this
     /// attempt was retained. Validation preserves both immutable bodies; every
     /// new export/submission must instead recheck the active reservation union.
-    pub(super) fn require_private_spend_inputs_exclusive(&self, id: [u8; 32]) -> Result<(), WalletError> {
-        let record = self.private_spend_attempts.iter().find(|r| r.id == id)
+    pub(super) fn require_private_spend_inputs_exclusive(
+        &self,
+        id: [u8; 32],
+    ) -> Result<(), WalletError> {
+        let record = self
+            .private_spend_attempts
+            .iter()
+            .find(|r| r.id == id)
             .ok_or(err("private reservation absent"))?;
         let other_reserved: HashSet<_> = self
             .reserved_ordinary_poseidon2_v8_nullifiers()
@@ -179,9 +211,18 @@ impl WalletState {
                 &self.poseidon2_v8,
             ))
             .collect();
-        if record.inputs.iter().any(|i| other_reserved.contains(&i.nullifier)
-            || self.private_spend_attempts.iter().any(|other| other.id != id
-                && other.inputs.iter().any(|input| input.nullifier == i.nullifier))) {
+        let tip = self.poseidon2_v8.tip().ok().map(|t| t.height);
+        if record.inputs.iter().any(|i| {
+            other_reserved.contains(&i.nullifier)
+                || self.private_spend_attempts.iter().any(|other| {
+                    other.id != id
+                        && other.reservation_active(tip)
+                        && other
+                            .inputs
+                            .iter()
+                            .any(|input| input.nullifier == i.nullifier)
+                })
+        }) {
             return Err(err("private spend input reserved by another attempt"));
         }
         Ok(())
@@ -204,8 +245,14 @@ impl WalletState {
             if t.chain != context.chain_id()
                 || t.id == [0; 32]
                 || !ids.insert(t.id)
-                || if t.bytes.starts_with(REFUND_HANDOFF_MAGIC) || t.bytes.starts_with(POLICY_HANDOFF_MAGIC) {
-                    let kind = if t.bytes.starts_with(POLICY_HANDOFF_MAGIC) { OpeningHandoff::Policy } else { OpeningHandoff::Refund };
+                || if t.bytes.starts_with(REFUND_HANDOFF_MAGIC)
+                    || t.bytes.starts_with(POLICY_HANDOFF_MAGIC)
+                {
+                    let kind = if t.bytes.starts_with(POLICY_HANDOFF_MAGIC) {
+                        OpeningHandoff::Policy
+                    } else {
+                        OpeningHandoff::Refund
+                    };
                     let (binding, _) = decode_opening_handoff(&t.bytes, t.chain, kind)?;
                     !self
                         .private_spend_attempts
@@ -230,8 +277,12 @@ impl WalletState {
                 || r.inputs.is_empty()
                 || r.inputs.len() > 2
                 || r.public_binding.len() != relation::PUBLIC_WORDS * 8
+                // An abandoned record and its replacement may coexist, even if
+                // a reorg revives the old hold. Outbound use checks both above.
+                || r.inputs.windows(2).any(|p| p[0].nullifier == p[1].nullifier)
                 || r.inputs.iter().any(|i| {
-                    !nullifiers.insert(i.nullifier)
+                    (r.status != PrivateSpendAttemptStatus::Abandoned
+                        && !nullifiers.insert(i.nullifier))
                         || i.nullifier == [0; 7]
                         || i.position > u32::MAX as u64
                         || i.commitment
@@ -263,6 +314,25 @@ impl WalletState {
                             "private retained action differs from reserved statement",
                         ));
                     }
+                    // Check the actual retained action on the atomic transition
+                    // and every reopen. Expiry must never use an unrelated height.
+                    if r.status == PrivateSpendAttemptStatus::Abandoned {
+                        let p = &decoded.public;
+                        if p.reference_parent_height != r.parent_height
+                            || p.reference_parent_hash != r.parent_hash
+                            || p.merkle_root != r.root
+                            || p.secret_release != 0
+                            || r.inputs
+                                .iter()
+                                .zip(p.nullifiers)
+                                .any(|(i, n)| i.nullifier != n)
+                            || self.private_spend_templates.iter().any(|t| t.id == r.id)
+                        {
+                            return Err(err(
+                                "ineligible abandoned private spend binding or handoff",
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -276,6 +346,10 @@ impl WalletState {
             if r.mined_in
                 .is_some_and(|(h, hash)| self.poseidon2_v8.canonical_hash(h) != Some(hash))
             {
+                if r.status == PrivateSpendAttemptStatus::Candidate {
+                    // A detached receipt is evidence the action left this wallet.
+                    r.status = PrivateSpendAttemptStatus::SubmissionUncertain;
+                }
                 r.mined_in = None;
             }
             if let Some((_, h, hash)) = observed
@@ -315,7 +389,12 @@ impl WalletStore {
         id: [u8; 32],
         prepared: &PreparedPrivateSpend,
     ) -> Result<(), WalletError> {
-        self.retain_private_opening_handoff(context, id, prepared, prepared.refund_handoff_plaintext()?)
+        self.retain_private_opening_handoff(
+            context,
+            id,
+            prepared,
+            prepared.refund_handoff_plaintext()?,
+        )
     }
     pub fn retain_private_policy_handoff(
         &self,
@@ -323,7 +402,12 @@ impl WalletStore {
         id: [u8; 32],
         prepared: &PreparedPrivateSpend,
     ) -> Result<(), WalletError> {
-        self.retain_private_opening_handoff(context, id, prepared, prepared.policy_handoff_plaintext()?)
+        self.retain_private_opening_handoff(
+            context,
+            id,
+            prepared,
+            prepared.policy_handoff_plaintext()?,
+        )
     }
     fn retain_private_opening_handoff(
         &self,
@@ -394,9 +478,7 @@ impl WalletStore {
                 .private_spend_templates
                 .iter()
                 .find(|t| {
-                    t.id == id
-                        && t.chain == context.chain_id()
-                        && t.bytes.starts_with(kind.magic())
+                    t.id == id && t.chain == context.chain_id() && t.bytes.starts_with(kind.magic())
                 })
                 .ok_or(err("retained refund handoff absent"))?;
             Ok(zeroize::Zeroizing::new(t.bytes.clone()))
@@ -418,7 +500,11 @@ impl WalletStore {
             refund_index,
             block,
             OpeningHandoff::Refund,
-            |mirror, block| mirror.apply_private_spend_source_block(block, None, context).map(|_| ()),
+            |mirror, block| {
+                mirror
+                    .apply_private_spend_source_block(block, None, context)
+                    .map(|_| ())
+            },
         )
     }
     #[cfg(feature = "private-spend-dev-artifacts")]
@@ -454,9 +540,19 @@ impl WalletStore {
         recipient_index: u32,
         block: &Poseidon2V8CanonicalBlock,
     ) -> Result<Digest, WalletError> {
-        self.import_refund_handoff_inner(context, bytes, passphrase, recipient_index, block,
+        self.import_refund_handoff_inner(
+            context,
+            bytes,
+            passphrase,
+            recipient_index,
+            block,
             OpeningHandoff::Policy,
-            |mirror, block| mirror.apply_private_spend_source_block(block, None, context).map(|_| ()))
+            |mirror, block| {
+                mirror
+                    .apply_private_spend_source_block(block, None, context)
+                    .map(|_| ())
+            },
+        )
     }
     #[cfg(feature = "private-spend-dev-artifacts")]
     pub fn import_private_policy_handoff_encrypted_local_candidate(
@@ -469,9 +565,19 @@ impl WalletStore {
         token: &crate::private_spend_rpc::DevelopmentPrivateSpendAuthority,
     ) -> Result<Digest, WalletError> {
         token.authorize(context, block.height, 1)?;
-        self.import_refund_handoff_inner(context, bytes, passphrase, recipient_index, block,
+        self.import_refund_handoff_inner(
+            context,
+            bytes,
+            passphrase,
+            recipient_index,
+            block,
             OpeningHandoff::Policy,
-            |mirror, block| mirror.apply_private_spend_development_block(block, None, token).map(|_| ()))
+            |mirror, block| {
+                mirror
+                    .apply_private_spend_development_block(block, None, token)
+                    .map(|_| ())
+            },
+        )
     }
     fn import_refund_handoff_inner(
         &self,
@@ -503,8 +609,17 @@ impl WalletStore {
         let local = transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_single_key_authorization_digest(keys.spend.poseidon2_v8_words()?)
             .map_err(|_| err("invalid refund credential"))?;
         let authorized = match (&payload.state, kind) {
-            (synthetic_crypto::private_note_payload::NoteState::Htlc(h), OpeningHandoff::Refund) => local == h.refund_authority,
-            (synthetic_crypto::private_note_payload::NoteState::Policy(p), OpeningHandoff::Policy) => p.branches.iter().any(|b| b.enabled == 1 && b.authority == local),
+            (
+                synthetic_crypto::private_note_payload::NoteState::Htlc(h),
+                OpeningHandoff::Refund,
+            ) => local == h.refund_authority,
+            (
+                synthetic_crypto::private_note_payload::NoteState::Policy(p),
+                OpeningHandoff::Policy,
+            ) => p
+                .branches
+                .iter()
+                .any(|b| b.enabled == 1 && b.authority == local),
             _ => false,
         };
         if !authorized {
@@ -782,7 +897,9 @@ impl WalletStore {
                 .position(|r| r.id == id)
                 .ok_or(err("private attempt absent"))?;
             if s.private_spend_attempts[at].status != PrivateSpendAttemptStatus::Prepared {
-                return Err(err("exportable private action cannot release inputs"));
+                return Err(err(
+                    "cancel requires Prepared. Check attempts and see abandon-expired --help for expired local candidates",
+                ));
             }
             s.private_spend_attempts.remove(at);
             s.private_spend_templates
@@ -790,6 +907,103 @@ impl WalletStore {
             Ok(())
         })
     }
+
+    /// Abandon an explicit batch of expired candidates after synchronizing a
+    /// trusted node. A stale tip or ineligible ID aborts the batch before writing.
+    /// No action bytes leave the wallet. No submission status is downgraded.
+    pub fn abandon_expired_private_spend_candidates(
+        &self,
+        context: LaunchWalletContext,
+        ids: &[[u8; 32]],
+        expected_tip: Poseidon2V8CanonicalTip,
+    ) -> Result<(), WalletError> {
+        use synthetic_crypto::private_note_payload::NoteState;
+
+        if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+            return Err(err("provide one or more distinct private attempt IDs"));
+        }
+        self.with_private_journal_mut(|s| {
+            if s.mode != WalletMode::Full || s.derived.is_none() {
+                return Err(WalletError::WatchOnly);
+            }
+            pinned(s, context)?;
+            let mirror = &s.poseidon2_v8;
+            let tip = mirror.tip()?;
+            if tip != expected_tip || mirror.canonical_hash(0) != Some(context.genesis_hash()) {
+                return Err(err(
+                    "private abandonment requires the current canonical tip",
+                ));
+            }
+            context.require_canonical_parent(context.genesis_hash(), tip.height)?;
+
+            // Only owned, unspent ordinary HGN occurrences may be released.
+            // Treasury, conditional, immature and non-native inputs stay held.
+            let mut ordinary = HashSet::new();
+            for (position, commitment, nullifier, _, asset, spent) in mirror.balance_notes()? {
+                if asset == NATIVE_ASSET_ID && !spent {
+                    ordinary.insert((position, commitment, nullifier));
+                }
+            }
+            for n in &s.private_spend_notes {
+                if n.spent || n.chain_id != context.chain_id() {
+                    continue;
+                }
+                let p = n.opening()?;
+                if p.note.asset_id == NATIVE_ASSET_ID
+                    && matches!(p.state, NoteState::Ordinary { .. })
+                {
+                    ordinary.insert((n.position, n.commitment, n.nullifier));
+                }
+            }
+
+            let mut selected = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let (index, r) = s
+                    .private_spend_attempts
+                    .iter()
+                    .enumerate()
+                    .find(|(_, r)| r.id == id)
+                    .ok_or(err("private attempt absent"))?;
+                if r.status != PrivateSpendAttemptStatus::Candidate || r.mined_in.is_some() {
+                    return Err(err("only unmined private candidates can be abandoned"));
+                }
+                if !r.expired_at(tip.height) {
+                    return Err(err("private candidate reference window has not expired"));
+                }
+                context.require_canonical_parent(context.genesis_hash(), r.parent_height)?;
+                let reference = mirror
+                    .canonical_tip_at_height(r.parent_height)
+                    .ok_or(err("private candidate reference absent"))?;
+                if reference.block_hash != r.parent_hash
+                    || reference.anchor != r.root
+                    || reference.stablecoin_root.is_none()
+                    || reference.stablecoin_root != tip.stablecoin_root
+                {
+                    return Err(err("private candidate reference detached or inconsistent"));
+                }
+                s.require_private_spend_inputs_exclusive(id)?;
+                for input in &r.inputs {
+                    if !ordinary.contains(&(input.position, input.commitment, input.nullifier))
+                        || mirror.has_canonical_nullifier(input.nullifier)
+                        || mirror
+                            .canonical_note_witness_at(input.commitment, input.position)?
+                            .is_none()
+                    {
+                        return Err(err(
+                            "private candidate requires unspent ordinary wallet inputs",
+                        ));
+                    }
+                }
+                selected.push(index);
+            }
+            // The journal validator rechecks bindings before the atomic write.
+            for index in selected {
+                s.private_spend_attempts[index].status = PrivateSpendAttemptStatus::Abandoned;
+            }
+            Ok(())
+        })
+    }
+
     /// Retain exact complete action bytes. Proof acceptance and source authority
     /// are checked; no caller-supplied transaction hash is trusted.
     pub fn retain_private_spend_action(
@@ -866,10 +1080,17 @@ impl WalletStore {
             s.require_private_spend_inputs_exclusive(id)?;
             // Recheck after proving while holding the mutation lock: sync may
             // have consumed an input or revived a conflicting hold meanwhile.
-            if s.private_spend_attempts.iter().find(|r| r.id == id)
-                .ok_or(err("private reservation absent"))?.inputs.iter()
-                .any(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier)) {
-                return Err(err("private reservation inputs were consumed during proving"));
+            if s.private_spend_attempts
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or(err("private reservation absent"))?
+                .inputs
+                .iter()
+                .any(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier))
+            {
+                return Err(err(
+                    "private reservation inputs were consumed during proving",
+                ));
             }
             let r = s
                 .private_spend_attempts
@@ -922,13 +1143,23 @@ impl WalletStore {
                 .ok_or(err("private attempt absent"))?;
             s.require_private_spend_inputs_exclusive(id)?;
             let r = &s.private_spend_attempts[at];
-            if r.status == PrivateSpendAttemptStatus::Prepared
+            if matches!(
+                r.status,
+                PrivateSpendAttemptStatus::Prepared | PrivateSpendAttemptStatus::Abandoned
+            )
                 || r.mined_in.is_some()
                 || r.inputs
                     .iter()
                     .any(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier))
             {
                 return Err(err("private candidate is not currently submit-ready"));
+            }
+            if r.status == PrivateSpendAttemptStatus::Candidate
+                && r.expired_at(s.poseidon2_v8.tip()?.height)
+            {
+                return Err(err(
+                    "private candidate expired. Check attempts and read abandon-expired --help before rebuilding",
+                ));
             }
             let inclusion = current_reference(s, context, r.parent_height, r.parent_hash, r.root)?;
             let (_, args) =
@@ -963,11 +1194,14 @@ impl WalletStore {
     }
     pub fn private_spend_attempts(&self) -> Result<Vec<PrivateSpendAttemptView>, WalletError> {
         self.with_state(|s| {
+            let tip = s.poseidon2_v8.tip().ok().map(|t| t.height);
             Ok(s.private_spend_attempts
                 .iter()
                 .map(|r| PrivateSpendAttemptView {
                     id: r.id,
                     status: r.status,
+                    reference_parent_height: r.parent_height,
+                    reservation_active: r.reservation_active(tip),
                     mined_in: r.mined_in,
                     inputs_consumed: r
                         .inputs
@@ -978,6 +1212,10 @@ impl WalletStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "private_spend_expiry_tests.rs"]
+mod expiry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1101,7 +1339,14 @@ mod tests {
         let authority = transaction_circuit::smallwood_poseidon2_v8_coinbase::poseidon2_v8_single_key_authorization_digest(keys.spend.poseidon2_v8_words().unwrap()).unwrap();
         payload.state = NoteState::Policy(Policy {
             nullifier_key: [11, 12, 13, 14, 15],
-            branches: [PolicyBranch { enabled: 1, authority, ..Default::default() }, Default::default()],
+            branches: [
+                PolicyBranch {
+                    enabled: 1,
+                    authority,
+                    ..Default::default()
+                },
+                Default::default(),
+            ],
         });
         let owner = payload.expected_owner([1; 32]).unwrap();
         payload.note.authorization_key.copy_from_slice(&owner[..4]);
@@ -1110,8 +1355,10 @@ mod tests {
         plain.extend(vec![0; relation::PUBLIC_WORDS * 8]);
         plain.extend(payload.encode([1; 32]).unwrap().as_bytes());
         let sealed = seal_template_handoff(context(), &plain, "policy custody passphrase").unwrap();
-        let opened = open_template_handoff(context(), &sealed, "policy custody passphrase").unwrap();
-        let (_, decoded) = decode_opening_handoff(&opened, [1; 32], OpeningHandoff::Policy).unwrap();
+        let opened =
+            open_template_handoff(context(), &sealed, "policy custody passphrase").unwrap();
+        let (_, decoded) =
+            decode_opening_handoff(&opened, [1; 32], OpeningHandoff::Policy).unwrap();
         assert!(matches!(&decoded.state, NoteState::Policy(_)));
         assert!(decode_opening_handoff(&opened, [1; 32], OpeningHandoff::Refund).is_err());
         assert!(decode_opening_handoff(&opened, [2; 32], OpeningHandoff::Policy).is_err());
@@ -1320,7 +1567,8 @@ mod tests {
                 {"commitment": vec![8u64; 7], "nullifier": vec![9u64; 7],
                  "position": 1, "created_block_hash": vec![2u8; 32]}
             ], "status": status
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -1329,64 +1577,97 @@ mod tests {
         let path = dir.path().join("wallet");
         let store = setup(&path);
         let exact = attempt().action;
-        store.with_private_journal_mut(|state| {
-            state.private_spend_attempts.push(attempt());
-            state.poseidon2_v8_reservations.push(conflicting_native_reservation(
-                crate::store::Poseidon2V8ReservationStatus::Abandoned));
-            state.validate_poseidon2_v8_reservations()?;
-            state.validate_private_spend_journal()?;
-            assert!(state.reserved_ordinary_poseidon2_v8_nullifiers().contains(&[5; 7]));
-            assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[9; 7]));
-            assert!(state.require_private_spend_inputs_exclusive([11; 32]).is_err());
-            assert!(state.require_poseidon2_v8_inputs_exclusive([31; 32]).is_err());
-            Ok(())
-        }).unwrap();
-        let error = store.private_spend_submission_bytes_with_authority(
-            context(), [11; 32], |_, _, _| panic!("conflict must reject before authority"));
-        assert!(matches!(error, Err(WalletError::InvalidState(
-            "private spend input reserved by another attempt"))));
+        store
+            .with_private_journal_mut(|state| {
+                state.private_spend_attempts.push(attempt());
+                state
+                    .poseidon2_v8_reservations
+                    .push(conflicting_native_reservation(
+                        crate::store::Poseidon2V8ReservationStatus::Abandoned,
+                    ));
+                state.validate_poseidon2_v8_reservations()?;
+                state.validate_private_spend_journal()?;
+                assert!(state
+                    .reserved_ordinary_poseidon2_v8_nullifiers()
+                    .contains(&[5; 7]));
+                assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[9; 7]));
+                assert!(state
+                    .require_private_spend_inputs_exclusive([11; 32])
+                    .is_err());
+                assert!(state
+                    .require_poseidon2_v8_inputs_exclusive([31; 32])
+                    .is_err());
+                Ok(())
+            })
+            .unwrap();
+        let error =
+            store.private_spend_submission_bytes_with_authority(context(), [11; 32], |_, _, _| {
+                panic!("conflict must reject before authority")
+            });
+        assert!(matches!(
+            error,
+            Err(WalletError::InvalidState(
+                "private spend input reserved by another attempt"
+            ))
+        ));
         drop(store);
         let store = WalletStore::open(&path, "test").unwrap();
-        store.with_state(|state| {
-            assert_eq!(state.private_spend_attempts[0].action, exact);
-            assert_eq!(state.private_spend_attempts[0].status,
-                PrivateSpendAttemptStatus::SubmissionUncertain);
-            assert_eq!(state.poseidon2_v8_reservations.len(), 1);
-            assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[5; 7]));
-            assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[9; 7]));
-            Ok(())
-        }).unwrap();
+        store
+            .with_state(|state| {
+                assert_eq!(state.private_spend_attempts[0].action, exact);
+                assert_eq!(
+                    state.private_spend_attempts[0].status,
+                    PrivateSpendAttemptStatus::SubmissionUncertain
+                );
+                assert_eq!(state.poseidon2_v8_reservations.len(), 1);
+                assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[5; 7]));
+                assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[9; 7]));
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]
     fn private_prepared_and_native_proving_conflicts_cannot_acquire_export_capability() {
         let dir = tempfile::tempdir().unwrap();
         let store = setup(&dir.path().join("wallet"));
-        store.with_private_journal_mut(|state| {
-            let mut row = attempt();
-            row.status = PrivateSpendAttemptStatus::Prepared;
-            row.action.clear(); row.action_id.clear();
-            state.private_spend_attempts.push(row);
-            state.poseidon2_v8_reservations.push(conflicting_native_reservation(
-                crate::store::Poseidon2V8ReservationStatus::Proving));
-            state.validate_private_spend_journal()?;
-            state.validate_poseidon2_v8_reservations()?;
-            assert!(state.require_private_spend_inputs_exclusive([11; 32]).is_err());
-            assert!(state.require_poseidon2_v8_inputs_exclusive([31; 32]).is_err());
-            assert!(state.private_spend_attempts[0].action.is_empty());
-            assert_eq!(state.poseidon2_v8_reservations[0].status,
-                crate::store::Poseidon2V8ReservationStatus::Proving);
-            // Malformed duplicate inputs are still rejected even in a tombstone.
-            let bad = &mut state.poseidon2_v8_reservations[0];
-            bad.status = crate::store::Poseidon2V8ReservationStatus::Abandoned;
-            let mut encoded = serde_json::to_value(&*bad).unwrap();
-            encoded["inputs"][1]["nullifier"] = encoded["inputs"][0]["nullifier"].clone();
-            *bad = serde_json::from_value(encoded).unwrap();
-            assert!(state.validate_poseidon2_v8_reservations().is_err());
-            // No mutation is committed: this row is only a malformed validation fixture.
-            state.poseidon2_v8_reservations.clear();
-            Ok(())
-        }).unwrap();
+        store
+            .with_private_journal_mut(|state| {
+                let mut row = attempt();
+                row.status = PrivateSpendAttemptStatus::Prepared;
+                row.action.clear();
+                row.action_id.clear();
+                state.private_spend_attempts.push(row);
+                state
+                    .poseidon2_v8_reservations
+                    .push(conflicting_native_reservation(
+                        crate::store::Poseidon2V8ReservationStatus::Proving,
+                    ));
+                state.validate_private_spend_journal()?;
+                state.validate_poseidon2_v8_reservations()?;
+                assert!(state
+                    .require_private_spend_inputs_exclusive([11; 32])
+                    .is_err());
+                assert!(state
+                    .require_poseidon2_v8_inputs_exclusive([31; 32])
+                    .is_err());
+                assert!(state.private_spend_attempts[0].action.is_empty());
+                assert_eq!(
+                    state.poseidon2_v8_reservations[0].status,
+                    crate::store::Poseidon2V8ReservationStatus::Proving
+                );
+                // Malformed duplicate inputs are still rejected even in a tombstone.
+                let bad = &mut state.poseidon2_v8_reservations[0];
+                bad.status = crate::store::Poseidon2V8ReservationStatus::Abandoned;
+                let mut encoded = serde_json::to_value(&*bad).unwrap();
+                encoded["inputs"][1]["nullifier"] = encoded["inputs"][0]["nullifier"].clone();
+                *bad = serde_json::from_value(encoded).unwrap();
+                assert!(state.validate_poseidon2_v8_reservations().is_err());
+                // No mutation is committed: this row is only a malformed validation fixture.
+                state.poseidon2_v8_reservations.clear();
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[cfg(feature = "private-spend-dev-artifacts")]
@@ -2793,17 +3074,29 @@ fn open_template_handoff(
 const REFUND_HANDOFF_MAGIC: &[u8; 8] = b"HGHRF001";
 const POLICY_HANDOFF_MAGIC: &[u8; 8] = b"HGPOL001";
 #[derive(Clone, Copy)]
-enum OpeningHandoff { Refund, Policy }
+enum OpeningHandoff {
+    Refund,
+    Policy,
+}
 impl OpeningHandoff {
     fn magic(self) -> &'static [u8; 8] {
-        match self { Self::Refund => REFUND_HANDOFF_MAGIC, Self::Policy => POLICY_HANDOFF_MAGIC }
+        match self {
+            Self::Refund => REFUND_HANDOFF_MAGIC,
+            Self::Policy => POLICY_HANDOFF_MAGIC,
+        }
     }
 }
 fn decode_opening_handoff(
     bytes: &[u8],
     chain: [u8; 32],
     kind: OpeningHandoff,
-) -> Result<(&[u8], synthetic_crypto::private_note_payload::PrivateNotePayload), WalletError> {
+) -> Result<
+    (
+        &[u8],
+        synthetic_crypto::private_note_payload::PrivateNotePayload,
+    ),
+    WalletError,
+> {
     let split = 8 + relation::PUBLIC_WORDS * 8;
     if bytes.len() != split + 1024 || &bytes[..8] != kind.magic() {
         return Err(err("refund handoff framing"));
@@ -2817,8 +3110,14 @@ fn decode_opening_handoff(
         synthetic_crypto::private_note_payload::PrivateNotePayload::decode(&plaintext, chain)
             .map_err(|_| err("refund payload invalid"))?;
     match (&payload.state, kind) {
-        (synthetic_crypto::private_note_payload::NoteState::Htlc(h), OpeningHandoff::Refund) if h.secret == [0;32] => (),
-        (synthetic_crypto::private_note_payload::NoteState::Policy(_), OpeningHandoff::Policy) => (),
+        (synthetic_crypto::private_note_payload::NoteState::Htlc(h), OpeningHandoff::Refund)
+            if h.secret == [0; 32] =>
+        {
+            ()
+        }
+        (synthetic_crypto::private_note_payload::NoteState::Policy(_), OpeningHandoff::Policy) => {
+            ()
+        }
         _ => return Err(err("handoff payload kind or preimage invalid")),
     }
     Ok((&bytes[8..split], payload))
