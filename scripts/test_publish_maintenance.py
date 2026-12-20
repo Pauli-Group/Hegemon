@@ -1,0 +1,121 @@
+"""Offline publication checks. All release writes go to the mocked API."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import collect_maintenance as collect
+import publish_maintenance as release
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.repo = release.REPOS[0]
+        self.files = {name: release.scope.sha(name.encode()) for name in release.expected_names()}
+        for name in release.SUMS:
+            self.files[name] = release.scope.sha(release.checksum_bytes(self.files))
+        self.record = dict(tag=release.TAG, source=release.scope.HEAD, controller=release.CONTROLLER,
+                           run=release.RUN, files=self.files, drafts=dict(zip(release.REPOS, (12, 13))),
+                           notes=release.scope.sha(release.NOTES.read_bytes()))
+        self.draft = dict(id=12, name=release.TITLE, tag_name=release.TAG, target_commitish=release.scope.HEAD,
+                          body=release.NOTES.read_text(), draft=True, prerelease=False,
+                          html_url="https://example.invalid", assets=[
+                              dict(name=n, state="uploaded", digest="sha256:" + v, size=1)
+                              for n, v in self.files.items()])
+        self.writes = []
+        self.tag = []
+        mock = patch.object(release, "api", side_effect=self.api)
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def api(self, repo, path, method="GET", data=None):
+        self.assertEqual(repo, self.repo)
+        if path.startswith("git/matching-refs/"):
+            return self.tag
+        if path == "releases/latest":
+            return self.draft
+        self.assertEqual(path, "releases/12")
+        if method != "GET":
+            self.assertEqual(method, "PATCH")
+            self.assertEqual(data, dict(draft=False, make_latest="true"))
+            self.writes.append(path)
+            self.draft["draft"] = False
+            self.tag = [dict(ref="refs/tags/" + release.TAG,
+                             object=dict(type="commit", sha=release.scope.HEAD))]
+        return deepcopy(self.draft)
+
+    def blocked(self):
+        with self.assertRaises(ValueError):
+            release.publish(self.repo, self.record)
+        self.assertFalse(self.writes)
+
+    def test_only_promote_matching_draft_once(self):
+        self.assertEqual(len(self.files), 44)
+        release.publish(self.repo, self.record)
+        release.publish(self.repo, self.record)
+        release.publish(self.repo, self.record, verify_only=True)
+        self.assertEqual(self.writes, ["releases/12"])
+
+    def test_wrong_source_tag_notes_or_release(self):
+        for key, bad in (("target_commitish", "main"), ("tag_name", "v0.12.2"),
+                         ("body", "other"), ("prerelease", True), ("name", "other")):
+            with self.subTest(key=key), patch.dict(self.draft, {key: bad}):
+                self.blocked()
+
+    def test_existing_tag_is_never_overwritten(self):
+        self.tag = [dict(ref="refs/tags/" + release.TAG, object=dict(type="commit", sha="a" * 40))]
+        self.blocked()
+
+    def test_missing_and_duplicate_files(self):
+        assets = self.draft["assets"]
+        self.draft["assets"] = assets[:-1]
+        self.assertEqual(release.check_release(self.draft, self.files, partial=True), [assets[-1]["name"]])
+        self.blocked()
+        self.draft["assets"].append(assets[0])
+        self.blocked()
+
+    def test_wrong_asset_digest_or_upload_state(self):
+        for key, bad in (("digest", "sha256:" + "a" * 64), ("size", 0),
+                         ("state", "starter"), ("name", "unreviewed")):
+            with self.subTest(key=key), patch.dict(self.draft["assets"][0], {key: bad}):
+                self.blocked()
+
+    def test_record_requires_complete_evidence(self):
+        for key, bad in (("source", "b" * 40), ("tag", "v0.12.2"), ("run", 1), ("controller", "c" * 40),
+                         ("notes", ""), ("files", {}), ("drafts", {})):
+            with self.subTest(key=key), patch.dict(self.record, {key: bad}):
+                self.blocked()
+        self.files["wallet-macos-arm64"] = "a" * 64
+        self.blocked()
+
+    def test_read_only_does_not_publish(self):
+        with self.assertRaises(ValueError):
+            release.publish(self.repo, self.record, verify_only=True)
+        self.assertFalse(self.writes)
+
+    def test_collect_rejects_incomplete_or_other_runs(self):
+        run = dict(id=release.RUN, head_sha=release.CONTROLLER, head_branch=collect.BRANCH,
+                   path=collect.WORKFLOW, event="push", run_attempt=1,
+                   repository=dict(full_name=self.repo), head_repository=dict(full_name=self.repo),
+                   status="completed", conclusion="success")
+        for value in (run, dict(run, conclusion="failure"), dict(run, head_sha="d" * 40)):
+            with self.assertRaises(ValueError):
+                collect.verify_run(value, [], [], release.RUN)
+
+    def test_reject_unexpected_archive_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bundle.zip"
+            for n in ("distribution/../outside", "evidence/../../outside", "other/file"):
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr(n, "data")
+                with self.assertRaises(ValueError):
+                    collect.extract(path, Path(tmp) / "output")
+
+
+if __name__ == "__main__":
+    unittest.main()

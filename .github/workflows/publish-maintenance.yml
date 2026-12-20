@@ -1,0 +1,42 @@
+name: Publish verified maintenance drafts
+
+on:
+  push:
+    branches: ['codex/maintenance-release']
+    paths: ['config/maintenance/v0.12.1.json']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'Pauli-Group/Hegemon' || github.repository == 'HegemonProtocol/Hegemon'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Read the release controller and explicit distribution record
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: controller
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/check_maintenance_scope.py
+            /scripts/publish_maintenance.py
+            /docs/releases/V0.12.1.md
+            /config/maintenance/v0.12.1.json
+      - name: Read the exact proposed tag source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: candidate
+          fetch-depth: 3
+          ref: 'fa352159eff9822ae7bb9942c8fc14da84a3fbcd'
+          persist-credentials: false
+      - name: Confirm maintenance scope against v0.12.0
+        run: python3 -I -B controller/scripts/check_maintenance_scope.py --source candidate
+      - name: Match the draft and every digest before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B controller/scripts/publish_maintenance.py --publish
