@@ -64,6 +64,20 @@ impl PeerStore {
         records.into_iter().map(|record| record.addr).collect()
     }
 
+    /// An announcement or disconnect can refresh the cache entry without
+    /// refreshing its last successful outbound connection. Referral queries
+    /// must check that success itself, without pruning or writing the store.
+    pub(crate) fn recent_connections(
+        &self,
+        now: SystemTime,
+    ) -> impl Iterator<Item = (SocketAddr, SystemTime)> + '_ {
+        self.entries.values().filter_map(move |record| {
+            let connected = record.last_connected?;
+            let age = now.duration_since(connected).ok()?;
+            (age <= self.config.ttl).then_some((record.addr, connected))
+        })
+    }
+
     pub fn load(&mut self) -> Result<(), NetworkError> {
         if let Ok(bytes) = fs::read(&self.config.path) {
             match wire::decode::<Vec<PeerRecord>>(&bytes, wire::MAX_PEER_STORE_LEN) {
@@ -338,6 +352,40 @@ mod tests {
 
     fn uuid() -> String {
         format!("{:x}", rand::random::<u64>())
+    }
+
+    #[test]
+    fn referral_freshness_uses_success_time_even_when_entry_was_refreshed() {
+        let ttl = Duration::from_secs(60);
+        let now = SystemTime::UNIX_EPOCH + ttl * 2;
+        let mut store = PeerStore::new(PeerStoreConfig {
+            path: temp_path("referral-age"),
+            ttl,
+            max_entries: 4,
+        });
+        for (port, last_connected) in [
+            (8001, Some(now - ttl)),
+            (8002, Some(now - ttl - Duration::from_secs(1))),
+            (8003, None),
+            (8004, Some(now + Duration::from_secs(1))),
+        ] {
+            let addr = SocketAddr::from(([8, 8, 8, 8], port));
+            store.entries.insert(
+                addr,
+                PeerRecord {
+                    addr,
+                    last_updated: now,
+                    last_connected,
+                },
+            );
+        }
+
+        assert_eq!(
+            store.recent_connections(now).collect::<Vec<_>>(),
+            vec![(SocketAddr::from(([8, 8, 8, 8], 8001)), now - ttl)]
+        );
+        assert_eq!(store.entries.len(), 4);
+        assert!(!store.config.path.exists());
     }
 
     #[derive(Deserialize)]

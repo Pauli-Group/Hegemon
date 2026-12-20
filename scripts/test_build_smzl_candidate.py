@@ -30,7 +30,7 @@ class CandidateTests(unittest.TestCase):
         self.network = self.root / "smzl.json"
         self.network.write_bytes(b'{"profile":"mainnet"}\n')
         self.pins = self.root / "smzl.pins.json"
-        self.data = dict(mode="release", version="0.12.0",
+        self.data = dict(mode="release", version="0.12.1",
                          manifest_sha256=candidate.sha(self.network.read_bytes()), extra_pin="abc")
         self.pins.write_text(json.dumps(self.data))
         self.answer = dict(schema="hegemon.smzl-selection.v1", isolated=True,
@@ -114,7 +114,7 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(Path(env["HOME"]), kw["cwd"])
             self.assertNotIn("HEGEMON_SEEDS", env)
             if cmd[1:] == ["--version"]:
-                raw = (Path(cmd[0]).stem + " 0.12.0\n").encode()
+                raw = (Path(cmd[0]).stem + " 0.12.1\n").encode()
             else:
                 self.assertEqual(Path(cmd[0]).stem, "hegemon-node")
                 self.assertEqual(cmd[1:], ["launch-smzl"] + self.argv + ["--check"])
@@ -130,7 +130,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(self.checks, 2)
         result = json.loads(self.receipt.read_bytes())
         self.assertEqual(result["mode"], "release")
-        self.assertEqual(result["version"], "0.12.0")
+        self.assertEqual(result["version"], "0.12.1")
         self.assertFalse(result["publishable"])
         self.assertFalse(result["production_authorized"])
         self.assertEqual(result["node_check"], self.answer)

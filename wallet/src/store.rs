@@ -64,6 +64,8 @@ pub use private_spend_balance::{BalanceAmount, PrivateSpendBalance};
 // notes and the submission journal. Older positional codecs remain frozen and
 // may only be read or explicitly recovered into a separate fresh wallet.
 const FILE_VERSION: u32 = 20;
+// Only wallets that explicitly use the new journal state need a newer reader.
+const ABANDONED_CANDIDATE_FILE_VERSION: u32 = 21;
 const LEGACY_FILE_VERSION_V19: u32 = 19;
 const LEGACY_FILE_VERSION_V18: u32 = 18;
 const LEGACY_FILE_VERSION_V17: u32 = 17;
@@ -99,6 +101,14 @@ where
         ));
     }
     Ok(value)
+}
+
+/// PrivateSpend outputs are recovered in the store, after the mirror has
+/// counted their commitments and ciphertexts.
+#[derive(Default)]
+struct PrivateSpendNoteDelta {
+    recovered: usize,
+    spent: usize,
 }
 
 /// Wallet store - manages encrypted wallet state on disk.
@@ -464,7 +474,9 @@ impl WalletStore {
             .map_err(|_| WalletError::DecryptionFailure)?;
         let plaintext = zeroize::Zeroizing::new(plaintext);
         let mut state: WalletState = match file.version {
-            FILE_VERSION => deserialize_wallet_state(&plaintext)?,
+            FILE_VERSION | ABANDONED_CANDIDATE_FILE_VERSION => {
+                deserialize_wallet_state(&plaintext)?
+            }
             LEGACY_FILE_VERSION_V19 => deserialize_wallet_state_v19(&plaintext)?,
             LEGACY_FILE_VERSION_V18 => deserialize_wallet_state_v18(&plaintext)?,
             LEGACY_FILE_VERSION_V17 => deserialize_wallet_state_v17(&plaintext)?,
@@ -481,10 +493,16 @@ impl WalletStore {
             LEGACY_FILE_VERSION_V6 => deserialize_wallet_state_v6(&plaintext)?,
             other => {
                 return Err(WalletError::Serialization(format!(
-                    "unsupported wallet file version {other} (expected {FILE_VERSION})"
+                    "unsupported wallet file version {other} (maximum {ABANDONED_CANDIDATE_FILE_VERSION})"
                 )));
             }
         };
+        if state.has_abandoned_private_spend() != (file.version == ABANDONED_CANDIDATE_FILE_VERSION)
+        {
+            return Err(WalletError::InvalidState(
+                "wallet version differs from private abandonment journal",
+            ));
+        }
         if file.version < FILE_VERSION && !read_only {
             return Err(WalletError::InvalidState(
                 "legacy wallet is read-only; use explicit bootstrap-recover into a fresh destination, then rescan the intended network; original wallet is preserved",
@@ -518,11 +536,7 @@ impl WalletStore {
             commitment_tree_cache: Mutex::new(None),
         };
         if !read_only
-            && (abandoned_proving
-                || recovered_htlc
-                || recovered_asset
-                || recovered_recovery
-                || file.version != FILE_VERSION)
+            && (abandoned_proving || recovered_htlc || recovered_asset || recovered_recovery)
         {
             store.write_locked()?;
         }
@@ -984,6 +998,7 @@ impl WalletStore {
             }
             mirror.apply_block_on_chain(block, keys, Some(chain_id))
         })
+        .map(|(result, _)| result)
     }
 
     /// Mirror a retained test node's verified canonical actions using an
@@ -1004,7 +1019,7 @@ impl WalletStore {
         block: &Poseidon2V8CanonicalBlock,
         context: crate::poseidon2_v8_sync::LaunchWalletContext,
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
-        self.with_poseidon2_v8_mut_and_block(Some(block), Some((context, true)), |mirror, keys| {
+        self.with_launch_block(block, (context, true), |mirror, keys| {
             mirror.apply_launch_block(block, keys, context)
         })
     }
@@ -1015,7 +1030,7 @@ impl WalletStore {
         block: &Poseidon2V8CanonicalBlock,
         context: crate::poseidon2_v8_sync::LaunchWalletContext,
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
-        self.with_poseidon2_v8_mut_and_block(Some(block), Some((context, false)), |mirror, keys| {
+        self.with_launch_block(block, (context, false), |mirror, keys| {
             mirror.apply_launch_block_for_retained_test(block, keys, context)
         })
     }
@@ -2188,6 +2203,31 @@ impl WalletStore {
         F: FnOnce(&mut Poseidon2V8WalletState, Option<&DerivedKeys>) -> Result<T, WalletError>,
     {
         self.with_poseidon2_v8_mutation(block, launch_context, |mirror, keys, _| func(mirror, keys))
+            .map(|(result, _)| result)
+    }
+
+    fn with_launch_block<F>(
+        &self,
+        block: &Poseidon2V8CanonicalBlock,
+        launch_context: (crate::poseidon2_v8_sync::LaunchWalletContext, bool),
+        func: F,
+    ) -> Result<Poseidon2V8SyncDelta, WalletError>
+    where
+        F: FnOnce(
+            &mut Poseidon2V8WalletState,
+            Option<&DerivedKeys>,
+        ) -> Result<Poseidon2V8SyncDelta, WalletError>,
+    {
+        let (mut delta, private) = self.with_poseidon2_v8_mutation(
+            Some(block),
+            Some(launch_context),
+            |mirror, keys, _| func(mirror, keys),
+        )?;
+        // Mirror counts already cover rewards and ordinary V8 notes. Only
+        // add the separate PrivateSpend journal's ownership transitions.
+        delta.recovered = delta.recovered.saturating_add(private.recovered);
+        delta.spent = delta.spent.saturating_add(private.spent);
+        Ok(delta)
     }
 
     fn with_poseidon2_v8_mutation<F, T>(
@@ -2195,7 +2235,7 @@ impl WalletStore {
         block: Option<&Poseidon2V8CanonicalBlock>,
         launch_context: Option<(crate::poseidon2_v8_sync::LaunchWalletContext, bool)>,
         func: F,
-    ) -> Result<T, WalletError>
+    ) -> Result<(T, PrivateSpendNoteDelta), WalletError>
     where
         F: FnOnce(
             &mut Poseidon2V8WalletState,
@@ -2262,6 +2302,7 @@ impl WalletStore {
                 }
             }
         };
+        let mut private = PrivateSpendNoteDelta::default();
         let reconcile_and_write = (|| {
             let mut observed_actions = Vec::new();
             if let Some(block) = block {
@@ -2274,6 +2315,7 @@ impl WalletStore {
                         &state.private_spend_issued,
                         context,
                     )?;
+                    private.recovered = recovered.len();
                     state.private_spend_notes.extend(recovered);
                     state.recover_asset_spend_block(context, block)?;
                     state.recover_recovery_block(context, block)?;
@@ -2306,7 +2348,11 @@ impl WalletStore {
                 poseidon2_v8.canonical_hash(note.created_height) == Some(note.created_block_hash)
             });
             for note in private_spend_notes {
-                note.spent = poseidon2_v8.has_canonical_nullifier(note.nullifier);
+                let spent = poseidon2_v8.has_canonical_nullifier(note.nullifier);
+                if spent && !note.spent {
+                    private.spent += 1;
+                }
+                note.spent = spent;
             }
             state.reconcile_private_spend_attempts(&observed_actions)?;
             state.reconcile_asset_spend_state()?;
@@ -2340,7 +2386,7 @@ impl WalletStore {
             state.private_spend_relation_digest = previous_private_pin;
             return Err(error);
         }
-        Ok(result)
+        Ok((result, private))
     }
 
     fn write_locked(&self) -> Result<(), WalletError> {
@@ -2367,7 +2413,11 @@ impl WalletStore {
             )
             .map_err(|_| WalletError::EncryptionFailure)?;
         let file = WalletFile {
-            version: FILE_VERSION,
+            version: if state.has_abandoned_private_spend() {
+                ABANDONED_CANDIDATE_FILE_VERSION
+            } else {
+                FILE_VERSION
+            },
             salt: self.salt,
             nonce,
             ciphertext,
@@ -6967,7 +7017,7 @@ impl WalletStore {
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
         let context = token.context();
         token.authorize(context, block.height, 1)?;
-        self.with_poseidon2_v8_mut_and_block(Some(block), Some((context, false)), |mirror, keys| {
+        self.with_launch_block(block, (context, false), |mirror, keys| {
             mirror.apply_private_spend_development_block(block, keys, token)
         })
     }
@@ -6987,6 +7037,7 @@ impl WalletStore {
             }
             mirror.ensure_launch_genesis(context.genesis_hash(), stablecoin_root, note_root)
         })
+        .map(|(result, _)| result)
     }
     pub fn apply_private_spend_source_block(
         &self,
@@ -6995,7 +7046,7 @@ impl WalletStore {
     ) -> Result<Poseidon2V8SyncDelta, WalletError> {
         let context = token.context();
         token.authorize(context, block.height, 1)?;
-        self.with_poseidon2_v8_mut_and_block(Some(block), Some((context, true)), |mirror, keys| {
+        self.with_launch_block(block, (context, true), |mirror, keys| {
             mirror.apply_private_spend_source_block(block, keys, context)
         })
     }

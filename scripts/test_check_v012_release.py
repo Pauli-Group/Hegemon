@@ -18,7 +18,7 @@ class Controls(unittest.TestCase):
     def test_source_contract(self):
         data = check.contract()
         self.assertEqual(data["identity"]["proof"], "SMZL")
-        self.assertEqual(data["identity"]["version"], "0.12.0")
+        self.assertEqual(data["identity"]["version"], "0.12.1")
         self.assertEqual(data["identity"]["mode"], "release")
         self.assertEqual(data["final_identity"], data["identity"])
         self.assertIsNone(data["approval"])

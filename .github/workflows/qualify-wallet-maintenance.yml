@@ -1,0 +1,122 @@
+name: Qualify wallet maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA of the separate wallet candidate based on v0.12.0
+        required: true
+        type: string
+      version:
+        description: Wallet-only version (0.12.2 or later in the 0.12 series)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  WALLET_VERSION: ${{ inputs.version }}
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require a branch controller and exact candidate commit
+        shell: bash
+        run: |
+          test "$GITHUB_REF_TYPE" = branch
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$WALLET_VERSION" =~ ^0\.12\.([2-9]|[1-9][0-9]+)$ ]]
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run classifier and packaging regression tests
+        run: python3 -I -B controller/scripts/test_check_wallet_maintenance.py
+      - name: Reject any unreviewed change from the pinned release
+        run: |
+          python3 -I -B controller/scripts/check_wallet_maintenance.py source \
+            --source candidate --source-sha "$SOURCE_SHA" --version "$WALLET_VERSION"
+
+  qualify:
+    needs: classify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-x86_64
+            runner: macos-15-intel
+          - platform: windows-x86_64
+            runner: windows-2025
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      CARGO_BUILD_JOBS: '2'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+      - name: Install macOS dependencies
+        if: matrix.platform == 'macos-arm64'
+        run: brew install protobuf
+      - name: Install pinned Intel macOS protoc
+        if: matrix.platform == 'macos-x86_64'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v33.2/protoc-33.2-osx-x86_64.zip
+          echo 'dba51cfcc85076d56e7de01a647865c5a7f995c3dce427d5215b53e50b7be43f  protoc.zip' | shasum -a 256 -c -
+          unzip -q protoc.zip -d protobuf
+          echo "$RUNNER_TEMP/protobuf/bin" >> "$GITHUB_PATH"
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install llvm -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install protoc -y
+          exit $LASTEXITCODE
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        with:
+          toolchain: '1.91.1'
+          components: rust-src
+      - name: Recheck source, test wallet and walletd, verify and package three binaries
+        run: |
+          python3 -I -B controller/scripts/check_wallet_maintenance.py qualify \
+            --source candidate --source-sha "$SOURCE_SHA" --version "$WALLET_VERSION" \
+            --platform "$PLATFORM" --output-dir wallet-artifacts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wallet-maintenance-${{ matrix.platform }}
+          path: wallet-artifacts/
+          if-no-files-found: error

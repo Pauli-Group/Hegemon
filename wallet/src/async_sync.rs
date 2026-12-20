@@ -890,20 +890,16 @@ mod tests {
 
     fn release_rpc_fixture() -> (serde_json::Value, serde_json::Value, [u8; 32], [u8; 32]) {
         use serde_json::json;
-        let manifest: serde_json::Value = serde_json::from_str(include_str!(
-            "../../config/testnet/0.11/network-manifest.json"
-        ))
-        .unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../config/mainnet/0.12/smzl.json")).unwrap();
         let release: serde_json::Value =
-            serde_json::from_str(include_str!("../../config/testnet/0.11/release-v0115.json"))
-                .unwrap();
-        let source: serde_json::Value =
-            serde_json::from_str(include_str!("../../config/v011-release-successor.json")).unwrap();
+            serde_json::from_str(include_str!("../../config/mainnet/0.12/smzl.pins.json")).unwrap();
         let chain = parse_hash_32(release["chain_id"].as_str().unwrap()).unwrap();
         let genesis = parse_hash_32(release["genesis_hash"].as_str().unwrap()).unwrap();
         let config = json!({
-            "chainId": release["chain_id"], "networkProfile": "pre-mainnet", "networkManifest": manifest,
-            "networkManifestDigest": format!("0x{}", source["current_identity"]["manifest_digest"].as_str().unwrap())
+            "chainId": format!("0x{}", hex::encode(chain)),
+            "networkProfile": release["network"], "networkManifest": manifest,
+            "networkManifestDigest": format!("0x{}", release["manifest_digest"].as_str().unwrap())
         });
         let parameters = json!({
             "relation_digest": hex::encode(transaction_circuit::private_spend::relation_digest()),

@@ -548,7 +548,7 @@ and the [v0.11.3 release checklist](docs/releases/v0.11.3.md).
 
 ### Independent transaction proofs and proof sidecars (product block path)
 
-For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.0 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
+For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.1 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
 The experimental dependency build uses release-evidence/v0.12-smzl-8773b738.
 The generation receipt names the parent that ran the five disposable proof
 cases. Check the 41 source hashes and the locked relation again at the
@@ -644,6 +644,46 @@ intermediate root with a correct final tip, and cover reward maturity across
 restart/reorg, reservations and exact balance formatting. This maintenance
 reuses unchanged proof/formal evidence; it does not change proof verification,
 wallet serialization, encryption/KDF parameters or consensus.
+
+#### Wallet-only maintenance qualification
+
+The combined v0.12.1 node and wallet release stays on the full release workflow. For a later wallet-only patch use the separate read-only workflow in .github/workflows/qualify-wallet-maintenance.yml. Its controller runs outside the candidate checkout. Review the exact changed wallet file hashes and the wallet-local version against the controller's pinned baseline before dispatch. The initial template uses the v0.12.0 baseline and the reviewed wallet changes. A different baseline or different files require a new controller review. A version string alone never makes a patch eligible.
+
+In the controller run `python3 -I -B scripts/check_wallet_maintenance.py source --source ../candidate --source-sha FULL_SHA --version 0.12.2` with a clean full checkout. Use the same source_sha and version for workflow dispatch on the reviewed controller branch. Each host tests and packages wallet, private-spend and walletd. Verify each downloaded archive with the same controller and the digest reported by the job. For example, run `python3 -I -B scripts/check_wallet_maintenance.py verify --source ../candidate --source-sha FULL_SHA --version 0.12.2 --platform linux-x86_64 --archive PATH --sha256 DIGEST_FROM_RUN_SUMMARY --extract NEW_DIRECTORY`. Repeat with windows-x86_64, macos-arm64 and macos-x86_64. The workflow has no write or publication permission. It cannot qualify a node, new dependency set, proof change or network edit.
+
+#### Wallet status and sync in v0.12.1
+
+`wallet status` uses `WalletStore::private_spend_balance` for the pinned
+native mirror and prints legacy balances separately. The block mutation
+reports recovered PrivateSpend outputs and newly spent inputs after the
+wallet has reconciled and saved them. The mirror already counts their
+commitments and ciphertexts. `node-sync` reports changes during this pass,
+including both private notes and native rewards. An empty pass leaves
+the saved balance intact.
+
+#### Abandoning expired local PrivateSpend candidates
+
+After authenticated sync, `private-spend abandon-expired ID [ID ...]`
+requires a connected node reporting sync complete, no higher sync target and
+the exact wallet tip height and hash. The operator must use a trusted node
+and confirm no other copy exported or submitted the selected payments.
+The V20 journal records inputs and public statements. It cannot establish
+the hidden operation type or exclude a divergent copy.
+
+With the writer lock held, check the pinned network and tip, each canonical
+reference and action binding, live reservation conflicts, unspent ordinary
+HGN inputs and their canonical witnesses. Only unmined `Candidate` records
+with tip height greater than the reference height plus the shared window
+qualify. Reject associated handoffs and secret releases. A detached mined
+receipt moves a candidate to `SubmissionUncertain`. An invalid ID aborts the
+whole selection. One encrypted write records every selected abandonment.
+The CLI never exports or submits during abandonment.
+
+Use `cargo test --locked -p wallet --lib private_spend_journal::expiry_tests`
+and `cargo test --locked -p wallet --bin private-spend` to exercise expiry,
+reopening, replacement, rollback, rejected batches and CLI preconditions.
+The synthetic retained actions test framing and accounting. No proof is
+generated or broadcast in the expiry tests.
 
 #### Ongoing native HGN correction (October22,2026)
 
@@ -1998,9 +2038,19 @@ Once an authenticated PQ connection is established, peers exchange bounded coord
 * `RelayRegistration { reachable }` publishes the sender's own candidates. An unspecified-IP entry is a listening-port hint only: the receiver combines the claimed port with the IP observed on the authenticated transport. An explicit entry is accepted only when its IP equals that observed IP. The receiver never treats the inbound TCP source port as reusable and never lets this self-registration path inject an unrelated host.
 * `PunchRequest` and `PunchResponse` provide bounded coordination hooks, but there is no implemented relay data plane or complete simultaneous-open NAT hole-punch flow.
 
-Nodes persist learned addresses under the native `--base-path` in `<base-path>/pq-peers.bin`. Learned-address admission occurs before persistence or propagation and retains at most 1,024 endpoints globally and four endpoints per IP; startup applies the same admission rule in peer-store recency order so previously successful or recently learned endpoints survive before older entries. Successfully connected cached peers are eligible for a bounded persistent reconnect sample; learned-only endpoints remain bounded one-off candidates. Cached startup targets admit at most one endpoint per IP. Explicit imported peers and configured seeds remain endpoint-addressed, and their IPs are reserved before cached endpoints are selected, so a stale cached port cannot suppress an operator-supplied endpoint on the same host. Disconnect bookkeeping refreshes cache lifetime without pretending the disconnect was a new successful connection.
+Nodes persist learned addresses under the native `--base-path` in `<base-path>/pq-peers.bin`. Learned-address admission occurs before persistence or propagation and retains at most 1,024 endpoints globally and four endpoints per IP; startup applies the same admission rule in peer-store recency order so previously successful or recently learned endpoints survive before older entries. At startup up to eight recently successful endpoints receive the first dial attempts. Other learned contacts enter bounded rotation. Cached startup targets admit at most one endpoint per IP. Explicit imported peers and configured seeds remain endpoint-addressed, and their IPs are reserved before cached endpoints are selected, so a stale cached port cannot suppress an operator-supplied endpoint on the same host. Disconnect bookkeeping refreshes cache lifetime without pretending the disconnect was a new successful connection.
 
-Every 60 seconds, the service requests addresses from a rotating batch of at most eight connected peers and then reserves at most four learned dials. Learned candidates are sorted and selected through a rotating cursor, so an unreachable prefix cannot monopolize every batch. One-off attempts are deduplicated by endpoint and limited to one in-flight attempt per IP, capped at sixteen concurrent attempts, bounded by a ten-second TCP connect timeout plus the existing handshake timeout, and placed on endpoint and shared-IP exponential failure backoff from 30 seconds up to 15 minutes. Admission of an outbound connection clears stale retry history while that session is live; inbound transport source ports do not clear outbound retry state, and an admitted one-off session's eventual disconnect starts a fresh endpoint/IP cooldown. These controls prevent a stale or adversarial list of changing ports on one host from occupying retained state or bypassing retry delay while leaving other IPs selectable. Configured seeds and recently successful peers keep their persistent reconnect loops. Expected remote-close I/O kinds are warning-level disconnect diagnostics; unrelated transport and protocol errors remain error-level. A zero `max_peers` value means unlimited admission and does not disable discovery.
+Every 60 seconds, the service requests addresses from a rotating batch of at most eight connected peers and then reserves at most four learned dials. Learned candidates are sorted and selected through a rotating cursor, so an unreachable prefix cannot monopolize every batch. One-off attempts are deduplicated by endpoint and limited to one in-flight attempt per IP, capped at sixteen concurrent attempts, bounded by a ten-second TCP connect timeout plus the existing handshake timeout, and placed on endpoint and shared-IP exponential failure backoff from 30 seconds up to 15 minutes. Admission of an outbound connection clears stale retry history while that session is live; inbound transport source ports do not clear outbound retry state, and an admitted one-off session's eventual disconnect starts a fresh endpoint/IP cooldown. These controls prevent a stale or adversarial list of changing ports on one host from occupying retained state or bypassing retry delay while leaving other IPs selectable. Explicit imports, relays and numeric local tunnels retain persistent reconnects. Expected remote-close I/O kinds are warning-level disconnect diagnostics; unrelated transport and protocol errors remain error-level. A zero `max_peers` value means unlimited admission and does not disable discovery.
+
+Public bootstrap uses up to two seed connections at once. Startup gives cached contacts a two-second head start, or seven seconds when attempting eight. A two-second check releases public seed connections at eight distinct non-seed outbound IPs that have maintained an authenticated connection for at least five seconds. The node resumes seed dialing below four. A small peer limit or too few reachable listeners can keep bootstrap active. Intentional seed release does not create a failure penalty. Repeated connection failures still back off. When public seeds or DNS names are configured, inbound admission leaves room for ten outbound peers or half the peer limit rounded up, whichever is smaller. Each live outbound connection fills one of those places. The same admission check protects pending one-off dials up to one eighth of the peer limit. The larger reservation applies and the overall limit stays unchanged. Until a public seed is connected or four stable distinct non-seed routes exist, the final slot is protected against inbound and learned connections, including handshakes already in flight. Explicit operator-pinned links take precedence.
+
+DNS resolution runs off the connection loop for up to eight operator-supplied names. Each name has a five-second lookup budget and at most one outstanding resolver job. Up to four public addresses per name and sixteen overall are interleaved across names and address families. A nonempty result replaces the last DNS snapshot every five minutes. A total failure preserves the previous results and retries after 30 seconds. Numeric seeds remain independent. Adding independent DNS operators requires deliberate configuration. This software does not create new public DNS services.
+
+A solicited GetAddr reply can carry up to 32 addresses. The older 16-address request remains supported. Unsolicited announcements retain the 16-address limit. One solicited reply within 30 seconds has an allowance separate from the ordinary five-second announcement limit. Responses prefer active outbound connections by age and then recently successful cached contacts, with one endpoint per IP and preference for distinct IPv4 /24 or IPv6 /48 prefixes. Ordinary responses may also offer learned endpoints or a public listening address.
+
+At capacity the listener can answer one GetAddr request on a separate authenticated connection. It offers only verified public contacts and closes the connection within five seconds including handshake time. It permits at most 32 simultaneous callers and 32 starts per rolling second with a five-second per-IP cooldown. No suitable referral, budget exhaustion or a restricted loopback rehearsal causes refusal. That path accepts no gossip or transaction traffic. Previously reachable contacts can become unavailable.
+
+For local validation run `cargo test --locked -p network` and build the dev-capable native binary with `cargo build --locked -p hegemon-node --bin hegemon-node --no-default-features`. Run `python3 scripts/test_v012_mesh.py --node target/debug/hegemon-node --out /tmp/mesh-new` with a fresh output path. It uses disposable local development stores, two hubs and 100 workers with configured links. It checks block propagation after both hubs leave and catch-up after three workers restart. This measures an established mesh. Separate authenticated transport tests cover a full listener, peer selection and cold-start referrals.
 
 `HEGEMON_SEEDS` remains the bootstrap mechanism; operators should use `HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"` unless the approved seed list has deliberately rotated. All miners on one network must share that list to avoid partitions and forks. Mining hosts must keep NTP or chrony enabled because future-skewed PoW timestamps are rejected.
 

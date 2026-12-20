@@ -380,6 +380,21 @@ where
         }
     }
 
+    /// Read one frame at a frame boundary. Reject an oversized length prefix
+    /// before the codec reserves its body. Drop the connection on cancellation.
+    pub(crate) async fn recv_bounded(
+        &mut self,
+        max_encrypted_len: usize,
+    ) -> Result<Option<WireMessage>, NetworkError> {
+        let previous = self.stream.codec().max_frame_length();
+        self.stream
+            .codec_mut()
+            .set_max_frame_length(previous.min(max_encrypted_len));
+        let result = self.recv().await;
+        self.stream.codec_mut().set_max_frame_length(previous);
+        result
+    }
+
     async fn send_raw(&mut self, bytes: &[u8]) -> Result<(), NetworkError> {
         if bytes.len() > wire::MAX_HANDSHAKE_FRAME_LEN {
             return Err(NetworkError::Handshake("handshake frame too large"));

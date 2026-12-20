@@ -61,6 +61,64 @@ The sync engine (`wallet node-sync`/`wallet node-daemon`) performs the following
 
 The daemon repeats that loop continuously (subscriptions or polling), while `wallet node-sync` runs it once. Address issuance and spending are unavailable in watch-only mode.
 
+### PrivateSpend balance and incoming payments
+
+`wallet status` shows the synced block, available and reserved HGN, immature
+rewards, and separate conditional and treasury amounts. It reports the same
+saved native inventory as `private-spend status` at the same tip. Legacy
+balances appear separately. `wallet status --no-sync` reads the saved
+snapshot. A watch-only or uninitialized wallet cannot establish the full
+balance.
+
+`wallet node-sync` reports native and legacy changes separately. A zero
+count means that pass found no new changes in that category. Check the
+balance with `wallet status` and compare the synced height with the expected
+payment block. A missing payment still needs a local check of the address
+and registered index. Keep the original encrypted wallet and backups.
+
+### Expired local PrivateSpend payments
+
+This procedure requires a build that lists `abandon-expired` in
+`private-spend --help`. The original v0.12.0 binary lacks this command.
+For future payments, build and submit one `ordinary` payment at a time.
+A payment built against block R can be included through R+13. Once the node
+has processed that block, its next block is too late.
+
+Use only the single current full wallet and a trusted, connected, fully
+synced node. Close other wallet processes and back up the encrypted wallet
+offline. **Stop if any copy may have exported the action or sent it to a
+node.** A local journal cannot account for other copies. Preserve unresolved
+attempts and reconcile them before making another payment. Never export a
+stale candidate, retry an uncertain submission or restore a backup to clear
+reservations.
+
+Keep the same `--wallet`, `--manifest`, `--genesis` and `--rpc` options
+before each subcommand. For example, with those paths and hashes already
+set in your shell, review the local attempt IDs first.
+
+```sh
+private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" status
+```
+
+Select only your own unmined ordinary payments marked `Candidate mined=None`
+whose `last_possible_inclusion` is at or below the synced height.
+Use the 64-hex attempt IDs printed by `attempts` or `status`. In this example
+`ID1` and `ID2` hold two such IDs. Supply one or more explicitly.
+
+```sh
+private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" abandon-expired "$ID1" "$ID2"
+private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" status
+```
+
+The wallet checks every ID before releasing any reservation. It sends no
+payment. Success writes wallet format **V21**, which older tools cannot open.
+Back up the updated wallet and keep older copies offline. Check for
+`Abandoned`, `reservation_active=false` and the expected available balance.
+If a write reports an I/O error, reopen the same wallet and inspect `status`
+before doing anything else. A chain rollback can reactivate a hold. The
+wallet keeps the original action in its encrypted history and permanently
+blocks its export and submission. `cancel` remains limited to `Prepared`.
+
 ### Initiating payments
 
 `wallet node-send` consumes a JSON document that lists recipients (address/value/asset/memo). The command selects local notes, computes fees/change, proves the transaction with the `transaction_circuit`, encrypts the note plaintexts, and submits it to the node. Pending nullifiers are cached inside the store so the daemon can mark them as mined once the node reports them in the nullifier set. The wallet retains outgoing note openings for local accounting and later purge. Use `wallet status` at any time to view balances and pending transaction confirmations.
