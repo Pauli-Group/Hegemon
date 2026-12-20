@@ -429,19 +429,19 @@ Operators follow [runbooks/security_testing.md](runbooks/security_testing.md) wh
 
 ## Getting started
 
-### Join the public v0.11 pre-mainnet
+### Join mainnet
 
-Download the [v0.11.1 release](https://github.com/Pauli-Group/Hegemon/releases/tag/v0.11.1)
-and follow the [joining guide](config/testnet/0.11/README.md). For source builds,
-use tag `v0.11.1` and its `./start.sh`; release archives use `python3 start.py`.
-Both launchers select `--network pre-mainnet` and the frozen network manifest.
-A bare node or `--dev` selects a different chain, even with the public seeds.
+Download [v0.12.2](https://github.com/HegemonProtocol/Hegemon/releases/tag/v0.12.2)
+and follow the [mainnet guide](docs/releases/V0.12.md). Verify the checksums,
+manifest and genesis. Use the matching release pins for the offline check.
+For a mainnet upgrade, keep the existing mainnet directory. When leaving an
+older network, preserve its store separately and use a fresh mainnet directory.
+Disable services that retry the retired pre-mainnet launcher.
 
-Start as a syncing relay and verify genesis
-`0xd9a8cfc158790b0251c7493d7261da771f7d57be63bce750ba8c1af5d92a9ad3`
-before mining. Preserve old wallets and databases; choose a new data directory
-if a previous node used the wrong network. The development examples below are
-for isolated local chains, not joining public v0.11.
+All miners should share the approved
+`HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"`
+to avoid forks. Enable NTP or chrony to avoid future timestamp rejection.
+The examples below use isolated development chains.
 
 ### Building the Native Node for local development
 

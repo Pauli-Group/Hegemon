@@ -261,6 +261,7 @@ pub(crate) fn start_native_p2p(node: Arc<NativeNode>, config: &NativeConfig) -> 
     if isolated_smzl_transport(config) {
         service.restrict_to_loopback_seeds()?;
     }
+    service.validate_seed_context()?;
     let sync_handle = service.register_protocol(NATIVE_SYNC_PROTOCOL_ID);
     service.set_peer_count_observer(Arc::clone(&node.network_peer_count));
     service.set_peer_snapshot_observer(Arc::clone(&node.network_peer_snapshot));

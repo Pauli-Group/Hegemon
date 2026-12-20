@@ -43,7 +43,7 @@ impl P2PService {
         let mut used_ips =
             HashSet::from([requester.ip().to_canonical(), self.addr.ip().to_canonical()]);
         used_ips.extend(self.advertised_addrs.iter().map(|a| a.ip().to_canonical()));
-        let mut eligible = |addr: &SocketAddr| {
+        let eligible = |addr: &SocketAddr| {
             is_dialable_addr(*addr)
                 && advertised.is_none_or(|prior| !prior.contains(addr))
                 && self
@@ -57,8 +57,8 @@ impl P2PService {
                 && used_ips.insert(addr.ip())
         };
 
-        // Only the outbound admission path supplies either form of evidence.
-        // A connected inbound socket's source port is never a candidate.
+        // Both normal and overflow requests require an outbound success.
+        // Neither an announcement nor an inbound source port is evidence.
         let mut verified: Vec<_> = self
             .outbound_since
             .iter()
@@ -73,20 +73,10 @@ impl P2PService {
         let mut addresses: Vec<_> = verified
             .into_iter()
             .map(|(_, addr)| addr)
-            .filter(&mut eligible)
+            .filter(eligible)
             .collect();
-        let verified_count = addresses.len();
-        if advertised.is_some() && verified_count < limit {
-            addresses.extend(self.learned_addresses.iter().copied().filter(eligible));
-        }
-
-        // Keep the verified prefix intact even when a learned address would
-        // introduce a new subnet. Seeds fill spare slots within each tier.
-        let (verified, learned) = addresses.split_at_mut(verified_count);
-        for tier in [verified, learned] {
-            prefer_distinct_subnets(tier);
-            tier.sort_by_key(|addr| self.resolved_seed_ips.contains(&addr.ip()));
-        }
+        prefer_distinct_subnets(&mut addresses);
+        addresses.sort_by_key(|addr| self.resolved_seed_ips.contains(&addr.ip()));
         addresses.truncate(limit);
         addresses
     }
@@ -144,7 +134,6 @@ mod tests {
         service.resolved_seed_ips.insert(seed.ip());
         service.peer_store.record_connected(cached).unwrap();
         service.peer_store.record_connected(newer).unwrap();
-        service.peer_store.record_learned([learned]).unwrap();
         service.admit_learned_addresses([cached, newer, learned]);
         assert_eq!(
             service.verified_referrals(requester, 32),
@@ -152,11 +141,15 @@ mod tests {
         );
         assert_eq!(
             service.referral_addresses(requester, 32, &HashSet::new()),
-            [older, newer, cached, seed, learned]
+            [older, newer, cached, seed]
         );
         assert_eq!(
             service.referral_addresses(requester, 1, &HashSet::new()),
             [older]
+        );
+        assert_eq!(
+            service.referral_addresses(requester, 2, &HashSet::from([older, newer])),
+            [cached, seed],
         );
         assert!(service.verified_referrals(requester, 0).is_empty());
     }
@@ -184,11 +177,15 @@ mod tests {
             addr("2001:db8::1"),
             SocketAddr::new(addr("1.0.0.1").ip(), 0),
         ];
-        service.learned_addresses.extend(blocked);
-        service.learned_addresses.extend([failed, alternate, good]);
-        service.peer_store.record_connected(failed).unwrap();
+        for address in blocked {
+            service.outbound_since.insert(address, Instant::now());
+        }
+        service.admit_learned_addresses([failed, alternate, good]);
+        for address in [failed, alternate, good] {
+            service.peer_store.record_connected(address).unwrap();
+        }
         service.record_dial_failure(failed);
-        assert!(service.verified_referrals(requester, 32).is_empty());
+        assert_eq!(service.verified_referrals(requester, 32), [good]);
         assert_eq!(
             service.referral_addresses(requester, 32, &HashSet::new()),
             [good]
@@ -207,23 +204,40 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_responses_fill_to_cap_from_admitted_distinct_ips_only() {
+    fn learned_only_endpoints_do_not_fill_either_response() {
+        let mut service = test_service("verified-only", 8);
+        let requester = addr("9.9.9.9");
+        let learned = addr("1.1.1.1");
+        service.admit_learned_addresses([learned]);
+        service.peer_store.record_disconnected(learned).unwrap();
+        assert!(
+            service
+                .referral_addresses(requester, 32, &HashSet::new())
+                .is_empty()
+        );
+        assert!(service.verified_referrals(requester, 32).is_empty());
+        service.peer_store.record_connected(learned).unwrap();
+        assert_eq!(
+            service.referral_addresses(requester, 32, &HashSet::new()),
+            [learned]
+        );
+        assert_eq!(service.verified_referrals(requester, 32), [learned]);
+    }
+
+    #[test]
+    fn both_responses_cap_distinct_verified_ips() {
         let mut service = test_service("bounded-referrals", 8);
         let requester = addr("9.9.9.9");
-        let verified = addr("8.8.8.8");
-        service.outbound_since.insert(verified, Instant::now());
-        service.admit_learned_addresses(
-            (1..=40).flat_map(|i| {
-                [30333, 30334].map(move |port| SocketAddr::from(([8, 8, 8, i], port)))
-            }),
-        );
-        // A learned-only record on disk has not passed this session's admission.
-        let unadmitted = addr("1.0.0.1");
-        service.peer_store.record_learned([unadmitted]).unwrap();
+        let now = Instant::now();
+        for i in 1..=40 {
+            for port in [30333, 30334] {
+                service
+                    .outbound_since
+                    .insert(SocketAddr::from(([8, 8, 8, i], port)), now);
+            }
+        }
         let ordinary = service.referral_addresses(requester, usize::MAX, &HashSet::new());
         assert_eq!(ordinary.len(), 32);
-        assert_eq!(ordinary[0], verified);
-        assert!(!ordinary.contains(&unadmitted));
         assert_eq!(
             ordinary
                 .iter()
@@ -232,10 +246,7 @@ mod tests {
                 .len(),
             32
         );
-        assert_eq!(
-            service.verified_referrals(requester, usize::MAX),
-            [verified]
-        );
+        assert_eq!(service.verified_referrals(requester, usize::MAX), ordinary);
     }
 
     #[test]

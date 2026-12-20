@@ -146,7 +146,7 @@ def exercise(node, home, report, with_smoke):
     pins = json.loads(PINS.read_bytes())
     raw = MANIFEST.read_bytes()
     manifest = json.loads(raw)
-    require(pins["mode"] == "release" and pins["version"] == "0.12.1" and pins["proof"] == "SMZL"
+    require(pins["mode"] == "release" and pins["version"] == "0.12.2" and pins["proof"] == "SMZL"
             and pins["manifest_sha256"] == sha256(raw)
             and pins["funding_sha256"] == sha256(manifest["funding_address"].encode())
             and pins["genesis_message_sha256"] == manifest["genesis_message_sha256"]

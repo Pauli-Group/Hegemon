@@ -422,7 +422,10 @@ mod tests {
     async fn referral_request_controls_size_and_legacy_announcements_stay_small() {
         let mut s = test_service("bounded-reply", 8);
         let (cmd, _rx) = mpsc::channel(8);
-        s.admit_learned_addresses((1..=48).map(|n| ([9, 9, n, 1], 30333).into()));
+        for n in 1..=48 {
+            s.outbound_since
+                .insert(([9, 9, n, 1], 30333).into(), Instant::now());
+        }
         for (id, limit, expected) in [(1, 16, 16), (2, 32, 32), (3, 255, 32)] {
             let mut rx = attach(
                 &mut s,
@@ -473,14 +476,14 @@ mod tests {
         };
         s.request_addresses([1; 32]).await;
         s.handle_coordination([1; 32], msg(1, 1), cmd.clone()).await;
-        assert_eq!(s.learned_addresses.len(), 1);
+        assert_eq!(s.candidates.len(), 1);
         assert!(s.awaiting_referral.contains_key(&[1; 32]));
         s.handle_coordination([1; 32], msg(2, 33), cmd.clone())
             .await;
         assert!(s.awaiting_referral.is_empty());
-        assert_eq!(s.learned_addresses.len(), 33);
+        assert_eq!(s.candidates.len(), 33);
         s.handle_coordination([1; 32], msg(34, 34), cmd).await;
-        assert_eq!(s.learned_addresses.len(), 33);
+        assert_eq!(s.candidates.len(), 33);
     }
 
     #[tokio::test]
@@ -494,14 +497,14 @@ mod tests {
                 .collect(),
         };
         s.handle_coordination([1; 32], reply(), cmd.clone()).await;
-        assert!(s.learned_addresses.is_empty());
+        assert!(s.candidates.len() == 0);
         s.request_addresses([1; 32]).await;
         assert!(matches!(
             rx.try_recv().unwrap().msg,
             WireMessage::Coordinate(CoordinationMessage::GetAddr { limit: 32 })
         ));
         s.handle_coordination([1; 32], reply(), cmd.clone()).await;
-        assert_eq!(s.learned_addresses.len(), 32);
+        assert_eq!(s.candidates.len(), 32);
         assert!(s.awaiting_referral.is_empty());
         // A v0.12.0 peer can immediately advertise its listening address.
         // Preserve the ordinary one-announcement budget after a requested reply.
@@ -515,7 +518,7 @@ mod tests {
                 cmd.clone(),
             )
             .await;
-            assert_eq!(s.learned_addresses.contains(&advertised), ip == 9);
+            assert_eq!(s.candidates.contains(&advertised), ip == 9);
         }
         assert!(s.inflight_dial_addresses.is_empty());
     }

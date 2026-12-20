@@ -27,7 +27,7 @@ class Selection(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("control")
-        self.product.write_text('pub const RELEASE_VERSION: &str = "0.12.1";')
+        self.product.write_text('pub const RELEASE_VERSION: &str = "0.12.2";')
         self.target = "x86_64-unknown-linux-gnu"
         self.rows = []
         for package, name in profile.PRIVATE_LAUNCH_ARTIFACTS:

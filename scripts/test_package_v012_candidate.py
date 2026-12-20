@@ -51,12 +51,12 @@ class PackageTests(unittest.TestCase):
             (self.root / path).write_bytes(raw)
             self.manifest["artifacts"].append(dict(package=package, binary=binary, path=path,
                                                   size=len(raw), sha256=pkg.sha(raw), native_format=self.native_format))
-            self.versions[binary] = binary + " 0.12.1"
+            self.versions[binary] = binary + " 0.12.2"
         source_raw = json.dumps(self.manifest, sort_keys=True).encode()
         (self.release / "hegemon-release-artifacts.json").write_bytes(source_raw)
         self.digest = pkg.sha(source_raw)
         self.receipt = dict(schema="hegemon.smzl-candidate.v1", mode="release",
-                            version="0.12.1", publishable=False, production_authorized=False,
+                            version="0.12.2", publishable=False, production_authorized=False,
                             isolated=True, build_command=["bash", "scripts/build_release_artifacts.sh", *self.flags],
                             cargo_net_offline=True, rustc=self.rust, cargo_build_jobs=5,
                             rustup_toolchain="1.91.1", pins_sha256=pkg.sha((self.root / pkg.PINS).read_bytes()),

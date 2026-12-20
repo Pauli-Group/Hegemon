@@ -133,83 +133,84 @@ async fn gossip_crosses_tcp_boundary() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn address_exchange_teaches_new_peers() {
-    let addr_a = local_addr();
-    let addr_b = local_addr();
-    let addr_c = local_addr();
-    let suffix = random::<u64>();
+async fn unverified_suggestion_stays_local_across_authenticated_tcp_sessions() {
+    use network::p2p::{Connection, CoordinationMessage, WireMessage};
+    use tokio::net::TcpStream;
 
-    let identity_a = PeerIdentity::generate(b"addr-exchange-a");
-    let identity_b = PeerIdentity::generate(b"addr-exchange-b");
-    let identity_c = PeerIdentity::generate(b"addr-exchange-c");
-    let public_a = public_advertised_addr(1, addr_a.port());
-    let public_b = public_advertised_addr(2, addr_b.port());
-    let public_c = public_advertised_addr(3, addr_c.port());
+    async fn sync_messages(peer: &mut Connection<TcpStream>) {
+        peer.send(WireMessage::Ping).await.unwrap();
+        loop {
+            match peer.recv().await.unwrap().unwrap() {
+                WireMessage::Pong => return,
+                WireMessage::Ping => peer.send(WireMessage::Pong).await.unwrap(),
+                WireMessage::Coordinate(
+                    CoordinationMessage::GetAddr { .. }
+                    | CoordinationMessage::RelayRegistration { .. },
+                ) => {}
+                message => panic!("unexpected forwarding: {message:?}"),
+            }
+        }
+    }
 
-    let path_a = std::env::temp_dir().join(format!("p2p_integration_addr_a_{suffix}.bin"));
-    let path_b = std::env::temp_dir().join(format!("p2p_integration_addr_b_{suffix}.bin"));
-    let path_c = std::env::temp_dir().join(format!("p2p_integration_addr_c_{suffix}.bin"));
-
-    let service_a = P2PService::new(
-        identity_a,
-        addr_a,
-        vec![addr_b.to_string()],
-        Vec::new(),
+    let addr = local_addr();
+    let path = std::env::temp_dir().join(format!("p2p_addr_{}.bin", random::<u64>()));
+    let id = PeerIdentity::generate(b"hub");
+    let hub = id.peer_id();
+    // Keep both slots occupied so this loopback test never dials the public hint.
+    let service = P2PService::new(
+        id,
+        addr,
+        vec![],
+        vec![],
         GossipRouter::new(8).handle(),
-        8,
-        peer_store_at(path_a.clone()),
+        2,
+        peer_store_at(path.clone()),
         RelayConfig::default(),
-        NatTraversalConfig::disabled(public_a),
+        NatTraversalConfig::disabled(addr),
     );
-    let service_b = P2PService::new(
-        identity_b,
-        addr_b,
-        vec![addr_a.to_string()],
-        Vec::new(),
-        GossipRouter::new(8).handle(),
-        8,
-        peer_store_at(path_b.clone()),
-        RelayConfig::default(),
-        NatTraversalConfig::disabled(public_b),
-    );
-    let service_c = P2PService::new(
-        identity_c,
-        addr_c,
-        vec![addr_a.to_string(), addr_b.to_string()],
-        Vec::new(),
-        GossipRouter::new(8).handle(),
-        8,
-        peer_store_at(path_c.clone()),
-        RelayConfig::default(),
-        NatTraversalConfig::disabled(public_c),
-    );
-
-    let task_a = tokio::spawn(service_a.run());
-    let task_b = tokio::spawn(service_b.run());
-    let task_c = tokio::spawn(service_c.run());
-
-    tokio::time::sleep(Duration::from_secs(10)).await;
-
-    task_a.abort();
-    task_b.abort();
-    task_c.abort();
-
-    let mut store_b = peer_store_at(path_b);
-    store_b.load().expect("load peer store b");
-    let addrs_b = store_b.addresses();
-
-    let mut store_c = peer_store_at(path_c);
-    store_c.load().expect("load peer store c");
-    let addrs_c = store_c.addresses();
-
-    assert!(
-        addrs_b.contains(&public_c),
-        "node B should learn about node C via address exchange"
-    );
-    assert!(
-        addrs_c.contains(&public_b),
-        "node C should learn about node B via address exchange"
-    );
+    let task = tokio::spawn(service.run());
+    timeout(TCP_GOSSIP_DEADLINE, async {
+        let mut peers = vec![];
+        for n in [1u8, 2] {
+            let socket = loop {
+                if let Ok(s) = TcpStream::connect(addr).await {
+                    break s;
+                }
+                sleep(Duration::from_millis(10)).await;
+            };
+            let mut peer = Connection::new(socket);
+            assert_eq!(
+                peer.handshake_initiator(&PeerIdentity::generate(&[n; 32]))
+                    .await
+                    .unwrap(),
+                hub
+            );
+            sync_messages(&mut peer).await;
+            peers.push(peer);
+        }
+        let hint = public_advertised_addr(3, 30333);
+        peers[0]
+            .send(WireMessage::Coordinate(CoordinationMessage::Addr {
+                addrs: vec![hint.into()],
+            }))
+            .await
+            .unwrap();
+        sync_messages(&mut peers[0]).await;
+        peers[1]
+            .send(WireMessage::Coordinate(CoordinationMessage::GetAddr {
+                limit: 16,
+            }))
+            .await
+            .unwrap();
+        sync_messages(&mut peers[1]).await;
+        assert!(
+            !path.exists(),
+            "unverified suggestion written to peer store"
+        );
+        task.abort();
+    })
+    .await
+    .expect("authenticated exchange did not finish");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

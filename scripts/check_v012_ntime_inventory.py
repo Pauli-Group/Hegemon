@@ -13,13 +13,13 @@ import sys
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = "config/mainnet/0.12/ci-source-v0121.json"
+LOCK = "config/mainnet/0.12/ci-source-v0122.json"
 CHECKER = "scripts/check_v012_release.py"
 RECORDS = "release-evidence/v0.12-production/"
 INDEX = RECORDS + "review.json"
 EMPTY_SLOT = b"INDEPENDENT_APPROVAL_SHA256 = None"
 SLOT = re.compile(rb'^INDEPENDENT_APPROVAL_SHA256 = (None|"[0-9a-f]{64}")$', re.M)
-PARENT = "539c6c30def0f287e53eba093bc313dddbd3da48"
+PARENT = "fa352159eff9822ae7bb9942c8fc14da84a3fbcd"
 FROZEN = "311214bae54f7f36323c8fcf62da077e25e4f737"
 BASE = "ad77c8d564944972b6ae5e7cab26fcf500972aff"
 PREVIOUS = {
@@ -167,10 +167,10 @@ def implementation_rows(snapshot, first, files, m):
     live = snapshot["source_inventory"]
     original = git("show", first + ":" + CHECKER)
     parent = git("show", PARENT + ":" + CHECKER)
-    # Only the maintenance label, the new wallet and network inputs and
-    # the contract hash may change in the v0.12.0 authorization checker.
-    parent = parent.replace(b'VERSION = "0.12.0"', b'VERSION = "0.12.1"')
-    parent = parent.replace(b'len(inputs) == 570', b'len(inputs) == 575')
+    # Compare against the published v0.12.1 gate. Only the new label,
+    # two network source files and updated contract digest are expected.
+    parent = parent.replace(b'VERSION = "0.12.1"', b'VERSION = "0.12.2"')
+    parent = parent.replace(b'len(inputs) == 575', b'len(inputs) == 577')
     expected, count = re.subn(rb'^CONTRACT_SHA256 = "[a-f0-9]{64}"$',
                               b'CONTRACT_SHA256 = "' + snapshot["contract_sha256"].encode() + b'"',
                               parent, flags=re.M)

@@ -57,16 +57,16 @@ impl PeerStore {
     pub fn addresses(&self) -> Vec<SocketAddr> {
         let mut records: Vec<_> = self.entries.values().collect();
         records.sort_by(|a, b| {
-            peer_record_rank(b)
-                .cmp(&peer_record_rank(a))
+            b.last_connected
+                .cmp(&a.last_connected)
                 .then_with(|| a.addr.cmp(&b.addr))
         });
         records.into_iter().map(|record| record.addr).collect()
     }
 
-    /// An announcement or disconnect can refresh the cache entry without
-    /// refreshing its last successful outbound connection. Referral queries
-    /// must check that success itself, without pruning or writing the store.
+    /// A disconnect can refresh the cache entry without refreshing its last
+    /// successful outbound connection. Referral queries check that success
+    /// itself, without pruning or writing the store.
     pub(crate) fn recent_connections(
         &self,
         now: SystemTime,
@@ -78,14 +78,30 @@ impl PeerStore {
         })
     }
 
+    pub(crate) fn has_recent_connection(&self, addr: &SocketAddr, now: SystemTime) -> bool {
+        self.entries
+            .get(addr)
+            .and_then(|entry| entry.last_connected)
+            .and_then(|time| now.duration_since(time).ok())
+            .is_some_and(|age| age <= self.config.ttl)
+    }
+
     pub fn load(&mut self) -> Result<(), NetworkError> {
         if let Ok(bytes) = fs::read(&self.config.path) {
             match wire::decode::<Vec<PeerRecord>>(&bytes, wire::MAX_PEER_STORE_LEN) {
                 Ok(records) => {
-                    self.entries = records.into_iter().map(|rec| (rec.addr, rec)).collect();
-                    let pruned = self.prune_stale();
-                    let capped = self.enforce_max_entries();
-                    if pruned || capped {
+                    // Older stores also held unverified announcements. Drop those
+                    // before deduplication and capacity selection so they cannot
+                    // displace successes or re-enter discovery after a restart.
+                    let decoded_count = records.len();
+                    self.entries = records
+                        .into_iter()
+                        .filter(|record| record.last_connected.is_some())
+                        .map(|record| (record.addr, record))
+                        .collect();
+                    self.prune_stale();
+                    self.enforce_max_entries();
+                    if self.entries.len() != decoded_count {
                         self.persist()?;
                     }
                 }
@@ -100,6 +116,7 @@ impl PeerStore {
         Ok(())
     }
 
+    /// Record an admitted outbound connection to this listening endpoint.
     pub fn record_connected(&mut self, addr: SocketAddr) -> Result<(), NetworkError> {
         let now = SystemTime::now();
         let mut changed = self.prune_stale();
@@ -135,67 +152,21 @@ impl PeerStore {
     }
 
     pub fn record_disconnected(&mut self, addr: SocketAddr) -> Result<(), NetworkError> {
-        let now = SystemTime::now();
-        let mut changed = self.prune_stale();
-
-        match self.entries.entry(addr) {
-            Entry::Vacant(entry) => {
-                entry.insert(PeerRecord {
-                    addr,
-                    last_updated: now,
-                    last_connected: None,
-                });
-                changed = true;
-            }
-            Entry::Occupied(mut entry) => {
-                let record = entry.get_mut();
-                if record.last_updated != now {
-                    record.last_updated = now;
-                    changed = true;
-                }
-            }
+        // Only an outbound success can create a persistent record.
+        if !self.entries.contains_key(&addr) {
+            return Ok(());
         }
-
-        let capped = self.enforce_max_entries();
-        if changed || capped {
-            self.persist()?;
-        }
-
-        Ok(())
-    }
-
-    pub fn record_learned(
-        &mut self,
-        addrs: impl IntoIterator<Item = SocketAddr>,
-    ) -> Result<(), NetworkError> {
         let mut changed = self.prune_stale();
         let now = SystemTime::now();
-
-        for addr in addrs {
-            match self.entries.entry(addr) {
-                Entry::Vacant(entry) => {
-                    entry.insert(PeerRecord {
-                        addr,
-                        last_updated: now,
-                        last_connected: None,
-                    });
-                    changed = true;
-                }
-                Entry::Occupied(mut entry) => {
-                    let record = entry.get_mut();
-                    if record.last_updated != now {
-                        record.last_updated = now;
-                        changed = true;
-                    }
-                }
-            }
+        if let Some(record) = self.entries.get_mut(&addr)
+            && record.last_updated != now
+        {
+            record.last_updated = now;
+            changed = true;
         }
-
-        let capped = self.enforce_max_entries();
-        if changed || capped {
+        if changed {
             self.persist()?;
         }
-
         Ok(())
     }
 
@@ -232,8 +203,8 @@ impl PeerStore {
             .collect();
 
         entries.sort_by(|a, b| {
-            peer_record_rank(b)
-                .cmp(&peer_record_rank(a))
+            b.last_connected
+                .cmp(&a.last_connected)
                 .then_with(|| a.addr.cmp(&b.addr))
         });
 
@@ -265,8 +236,8 @@ impl PeerStore {
 
         let mut records: Vec<_> = self.entries.values().cloned().collect();
         records.sort_by(|a, b| {
-            peer_record_rank(b)
-                .cmp(&peer_record_rank(a))
+            b.last_connected
+                .cmp(&a.last_connected)
                 .then_with(|| a.addr.cmp(&b.addr))
         });
 
@@ -294,10 +265,6 @@ impl PeerStore {
     }
 }
 
-fn peer_record_rank(record: &PeerRecord) -> SystemTime {
-    record.last_connected.unwrap_or(record.last_updated)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,43 +278,22 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_ordered_by_success_or_learned_recency() {
-        let mut store = PeerStore::new(PeerStoreConfig {
-            path: temp_path("ordered-addresses"),
-            ttl: Duration::from_secs(3600),
-            max_entries: 8,
-        });
-        let oldest: SocketAddr = "8.8.8.8:30001".parse().unwrap();
-        let connected: SocketAddr = "8.8.8.8:30002".parse().unwrap();
-        let newest: SocketAddr = "8.8.8.8:30003".parse().unwrap();
+    fn addresses_are_ordered_by_success_recency_independent_of_disconnects() {
+        let mut store = PeerStore::new(PeerStoreConfig::with_path(temp_path("ordered-addresses")));
+        let earlier = addr_for_peer_id(1);
+        let newer = addr_for_peer_id(2);
         let base = SystemTime::UNIX_EPOCH;
-
-        store.entries.insert(
-            oldest,
-            PeerRecord {
-                addr: oldest,
-                last_updated: base + Duration::from_secs(1),
-                last_connected: None,
-            },
-        );
-        store.entries.insert(
-            connected,
-            PeerRecord {
-                addr: connected,
-                last_updated: base + Duration::from_secs(3),
-                last_connected: Some(base + Duration::from_secs(2)),
-            },
-        );
-        store.entries.insert(
-            newest,
-            PeerRecord {
-                addr: newest,
-                last_updated: base + Duration::from_secs(4),
-                last_connected: None,
-            },
-        );
-
-        assert_eq!(store.addresses(), vec![newest, connected, oldest]);
+        for (addr, connected, updated) in [(earlier, 1, 4), (newer, 2, 3)] {
+            store.entries.insert(
+                addr,
+                PeerRecord {
+                    addr,
+                    last_updated: base + Duration::from_secs(updated),
+                    last_connected: Some(base + Duration::from_secs(connected)),
+                },
+            );
+        }
+        assert_eq!(store.addresses(), [newer, earlier]);
     }
 
     fn uuid() -> String {
@@ -455,12 +401,13 @@ mod tests {
         let stale: SocketAddr = "127.0.0.1:9002".parse().unwrap();
 
         store.record_connected(active).unwrap();
-        store.record_learned([stale]).unwrap();
+        store.record_connected(stale).unwrap();
 
         // Force the stale entry to age out on reload.
         let now = SystemTime::now();
         if let Some(entry) = store.entries.get_mut(&stale) {
             entry.last_updated = now - Duration::from_secs(2);
+            entry.last_connected = Some(entry.last_updated);
         }
         if let Some(entry) = store.entries.get_mut(&active) {
             entry.last_updated = now;
@@ -644,7 +591,7 @@ mod tests {
             Some(connected_at),
             "disconnect bookkeeping must preserve the last successful connection time"
         );
-        assert_eq!(store.entries[&failed].last_connected, None);
+        assert!(!store.entries.contains_key(&failed));
         assert_eq!(
             store.recent_connected_peers(10, &HashSet::new()).unwrap(),
             vec![connected],
@@ -689,27 +636,23 @@ mod tests {
     }
 
     #[test]
-    fn record_learned_enforces_max_entries_before_persisting() {
-        let path = temp_path("peer_store_learned_cap");
+    fn unknown_disconnect_neither_creates_disk_state_nor_evicts_a_success() {
+        let path = temp_path("peer_store_unknown_disconnect");
         let mut store = PeerStore::new(PeerStoreConfig {
             path: path.clone(),
             ttl: Duration::from_secs(60),
-            max_entries: 2,
+            max_entries: 1,
         });
-        let addrs: Vec<SocketAddr> = (0..5)
-            .map(|i| format!("127.0.0.1:93{:02}", i).parse().unwrap())
-            .collect();
-
-        store.record_learned(addrs).unwrap();
-        assert_eq!(store.entries.len(), 2);
-
-        let mut reloaded = PeerStore::new(PeerStoreConfig {
-            path,
-            ttl: Duration::from_secs(60),
-            max_entries: 2,
-        });
-        reloaded.load().unwrap();
-        assert_eq!(reloaded.entries.len(), 2);
+        store.record_disconnected(addr_for_peer_id(1)).unwrap();
+        assert!(!path.exists());
+        let verified = addr_for_peer_id(2);
+        store.record_connected(verified).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        for id in 3..=40 {
+            store.record_disconnected(addr_for_peer_id(id)).unwrap();
+        }
+        assert_eq!(store.addresses(), [verified]);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 
     #[test]
@@ -772,58 +715,53 @@ mod tests {
     }
 
     #[test]
-    fn enforce_max_entries_uses_recent_connected_or_learned_time() {
-        let path = temp_path("peer_store_capacity_mixed");
-        let mut store = PeerStore::new(PeerStoreConfig {
-            path,
+    fn load_removes_legacy_learned_entries_before_capacity_and_rewrites_clean_store() {
+        let path = temp_path("peer_store_legacy");
+        let config = PeerStoreConfig {
+            path: path.clone(),
             ttl: Duration::from_secs(60),
             max_entries: 2,
-        });
-
-        let base_time = SystemTime::now();
-        let old_connection_with_new_update: SocketAddr = "127.0.0.1:9200".parse().unwrap();
-        let newest_learned: SocketAddr = "127.0.0.1:9201".parse().unwrap();
-        let newest_connected: SocketAddr = "127.0.0.1:9202".parse().unwrap();
-        let older_learned: SocketAddr = "127.0.0.1:9203".parse().unwrap();
-
-        store.entries.insert(
-            old_connection_with_new_update,
+        };
+        let now = SystemTime::now();
+        let older = addr_for_peer_id(1);
+        let newer = addr_for_peer_id(2);
+        let records = vec![
             PeerRecord {
-                addr: old_connection_with_new_update,
-                last_updated: base_time + Duration::from_secs(100),
-                last_connected: Some(base_time + Duration::from_secs(1)),
+                addr: older,
+                last_updated: now,
+                last_connected: Some(now - Duration::from_secs(10)),
             },
-        );
-        store.entries.insert(
-            newest_learned,
             PeerRecord {
-                addr: newest_learned,
-                last_updated: base_time + Duration::from_secs(50),
+                addr: newer,
+                last_updated: now - Duration::from_secs(5),
+                last_connected: Some(now - Duration::from_secs(5)),
+            },
+            PeerRecord {
+                addr: addr_for_peer_id(3),
+                last_updated: now,
                 last_connected: None,
             },
-        );
-        store.entries.insert(
-            newest_connected,
             PeerRecord {
-                addr: newest_connected,
-                last_updated: base_time + Duration::from_secs(2),
-                last_connected: Some(base_time + Duration::from_secs(40)),
-            },
-        );
-        store.entries.insert(
-            older_learned,
-            PeerRecord {
-                addr: older_learned,
-                last_updated: base_time + Duration::from_secs(10),
+                addr: older,
+                last_updated: now,
                 last_connected: None,
             },
-        );
+        ];
+        fs::write(
+            &path,
+            wire::encode(&records, wire::MAX_PEER_STORE_LEN).unwrap(),
+        )
+        .unwrap();
 
-        assert!(store.enforce_max_entries());
-        assert_eq!(store.entries.len(), 2);
-        assert!(store.entries.contains_key(&newest_learned));
-        assert!(store.entries.contains_key(&newest_connected));
-        assert!(!store.entries.contains_key(&old_connection_with_new_update));
-        assert!(!store.entries.contains_key(&older_learned));
+        let mut store = PeerStore::new(config.clone());
+        store.load().unwrap();
+        assert_eq!(store.addresses(), [newer, older]);
+        let cleaned: Vec<PeerRecord> =
+            wire::decode(&fs::read(&path).unwrap(), wire::MAX_PEER_STORE_LEN).unwrap();
+        assert_eq!(cleaned.len(), 2);
+        assert!(cleaned.contains(&records[0]) && cleaned.contains(&records[1]));
+        let mut restarted = PeerStore::new(config);
+        restarted.load().unwrap();
+        assert_eq!(restarted.addresses(), [newer, older]);
     }
 }

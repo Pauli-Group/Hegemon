@@ -1,7 +1,9 @@
 mod bootstrap;
+mod candidates;
 mod dns;
 mod overflow;
 mod referrals;
+mod retired;
 
 use crate::nat::{NatTraversal, NatTraversalConfig, NatTraversalResult};
 use crate::p2p::{CompactAddress, Connection, CoordinationMessage, WireMessage};
@@ -357,7 +359,7 @@ enum P2PCommand {
         tx: mpsc::Sender<QueuedWireMessage>,
         session_id: PeerSessionId,
         inbound: bool,
-        admit: oneshot::Sender<bool>,
+        admit: oneshot::Sender<Admission>,
     },
     Message {
         queued: QueuedP2PMessage,
@@ -374,11 +376,21 @@ enum P2PCommand {
     DialFailed {
         addr: SocketAddr,
     },
-    InboundHandshakeFailed,
+    InboundHandshakeFailed {
+        invalid_signature: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Admission {
+    Run,
+    Reject,
+    CallbackVerified,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PeerRunOutcome {
+    CallbackVerified,
     AdmissionRejected,
     Disconnected,
 }
@@ -389,6 +401,11 @@ struct DialRetryState {
     retry_after: Instant,
 }
 
+fn jittered(base: Duration) -> Duration {
+    // Positive jitter never shortens the retry floor.
+    base + Duration::from_millis(rand::random::<u64>() % (1 + base.as_millis() as u64 / 5))
+}
+
 fn next_dial_retry_state(previous: Option<&DialRetryState>, now: Instant) -> DialRetryState {
     let failures = previous.map_or(1, |state| state.failures.saturating_add(1));
     let exponent = failures.saturating_sub(1).min(8);
@@ -397,7 +414,7 @@ fn next_dial_retry_state(previous: Option<&DialRetryState>, now: Instant) -> Dia
         .min(OPPORTUNISTIC_RETRY_MAX);
     DialRetryState {
         failures,
-        retry_after: now + delay,
+        retry_after: now + jittered(delay),
     }
 }
 
@@ -514,7 +531,12 @@ pub struct P2PService {
     nat_result: Option<NatTraversalResult>,
     relay_config: RelayConfig,
     advertised_addrs: Vec<SocketAddr>,
+    // Only successful outbound targets enter this set.
     learned_addresses: HashSet<SocketAddr>,
+    candidates: candidates::CandidatePool,
+    candidate_starts: VecDeque<Instant>,
+    // At most one verified callback per live inbound peer.
+    confirmed_listeners: HashMap<PeerId, SocketAddr>,
     last_addr_request: HashMap<PeerId, Instant>,
     awaiting_referral: HashMap<PeerId, Instant>,
     last_addr_announcement: HashMap<PeerId, Instant>,
@@ -563,6 +585,9 @@ impl P2PService {
             relay_config,
             advertised_addrs: Vec::new(),
             learned_addresses: HashSet::new(),
+            candidates: Default::default(),
+            candidate_starts: VecDeque::new(),
+            confirmed_listeners: HashMap::new(),
             last_addr_request: HashMap::new(),
             awaiting_referral: HashMap::new(),
             last_addr_announcement: HashMap::new(),
@@ -650,7 +675,19 @@ impl P2PService {
         }
     }
 
+    /// Fail synchronously before a caller starts an isolated network task.
+    pub fn validate_seed_context(&self) -> Result<(), NetworkError> {
+        retired::check(
+            &self.identity,
+            self.seeds
+                .iter()
+                .chain(&self.imported_peers)
+                .chain(&self.relay_config.relays),
+        )
+    }
+
     pub async fn run(mut self) -> Result<(), NetworkError> {
+        self.validate_seed_context()?;
         let listener = TcpListener::bind(self.addr)
             .await
             .map_err(|_| NetworkError::Handshake("failed to bind p2p port"))?;
@@ -692,9 +729,6 @@ impl P2PService {
         let imported_peers =
             Self::resolve_seeds(self.imported_peers.clone(), self.addr.port()).await;
         if !imported_peers.is_empty() {
-            self.peer_store
-                .record_learned(imported_peers.iter().copied())?;
-            self.admit_learned_addresses(imported_peers.iter().copied());
             self.peer_manager
                 .record_static_addresses(imported_peers.iter().copied());
         }
@@ -714,6 +748,8 @@ impl P2PService {
         discovery_refresh.tick().await;
         let inbound_handshakes = Arc::new(Semaphore::new(self.inbound_handshake_backlog_limit()));
         let mut pending_inbound_handshakes = 0usize;
+        let mut incoming = 0u64;
+        let mut invalid_signatures = 0u64;
         let mut pending_deliveries = PendingPeerDeliveries::default();
 
         loop {
@@ -728,6 +764,7 @@ impl P2PService {
                 }
                 // Accept incoming connections
                 Ok((socket, addr)) = listener.accept() => {
+                    incoming += 1;
                     info!("incoming connection from {}", addr);
                     if !self.can_start_inbound_handshake(pending_inbound_handshakes) {
                         if overflow.try_refer(&self, socket, addr) {
@@ -786,12 +823,19 @@ impl P2PService {
                                     session_id,
                                     "rejecting self peer connection"
                                 );
-                                let _ = admit.send(false);
+                                let _ = admit.send(Admission::Reject);
+                                continue;
+                            }
+                            // An authenticated callback confirms a listening port
+                            // without replacing an existing inbound session.
+                            if !inbound && self.confirm_listener(peer_id, addr)? {
+                                let _ = admit.send(Admission::CallbackVerified);
+                                self.advertise_new_peer_to_others(peer_id, addr).await;
                                 continue;
                             }
                             if !self.can_admit_during_recovery(addr, inbound) {
                                 debug!(%addr, "preserving the final slot for seed recovery");
-                                let _ = admit.send(false);
+                                let _ = admit.send(Admission::Reject);
                                 continue;
                             }
                             info!("peer connected: {} ({:?})", addr, peer_id);
@@ -808,7 +852,7 @@ impl P2PService {
                                     if !inbound {
                                         self.outbound_since.insert(addr, Instant::now());
                                     }
-                                    let _ = admit.send(true);
+                                    let _ = admit.send(Admission::Run);
                                 }
                                 AddPeerResult::Duplicate(active_session) => {
                                     warn!(
@@ -817,7 +861,7 @@ impl P2PService {
                                         rejected_session = session_id,
                                         "rejecting duplicate peer session"
                                     );
-                                    let _ = admit.send(false);
+                                    let _ = admit.send(Admission::Reject);
                                     continue;
                                 }
                                 AddPeerResult::RejectedAtCapacity => {
@@ -827,13 +871,14 @@ impl P2PService {
                                         max_peers = self.peer_manager.max_peers(),
                                         "rejecting peer over live-session cap"
                                     );
-                                    let _ = admit.send(false);
+                                    let _ = admit.send(Admission::Reject);
                                     self.publish_peer_state();
                                     continue;
                                 }
                             }
                             self.publish_peer_state();
                             if !inbound && is_dialable_addr(addr) {
+                                self.candidates.remove(&addr);
                                 self.peer_store.record_connected(addr)?;
                                 self.admit_learned_addresses([addr]);
                             }
@@ -935,7 +980,7 @@ impl P2PService {
                                     if let Some(addrs) =
                                         self.accept_peer_addresses(peer_id, addrs, "legacy addr-exchange")
                                     {
-                                        let _ = self.remember_peer_addresses(peer_id, addrs)?;
+                                        self.remember_peer_addresses(peer_id, addrs, false);
                                     }
                                 }
                                 WireMessage::Coordinate(msg) => {
@@ -955,7 +1000,8 @@ impl P2PService {
                                 }
                             }
                         }
-                        P2PCommand::InboundHandshakeFailed => {
+                        P2PCommand::InboundHandshakeFailed { invalid_signature } => {
+                            invalid_signatures += u64::from(invalid_signature);
                             pending_inbound_handshakes =
                                 pending_inbound_handshakes.saturating_sub(1);
                         }
@@ -1011,6 +1057,13 @@ impl P2PService {
                 }
 
                 _ = heartbeat.tick() => {
+                    if incoming > 0 || invalid_signatures > 0 {
+                        info!(incoming, invalid_signatures, pending_inbound_handshakes,
+                            unverified = self.candidates.len(),
+                            "inbound handshake events since last heartbeat; check network and manifest on repeated invalid signatures");
+                        incoming = 0;
+                        invalid_signatures = 0;
+                    }
                     self.peer_manager.ping_all().await;
                     let stale_peers = self.peer_manager.prune_stale(HEARTBEAT_TIMEOUT);
                     let pruned_any = !stale_peers.is_empty();
@@ -1093,10 +1146,15 @@ impl P2PService {
                                 backoff = match outcome {
                                     PeerRunOutcome::Disconnected => RECONNECT_BASE,
                                     PeerRunOutcome::AdmissionRejected => RECONNECT_MAX,
+                                    PeerRunOutcome::CallbackVerified => break,
                                 };
                             }
                             Ok(Err(e)) => {
-                                warn!("handshake failed with {}: {}", addr, e);
+                                backoff = backoff.max(OPPORTUNISTIC_RETRY_BASE);
+                                warn!(
+                                    "handshake failed with {}: {}; check --network and --network-manifest",
+                                    addr, e
+                                );
                             }
                             Err(_) => {
                                 warn!("handshake timed out with {}", addr);
@@ -1108,8 +1166,8 @@ impl P2PService {
                     }
                     Err(_) => warn!("connection attempt timed out with {}", addr),
                 }
-                sleep(backoff).await;
-                backoff = (backoff * 2).min(RECONNECT_MAX);
+                sleep(jittered(backoff)).await;
+                backoff = (backoff * 2).min(OPPORTUNISTIC_RETRY_MAX);
             }
         });
     }
@@ -1143,12 +1201,20 @@ impl P2PService {
                 Ok(Err(e)) => {
                     drop(permit);
                     warn!("handshake failed with {}: {}", addr, e);
-                    let _ = cmd_tx.send(P2PCommand::InboundHandshakeFailed).await;
+                    let _ = cmd_tx
+                        .send(P2PCommand::InboundHandshakeFailed {
+                            invalid_signature: matches!(e, NetworkError::InvalidSignature),
+                        })
+                        .await;
                 }
                 Err(_) => {
                     drop(permit);
                     warn!("handshake timed out with {}", addr);
-                    let _ = cmd_tx.send(P2PCommand::InboundHandshakeFailed).await;
+                    let _ = cmd_tx
+                        .send(P2PCommand::InboundHandshakeFailed {
+                            invalid_signature: false,
+                        })
+                        .await;
                 }
             }
         });
@@ -1180,8 +1246,10 @@ impl P2PService {
             return PeerRunOutcome::AdmissionRejected;
         }
 
-        if !matches!(admitted.await, Ok(true)) {
-            return PeerRunOutcome::AdmissionRejected;
+        match admitted.await {
+            Ok(Admission::Run) => {}
+            Ok(Admission::CallbackVerified) => return PeerRunOutcome::CallbackVerified,
+            _ => return PeerRunOutcome::AdmissionRejected,
         }
 
         let (mut writer, mut reader) = match connection.into_split() {
@@ -1319,17 +1387,14 @@ impl P2PService {
         origin: PeerId,
         msg: GossipMessage,
     ) -> Result<(), NetworkError> {
-        let msg = match msg {
-            GossipMessage::Addresses(addrs) => {
-                let Some(addrs) =
-                    self.accept_peer_addresses(origin, addrs, "legacy address gossip")
-                else {
-                    return Ok(());
-                };
-                GossipMessage::Addresses(addrs)
+        if let GossipMessage::Addresses(addrs) = msg {
+            if let Some(addrs) = self.accept_peer_addresses(origin, addrs, "legacy address gossip")
+            {
+                self.remember_peer_addresses(origin, addrs, false);
             }
-            msg => msg,
-        };
+            // Never re-inject an unverified suggestion through the local router.
+            return Ok(());
+        }
 
         let Some(key) = gossip_message_key(&msg) else {
             return Ok(());
@@ -1337,17 +1402,6 @@ impl P2PService {
         if !self.seen_gossip.insert(key) {
             return Ok(());
         }
-
-        let msg = match msg {
-            GossipMessage::Addresses(addrs) => {
-                let admitted = self.remember_peer_addresses(origin, addrs)?;
-                if admitted.is_empty() {
-                    return Ok(());
-                }
-                GossipMessage::Addresses(admitted)
-            }
-            msg => msg,
-        };
 
         self.publish_gossip_locally(msg.clone());
         self.peer_manager
@@ -1362,7 +1416,14 @@ impl P2PService {
                 let Some(addrs) = self.accept_local_addresses(addrs, "local address gossip") else {
                     return Ok(());
                 };
-                GossipMessage::Addresses(addrs)
+                let own: Vec<_> = addrs
+                    .into_iter()
+                    .filter(|a| self.advertised_addrs.contains(a))
+                    .collect();
+                if own.is_empty() {
+                    return Ok(());
+                }
+                GossipMessage::Addresses(own)
             }
             msg => msg,
         };
@@ -1378,9 +1439,6 @@ impl P2PService {
             return Ok(());
         }
 
-        if let GossipMessage::Addresses(addrs) = &msg {
-            self.remember_peer_addresses(self.identity.peer_id(), addrs.clone())?;
-        }
         self.peer_manager.broadcast(WireMessage::Gossip(msg)).await;
         Ok(())
     }
@@ -1443,15 +1501,19 @@ impl P2PService {
     }
 
     fn reserve_dial_candidates(&mut self, limit: usize) -> Vec<SocketAddr> {
+        let now = Instant::now();
+        self.candidates.expire(now);
+        self.candidate_starts
+            .retain(|&t| now.saturating_duration_since(t) < HEARTBEAT_INTERVAL);
         let available = self.nonseed_dial_slots().min(limit);
         if available == 0 {
             return Vec::new();
         }
         let connected = self.peer_manager.connected_addresses();
-        let now = Instant::now();
         let mut candidates: Vec<_> = self
             .learned_addresses
             .iter()
+            .chain(self.candidates.iter())
             .copied()
             .filter(|addr| *addr != self.addr)
             .filter(|addr| !connected.contains(addr))
@@ -1475,23 +1537,47 @@ impl P2PService {
             return Vec::new();
         }
 
-        let count = available.min(candidates.len());
-        let start = self.dial_candidate_cursor % candidates.len();
-        let mut selected = Vec::with_capacity(count);
+        let mut selected = Vec::with_capacity(available.min(candidates.len()));
         let mut reserved_ips: HashSet<_> = self
             .inflight_dial_addresses
             .iter()
-            .map(|addr| addr.ip())
+            .map(|a| a.ip())
             .collect();
-        let mut scanned = 0;
-        while scanned < candidates.len() && selected.len() < count {
-            let addr = candidates[(start + scanned) % candidates.len()];
-            scanned += 1;
+        let start = self.dial_candidate_cursor % candidates.len();
+        candidates.rotate_left(start);
+        // Preserve rotation within each tier. Prioritize one registered
+        // listener, then known contacts, then other unverified suggestions.
+        let first_listener = candidates
+            .iter()
+            .find(|a| self.candidates.is_listener(a))
+            .copied();
+        candidates.sort_by_key(|a| {
+            if Some(*a) == first_listener {
+                0
+            } else if !self.candidates.contains(a) {
+                1
+            } else if self.candidates.is_listener(a) {
+                2
+            } else {
+                3
+            }
+        });
+        for addr in &candidates {
+            if selected.len() == available {
+                break;
+            }
+            let unverified = self.candidates.contains(addr);
+            if unverified && self.candidate_starts.len() >= OPPORTUNISTIC_BATCH {
+                continue;
+            }
             if reserved_ips.insert(addr.ip()) {
-                selected.push(addr);
+                if unverified {
+                    self.candidate_starts.push_back(now);
+                }
+                selected.push(*addr);
             }
         }
-        self.dial_candidate_cursor = (start + scanned) % candidates.len();
+        self.dial_candidate_cursor = (start + selected.len()) % candidates.len();
         self.inflight_dial_addresses
             .extend(selected.iter().copied());
         selected
@@ -1500,11 +1586,14 @@ impl P2PService {
     fn record_dial_failure(&mut self, addr: SocketAddr) {
         self.inflight_dial_addresses.remove(&addr);
         self.dial_retry.retain(|candidate, _| {
-            self.learned_addresses.contains(candidate) || self.bootstrap.is_target(candidate)
+            self.learned_addresses.contains(candidate)
+                || self.candidates.contains(candidate)
+                || self.bootstrap.is_target(candidate)
         });
         let learned_ips: HashSet<_> = self
             .learned_addresses
             .iter()
+            .chain(self.candidates.iter())
             .map(|candidate| candidate.ip())
             .collect();
         self.dial_retry_by_ip.retain(|candidate, _| {
@@ -1642,15 +1731,40 @@ impl P2PService {
         &mut self,
         peer_id: PeerId,
         addrs: Vec<SocketAddr>,
-    ) -> Result<Vec<SocketAddr>, NetworkError> {
-        let admitted = self.admit_learned_addresses(addrs);
-        if admitted.is_empty() {
-            return Ok(admitted);
+        listener: bool,
+    ) -> bool {
+        if self.loopback_seeds_only {
+            return false;
         }
-        self.peer_manager
-            .record_addresses(peer_id, admitted.iter().copied());
-        self.peer_store.record_learned(admitted.iter().copied())?;
-        Ok(admitted)
+        let now = Instant::now();
+        let wall = std::time::SystemTime::now();
+        let mut changed = false;
+        for addr in addrs {
+            if !self.learned_addresses.contains(&addr)
+                && !self.outbound_since.contains_key(&addr)
+                && !self.peer_store.has_recent_connection(&addr, wall)
+            {
+                changed |= self.candidates.admit(addr, peer_id, listener, now);
+            }
+        }
+        changed
+    }
+
+    fn confirm_listener(&mut self, peer: PeerId, addr: SocketAddr) -> Result<bool, NetworkError> {
+        if !self.candidates.is_listener(&addr)
+            || !self.inflight_dial_addresses.contains(&addr)
+            || self
+                .peer_manager
+                .peer_address(&peer)
+                .is_none_or(|active| active.ip() != addr.ip())
+        {
+            return Ok(false);
+        }
+        self.peer_store.record_connected(addr)?;
+        self.candidates.remove(&addr);
+        self.record_dial_success(addr);
+        self.confirmed_listeners.insert(peer, addr);
+        Ok(true)
     }
 
     async fn handle_coordination(
@@ -1703,13 +1817,8 @@ impl P2PService {
                     }
                     self.awaiting_referral.remove(&sender);
                 }
-                match self.remember_peer_addresses(sender, public) {
-                    Ok(admitted) if !admitted.is_empty() => {
-                        self.broadcast_addresses(sender, admitted).await;
-                        self.dial_learned_candidates(cmd_tx.clone());
-                    }
-                    Ok(_) => {}
-                    Err(err) => warn!(?err, "failed to persist coordinate addresses"),
+                if self.remember_peer_addresses(sender, public, false) {
+                    self.dial_learned_candidates(cmd_tx);
                 }
             }
             CoordinationMessage::RelayRegistration { reachable } => {
@@ -1733,13 +1842,8 @@ impl P2PService {
                         .collect(),
                 );
                 if let Some(addrs) = self.accept_relay_registration(sender, addrs) {
-                    match self.remember_peer_addresses(sender, addrs) {
-                        Ok(admitted) if !admitted.is_empty() => {
-                            self.broadcast_addresses(sender, admitted).await;
-                            self.dial_learned_candidates(cmd_tx.clone());
-                        }
-                        Ok(_) => {}
-                        Err(err) => warn!(?err, "failed to persist relay registration addresses"),
+                    if self.remember_peer_addresses(sender, addrs, true) {
+                        self.dial_learned_candidates(cmd_tx);
                     }
                 }
             }
@@ -1757,21 +1861,10 @@ impl P2PService {
                 }
                 if target == self.identity.peer_id() {
                     let addrs = self.sanitize_peer_addresses(vec![addr]);
-                    let Some(addr) = addrs.first().copied() else {
+                    if !self.remember_peer_addresses(sender, addrs, false) {
                         return;
-                    };
-                    match self.remember_peer_addresses(sender, addrs) {
-                        Ok(admitted) if admitted.contains(&addr) => {
-                            if !self.resolved_seed_ips.contains(&addr.ip()) {
-                                self.try_spawn_oneoff_connect(addr, cmd_tx.clone());
-                            }
-                        }
-                        Ok(_) => return,
-                        Err(err) => {
-                            warn!(?err, "failed to persist punch-request address");
-                            return;
-                        }
                     }
+                    self.dial_learned_candidates(cmd_tx);
                     let response = CoordinationMessage::PunchResponse {
                         target: sender,
                         responder_addr: CompactAddress::from(self.addr),
@@ -1779,7 +1872,7 @@ impl P2PService {
                     self.peer_manager
                         .send_to(&sender, WireMessage::Coordinate(response))
                         .await;
-                } else if self.relay_config.allow_relay {
+                } else if self.relay_config.allow_relay && self.outbound_since.contains_key(&addr) {
                     self.peer_manager
                         .send_to(
                             &target,
@@ -1805,21 +1898,11 @@ impl P2PService {
                 }
                 if target == self.identity.peer_id() {
                     let addrs = self.sanitize_peer_addresses(vec![addr]);
-                    let Some(addr) = addrs.first().copied() else {
+                    if !self.remember_peer_addresses(sender, addrs, false) {
                         return;
-                    };
-                    match self.remember_peer_addresses(sender, addrs) {
-                        Ok(admitted) if admitted.contains(&addr) => {
-                            if !self.resolved_seed_ips.contains(&addr.ip()) {
-                                self.try_spawn_oneoff_connect(addr, cmd_tx);
-                            }
-                        }
-                        Ok(_) => (),
-                        Err(err) => {
-                            warn!(?err, "failed to persist punch-response address");
-                        }
                     }
-                } else if self.relay_config.allow_relay {
+                    self.dial_learned_candidates(cmd_tx);
+                } else if self.relay_config.allow_relay && self.outbound_since.contains_key(&addr) {
                     self.peer_manager
                         .send_to(
                             &target,
@@ -1914,6 +1997,9 @@ impl P2PService {
     }
 
     fn prune_rate_limit_maps_for_peer(&mut self, peer_id: &PeerId) {
+        if let Some(listener) = self.confirmed_listeners.remove(peer_id) {
+            self.admit_learned_addresses([listener]);
+        }
         self.awaiting_referral.remove(peer_id);
         self.last_addr_request.remove(peer_id);
         self.last_addr_announcement.remove(peer_id);
@@ -1940,41 +2026,6 @@ impl P2PService {
         debug_assert!(rate_limit_state_entries_after_insert(map.len(), cap) <= cap);
     }
 
-    async fn broadcast_addresses(&mut self, origin: PeerId, addrs: Vec<SocketAddr>) {
-        let addrs = self.sanitize_peer_addresses(addrs);
-        if addrs.is_empty() {
-            return;
-        }
-        let compact: Vec<_> = addrs.iter().copied().map(CompactAddress::from).collect();
-        for (peer_id, _) in self
-            .peer_manager
-            .connected_peers()
-            .into_iter()
-            .filter(|(peer, _)| peer != &origin)
-        {
-            let already = self.peer_manager.advertised_to(&peer_id);
-            let mut to_send = Vec::new();
-            for addr in &compact {
-                if !already.contains(&addr.to_socket_addr()) {
-                    to_send.push(addr.clone());
-                    if to_send.len() == ADDRESS_EXCHANGE_LIMIT {
-                        break;
-                    }
-                }
-            }
-            if !to_send.is_empty() {
-                self.peer_manager
-                    .record_advertised(peer_id, to_send.iter().map(|addr| addr.to_socket_addr()));
-                self.peer_manager
-                    .send_to(
-                        &peer_id,
-                        WireMessage::Coordinate(CoordinationMessage::Addr { addrs: to_send }),
-                    )
-                    .await;
-            }
-        }
-    }
-
     async fn share_addresses_with_peer(
         &mut self,
         peer_id: PeerId,
@@ -1982,23 +2033,7 @@ impl P2PService {
         limit: usize,
     ) {
         let advertised = self.peer_manager.advertised_to(&peer_id);
-        let mut addrs = self.referral_addresses(peer_addr, limit, &advertised);
-        // A normal peer may also need our public listening endpoint (e.g.
-        // behind a port mapping). Never offer ourselves on the overflow path.
-        if !self.loopback_seeds_only {
-            for &addr in &self.advertised_addrs {
-                if addrs.len() >= limit {
-                    break;
-                }
-                if is_dialable_addr(addr)
-                    && addr.ip() != peer_addr.ip()
-                    && !advertised.contains(&addr)
-                    && !addrs.iter().any(|a| a.ip() == addr.ip())
-                {
-                    addrs.push(addr);
-                }
-            }
-        }
+        let addrs = self.referral_addresses(peer_addr, limit, &advertised);
         if addrs.is_empty() {
             return;
         }
@@ -2184,7 +2219,7 @@ impl P2PService {
                                 warn!(%addr, "rejecting opportunistic self dial");
                             } else {
                                 let session_id = next_peer_session_id();
-                                connected = Self::run_peer_loop(
+                                connected = match Self::run_peer_loop(
                                     connection,
                                     addr,
                                     peer_id,
@@ -2194,10 +2229,17 @@ impl P2PService {
                                     inbound_message_budget,
                                 )
                                 .await
-                                    == PeerRunOutcome::Disconnected;
+                                {
+                                    PeerRunOutcome::Disconnected => true,
+                                    PeerRunOutcome::AdmissionRejected => false,
+                                    PeerRunOutcome::CallbackVerified => return,
+                                };
                             }
                         }
-                        Ok(Err(e)) => warn!("handshake failed with {}: {}", addr, e),
+                        Ok(Err(e)) => warn!(
+                            "handshake failed with {}: {}; check --network and --network-manifest",
+                            addr, e
+                        ),
                         Err(_) => warn!("handshake timed out with {}", addr),
                     }
                 }
@@ -2679,7 +2721,7 @@ mod tests {
         };
         let mut peers = PeerManager::new(1);
         peers.try_add_peer(remote, "127.0.0.1:9201".parse().unwrap(), tx, 11, true);
-        admit.send(true).unwrap();
+        admit.send(Admission::Run).unwrap();
         peers
             .prepare_reliable_send(
                 &remote,
@@ -2820,16 +2862,14 @@ mod tests {
             )
             .expect("one public address is accepted");
         assert_eq!(accepted, vec![public_addr]);
-        service
-            .remember_peer_addresses(peer, accepted)
-            .expect("record accepted address");
+        assert!(service.remember_peer_addresses(peer, accepted, false));
 
-        assert!(service.learned_addresses.contains(&public_addr));
-        assert!(!service.learned_addresses.contains(&private_addr));
+        assert!(service.candidates.contains(&public_addr));
+        assert!(!service.candidates.contains(&private_addr));
         let sampled = service
             .peer_manager
             .sample_addresses(ADDRESS_EXCHANGE_LIMIT, &HashSet::new());
-        assert!(sampled.contains(&public_addr));
+        assert!(!sampled.contains(&public_addr));
         assert!(!sampled.contains(&private_addr));
 
         let second_public: SocketAddr = "1.1.1.1:30333".parse().unwrap();
@@ -3115,8 +3155,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn relay_registration_is_propagated_to_another_connected_peer() {
-        let mut service = test_service("registration-propagation", 2);
+    async fn relay_registration_requires_authenticated_callback_before_propagation() {
+        let mut service = test_service("registration-propagation", 3);
         let origin: PeerId = [25u8; 32];
         let other: PeerId = [26u8; 32];
         let observed_origin: SocketAddr = "8.8.8.8:49152".parse().unwrap();
@@ -3136,6 +3176,18 @@ mod tests {
             AddPeerResult::Accepted
         );
 
+        let (third_tx, _third_rx) = mpsc::channel(4);
+        let third = [27u8; 32];
+        assert_eq!(
+            service.peer_manager.try_add_peer(
+                third,
+                "127.0.0.1:30000".parse().unwrap(),
+                third_tx,
+                3,
+                false
+            ),
+            AddPeerResult::Accepted
+        );
         let (cmd_tx, _cmd_rx) = mpsc::channel(1);
         service
             .handle_coordination(
@@ -3150,7 +3202,20 @@ mod tests {
             .await;
 
         let expected: SocketAddr = "8.8.8.8:30333".parse().unwrap();
-        assert!(service.learned_addresses.contains(&expected));
+        assert!(service.candidates.is_listener(&expected));
+        assert!(other_rx.try_recv().is_err());
+        assert!(service.peer_store.addresses().is_empty());
+        assert!(!service.confirm_listener(origin, expected).unwrap());
+        assert!(service.reserve_dial_candidates(1).is_empty());
+        service.peer_manager.remove_peer(&third);
+        assert_eq!(service.reserve_dial_candidates(1), vec![expected]);
+        assert!(!service.confirm_listener(other, expected).unwrap());
+        assert!(service.confirm_listener(origin, expected).unwrap());
+        assert!(!service.inflight_dial_addresses.contains(&expected));
+        assert_eq!(service.peer_store.addresses(), vec![expected]);
+        assert!(!service.learned_addresses.contains(&expected));
+        assert!(service.reserve_dial_candidates(1).is_empty());
+        service.advertise_new_peer_to_others(origin, expected).await;
         match tokio::time::timeout(StdDuration::from_secs(1), other_rx.recv())
             .await
             .expect("registered address propagated")
@@ -3161,6 +3226,84 @@ mod tests {
                 assert_eq!(addrs, vec![CompactAddress::from(expected)]);
             }
             other => panic!("unexpected registration relay: {other:?}"),
+        }
+        service.peer_manager.remove_peer(&origin);
+        service.prune_rate_limit_maps_for_peer(&origin);
+        assert!(service.confirmed_listeners.is_empty());
+        assert_eq!(service.reserve_dial_candidates(1), vec![expected]);
+    }
+
+    #[tokio::test]
+    async fn ordinary_addr_does_not_forward_or_persist_unverified_suggestions() {
+        let mut service = test_service("ordinary-addr", 2);
+        let mut readers = vec![];
+        for n in [1u8, 2] {
+            let (tx, rx) = mpsc::channel(4);
+            service.peer_manager.try_add_peer(
+                [n; 32],
+                ([127, 0, 0, n], 30333).into(),
+                tx,
+                n.into(),
+                false,
+            );
+            readers.push(rx);
+        }
+        let addr: SocketAddr = ([8, 8, 8, 8], 30333).into();
+        let (tx, _rx) = mpsc::channel(1);
+        service
+            .handle_coordination(
+                [1; 32],
+                CoordinationMessage::Addr {
+                    addrs: vec![addr.into()],
+                },
+                tx,
+            )
+            .await;
+        assert!(service.candidates.contains(&addr));
+        service
+            .share_addresses_with_peer([2; 32], ([127, 0, 0, 2], 30333).into(), 32)
+            .await;
+        assert!(readers.iter_mut().all(|rx| rx.try_recv().is_err()));
+        assert!(service.peer_store.addresses().is_empty());
+    }
+
+    #[test]
+    fn candidate_work_is_bounded_across_announcements_and_preserves_known_dials() {
+        let mut service = test_service("candidate-budget", 0);
+        let endpoints: Vec<SocketAddr> = (1..=12).map(|n| ([8, 8, n, 8], 30333).into()).collect();
+        let listener = endpoints[11];
+        assert!(service.remember_peer_addresses([1; 32], endpoints.clone(), false));
+        assert!(service.remember_peer_addresses([2; 32], vec![listener], true));
+        let first = service.reserve_dial_candidates(16);
+        assert_eq!(first[0], listener);
+        assert_eq!(first.len(), OPPORTUNISTIC_BATCH);
+        for a in &first {
+            service.record_dial_failure(*a);
+        }
+        assert!(!service.remember_peer_addresses([3; 32], endpoints, false));
+        assert!(service.reserve_dial_candidates(4).is_empty());
+        let known = ([9, 9, 9, 9], 30333).into();
+        service.learned_addresses.insert(known);
+        assert_eq!(service.reserve_dial_candidates(4), vec![known]);
+        service
+            .candidate_starts
+            .iter_mut()
+            .for_each(|t| *t -= HEARTBEAT_INTERVAL);
+        let second = service.reserve_dial_candidates(16);
+        assert_eq!(second.len(), OPPORTUNISTIC_BATCH);
+        assert!(second.iter().all(|a| !first.contains(a)));
+    }
+
+    #[test]
+    fn repeated_failures_back_off_with_bounded_positive_jitter() {
+        let now = Instant::now();
+        let mut state = None;
+        for secs in [30, 60, 120, 240, 480, 900, 900] {
+            let next = next_dial_retry_state(state.as_ref(), now);
+            let delay = next.retry_after.duration_since(now);
+            let floor = Duration::from_secs(secs);
+            assert!(delay >= floor && delay <= floor + floor / 5);
+            state = Some(next);
         }
     }
 
@@ -3297,24 +3440,16 @@ mod tests {
             .await
             .expect("legacy address gossip handled");
 
-        assert!(service.learned_addresses.contains(&public_addr));
-        assert!(!service.learned_addresses.contains(&private_addr));
+        assert!(service.candidates.contains(&public_addr));
+        assert!(!service.candidates.contains(&private_addr));
         let sampled = service
             .peer_manager
             .sample_addresses(ADDRESS_EXCHANGE_LIMIT, &HashSet::new());
-        assert!(sampled.contains(&public_addr));
+        assert!(!sampled.contains(&public_addr));
         assert!(!sampled.contains(&private_addr));
-        match tokio::time::timeout(StdDuration::from_secs(1), other_rx.recv())
-            .await
-            .expect("sanitized address gossip relayed")
-            .expect("other peer channel open")
-            .msg
-        {
-            WireMessage::Gossip(GossipMessage::Addresses(addrs)) => {
-                assert_eq!(addrs, vec![public_addr]);
-            }
-            other => panic!("unexpected address relay: {other:?}"),
-        }
+        assert!(other_rx.try_recv().is_err());
+        assert!(service.peer_store.addresses().is_empty());
+        assert!(service.verified_referrals(origin_addr, 10).is_empty());
     }
 
     #[tokio::test]

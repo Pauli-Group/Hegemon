@@ -27,11 +27,11 @@ FIXED = {
     "node/src/native/launch_v8_verifier/historical_smzl.rs": "5ebb9125e2f95b6b18f11e57a8eff596bdc5364c6d8a0e571bf52a37c2067746",
     "node/src/native/network_profile.rs": "a3b6dd28180eeba9862676b81485c4c080f62fb4c52e36a92387134c594272aa",
     "scripts/check_v012_ntime_history.py": "ad74896ef1aef9e1861fde39bb045c4f7640594a5338dd3f154db8b9e8fd4233",
-    "scripts/check_v012_ntime_inventory.py": "48a9c7978b190265281d3cc625fbfda3740919e611679ceb986507bc0d0dcc47",
-    "scripts/check_v012_ntime_source.py": "995c384e5cdae76bfa2d90751822764bc7770a032ffe367e82c58278a9266013",
-    "scripts/test_check_v012_ntime_candidate.py": "218ab8833aaab651611a6bd5d9b4b79aec1772b9e9dfc48e6a39d99830ac5dfa",
+    "scripts/check_v012_ntime_inventory.py": "ba1b5200df80e544f9b7dae5c278f7488955fe96187cf68f9ba057a87c5dfa2f",
+    "scripts/check_v012_ntime_source.py": "d388951fbcc4314ceb530c8734d8053545d40fd7c029396ad72bca6e2700fd9a",
+    "scripts/test_check_v012_ntime_candidate.py": "dc78b9150ff4164de1410b69abcac3fd6e48a935102a005020df397a81e55996",
     "scripts/test_check_v012_ntime_inventory.py": "862ecf8e792532bf3850a317d891b14d2c16222a6b0066843a95cf6666cdeea8",
-    "scripts/test_check_v012_ntime_source.py": "6e5e2f1674cf15ba1c956a416253d326201e705b429648e3cdecc5349ec731b4",
+    "scripts/test_check_v012_ntime_source.py": "e90b0127540234273d5974e42ed0352850d18a0ae65ef970285eab252051f8f1",
     "scripts/check_formal_core.sh": "de0cb3ad6e92f429248406b04529014efd71b5d976f3c6a29354217d9f8ed002",
     "scripts/run_exact_cargo_lib_test.sh": "402f4ba53a1c14847b534229ae5eed833f16e5815c279911914d51db1b902201",
     "scripts/check_ntime_rolling_source.py": "414fa46bd69acbfb1b977189170eab81a6be9ec1d1933ea30f2c199c72a00600",
@@ -42,7 +42,7 @@ FIXED = {
     ".github/workflows/ntime-rolling.yml": "38f1fdf5826fda92ae13485422e7bd21de8714428d0ccc2d409dc4a37b77dc63",
     "scripts/check-core.sh": "d43ae4f5f11c5302e42f23d18d8c577e6f4279456f9ca2fec2be4dfe0de14abb",
     DIR + "smzl.json": "e5981d97b0e1cbde0bdf399e68f36b0fc6ea7bcf94ba069ea95d13f5a445e788",
-    DIR + "smzl.pins.json": "0dcc5ac6e585844537ac85ef5497a4ea28bdbc42fc2f4e402c43057f6e26c558",
+    DIR + "smzl.pins.json": "08bd652e9f6411a28744510ff5946d6df9e335a1e06b456719153bf1e4252b25",
     ACTIVE + "manifest.json": "e13dbd92c590ef6cdf83193617afd763832fc7e5f55999087bfd02de7f60e2c2",
 }
 
@@ -74,7 +74,7 @@ def network(root, m):
     require(m.sha(read(PRE)) == "4fe41d5a44dfd8fcb316ff505905bb7cece26f380242b562434193459fbe559b",
             "historical source configuration changed")
     require(re.findall(r'^pub const RELEASE_VERSION: &str = "([^"\n]*)";$',
-                       read(VERSION).decode(), re.M) == ["0.12.1"], "product version differs")
+                       read(VERSION).decode(), re.M) == ["0.12.2"], "product version differs")
     rules = read(RULES).decode()
     for key, field in (("COMBINED_UPGRADE", "combined_activation_height"),
                        ("TIME_ROLLING", "ntime_activation_height")):
@@ -161,13 +161,13 @@ def verify_source(root=ROOT):
     require(contract["production_authorized"] is False and contract["approval"] is None,
             "candidate contract cannot supply production authorization")
     require(contract["identity"] == contract["final_identity"] == pins
-            and contract["version"] == pins["version"] == "0.12.1"
+            and contract["version"] == pins["version"] == "0.12.2"
             and pins["relation_digest"] == RELATION and contract["proof_fixture"] == ACTIVE + "manifest.json",
             "contract identity differs")
     require(contract["controls"][gate.DISPATCH] == gate.CURRENT, "dispatch absent from contract")
     for name, digest in contract["controls"].items():
         require(m.row(root, name)["sha256"] == digest, "declared control differs " + name)
-    return dict(scope="source-observations-only", software_version="0.12.1",
+    return dict(scope="source-observations-only", software_version="0.12.2",
                 inherited=inherited, historical_candidate_sha256=m.binding(old),
                 historical_inventory_sha256=old["source_inventory_sha256"],
                 proof_relation_digest=RELATION, proof_source_input_count=41, cargo_lock_sha256=LOCK,

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INTEL_MAC = "x86_64-apple-darwin"
 PRODUCTS = (("hegemon-node", "hegemon-node"), ("wallet", "wallet"),
             ("walletd", "walletd"), ("wallet", "private-spend"))
-VERSION = "0.12.1"
+VERSION = "0.12.2"
 RUST = "1.91.1"
 
 

@@ -61,7 +61,7 @@ class SourcePreparationTests(unittest.TestCase):
         self.assertEqual(len(stdout.getvalue().splitlines()), 1)
         receipt = json.loads(stdout.getvalue())
         self.assertEqual(receipt, self.receipt)
-        self.assertEqual(receipt['software_version'], '0.12.1')
+        self.assertEqual(receipt['software_version'], '0.12.2')
         self.assertEqual(receipt['historical_proof_source_input_count'], 41)
         self.assertEqual(receipt['historical_pre_mainnet']['ntime_activation_height'], 28860)
         self.assertEqual(receipt['historical_pre_mainnet']['combined_activation_height'], 18660)
@@ -87,7 +87,7 @@ class SourcePreparationTests(unittest.TestCase):
             gate.verify_source(self.root)
 
     def test_product_label_mismatch_rejects(self):
-        self.replace('protocol/versioning/src/lib.rs', '"0.12.1"', '"0.11.4"')
+        self.replace('protocol/versioning/src/lib.rs', '"0.12.2"', '"0.11.4"')
         with self.assertRaisesRegex(ValueError, 'product version'):
             gate.verify_source(self.root)
 
@@ -184,7 +184,7 @@ class SourcePreparationTests(unittest.TestCase):
         path = self.root / gate.CONFIG
         original = path.read_bytes()
         for mutate in (lambda c: c.update(mainnet_authorized=True),
-                       lambda c: c.update(software_version="0.12.1"),
+                       lambda c: c.update(software_version="0.12.2"),
                        lambda c: c.update(max_future_skew_ms=90000.0),
                        lambda c: c.update(combined_activation_height=18661),
                        lambda c: c["boundaries"].update(mainnet_authorized=0),

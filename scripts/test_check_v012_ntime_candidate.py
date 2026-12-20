@@ -19,7 +19,7 @@ SCRIPTS = ROOT / "scripts"
 DISPATCH = "scripts/check_private_spend_launch_authorization.py"
 HISTORICAL = "7f5265e5ddc8ec947bbc93df31df276c0fae787bfdcbc7b1e5a2547958ae60ab"
 CURRENT = "8e0fdb5e6701f524f4b0a4499d57af3cb5100343b3b4463d6af5dc7b0c2a091f"
-SOURCE_SHA = "995c384e5cdae76bfa2d90751822764bc7770a032ffe367e82c58278a9266013"
+SOURCE_SHA = "d388951fbcc4314ceb530c8734d8053545d40fd7c029396ad72bca6e2700fd9a"
 LEGACY_PINS = {
     "test_check_ntime_rolling_candidate.py": "9e9d3e5f2b38f4ae2470d56395042a85435044d591abeb367846c723b1cb8b45",
     "check_ntime_rolling_candidate.py": "5f2543fa9e2c61245f94f09c8e12eb195f167165eecbe16946cd78f3a7d12cb5",
@@ -108,7 +108,7 @@ class CurrentCandidate(old.CandidatePolicyControls):
         self.assertEqual(snapshot["source_head"], gate.git(ROOT, "rev-parse", "HEAD").decode().strip())
         self.assertEqual(snapshot["source_index_tree"], gate.git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip())
         self.assertEqual(snapshot["scope"], "source-observations-only")
-        self.assertEqual(snapshot["software_version"], "0.12.1")
+        self.assertEqual(snapshot["software_version"], "0.12.2")
         self.assertEqual(current["scope"], "source-preparation-only")
         self.assertEqual(current["software_version"], snapshot["software_version"])
         for key in ("proof_relation_digest", "cargo_lock_sha256", "proof_source_input_count"):
