@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the four native v0.12.1 bundles and stage exactly 44 maintenance assets.
+"""Verify the four native v0.12.2 bundles and stage exactly 44 maintenance assets.
 
 Run after check_maintenance_scope.py on the same clean build source. Trusted CI
 provenance is a separate prerequisite. No downloaded program is executed, and
@@ -19,17 +19,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_maintenance_scope as scope
 import prepare_v012_companion as companion
 
-pkg = companion.pkg
 gate = companion.gate
+# The controller checkout retains the previous product's source. Use an
+# isolated copy of its byte-exact receipt checker with the new product pins.
+# The release gate and the companion's package reader stay unchanged.
+pkg = gate.load_module("package_v012_candidate")
+pkg.VERSION = "0.12.2"
+pkg.PINS_SHA = "08bd652e9f6411a28744510ff5946d6df9e335a1e06b456719153bf1e4252b25"
+CONTRACT_SHA256 = "a9ccc3086dcc6843573d455798b18702731a253689146bbf349f253fd7ef517c"
 read = companion.base.join.checked_bytes
 require = gate.require
 sha = gate.sha
 parse = pkg.build.parse
-SOURCE_DIGEST = "d4e8b933e6267008bd1a23a179db2185dc3bc5b6ab8cf367794739aebfe437a5"
-# Sorted, LF-separated passing test names from the four prior native runs of
-# the identical source, excluding elapsed time, order and build diagnostics.
+SOURCE_DIGEST = scope.SOURCE_TREE_SHA256
+# SHA-256 of the sorted, LF-separated passing test names for each suite.
+# The wallet suites are unchanged from the reviewed v0.12.1 distribution.
 SUITES = {
-    "network": (134, "f6a95aaad5de596456457219d0010b197094feded2dceca41ba0f6d3697efffc"),
+    "network": (scope.NETWORK_COUNT, "2ed89d837674c52fa668196a2a2708b10fbaca3ce99c03027da23964d5e52aee"),
     "display": (3, "0418abec72c2d6f2bff9d26763a1249cbcb7d4acc622614080e7ab2d547c69e7"),
     "expiry": (2, "a9ffb3a63cc65de36c9e4d9e9d1a3b519119608f72e291fd332efc44a7fdf7a2"),
     "bootstrap": (9, "0eccbe66162ec2978bf4d3e78f77f9b2f94d0a54d97d5acca06036fc6816741c"),
@@ -45,14 +51,14 @@ def source_inputs(root):
     network = {"smzl.json": read(root, pkg.NETWORK), "smzl.pins.json": read(root, pkg.PINS)}
     pins = parse(network["smzl.pins.json"])
     fixture = read(root, gate.FIXTURE)
-    require(sha(network["smzl.pins.json"]) == pkg.PINS_SHA and pins["version"] == "0.12.1"
+    require(sha(network["smzl.pins.json"]) == pkg.PINS_SHA and pins["version"] == "0.12.2"
             and sha(network["smzl.json"]) == pins["manifest_sha256"]
             and gate.digest(root / "Cargo.lock") == gate.LOCK
-            and gate.digest(root / gate.CONTRACT) == gate.CONTRACT_SHA256,
+            and gate.digest(root / gate.CONTRACT) == CONTRACT_SHA256,
             "maintenance inputs differ")
     source = dict(schema="hegemon.smzl-source.v1", source_head=scope.HEAD,
                   source_index_tree=scope.TREE, source_tree_sha256=SOURCE_DIGEST,
-                  cargo_lock_sha256=gate.LOCK, contract_sha256=gate.CONTRACT_SHA256,
+                  cargo_lock_sha256=gate.LOCK, contract_sha256=CONTRACT_SHA256,
                   inventory_sha256=gate.digest(root / gate.INVENTORY), pins=pins,
                   relation_inputs=parse(fixture)["source_inputs"],
                   production_authorized=False, publishable=False)
@@ -61,6 +67,7 @@ def source_inputs(root):
 
 def test_results(folder):
     for suite, (count, digest) in SUITES.items():
+        count = int(count)
         log = read(folder, "evidence/" + suite + ".log", 8 << 20).decode().replace("\r\n", "\n")
         passed = sorted(re.findall(r"^test (\S+) \.\.\. ok$", log, re.M))
         summaries = [line for line in log.splitlines() if line.startswith("test result:")]
@@ -110,7 +117,7 @@ def check_host(folder, source, fixture, original):
     raw = read(folder, release + "smzl-candidate.json")
     selection = dict(schema="hegemon.smzl-selection.v1", pins=pins, isolated=True,
                      production_authorized=False)
-    versions = {name: name + " 0.12.1" for _, name in pkg.build.PRODUCTS}
+    versions = {name: name + " 0.12.2" for _, name in pkg.build.PRODUCTS}
     # Candidate receipts were written in text mode on their native host.
     normalized = raw.replace(b"\r\n", b"\n") if label == "windows-x86_64" else raw
     if label == "windows-x86_64":
@@ -199,7 +206,7 @@ def assemble(source_root, bundles, output):
             digests[name] = sha(raw)
         require(len(digests) == 42, "wrong asset count")
         sums = "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items())).encode()
-        for name in ("SHA256SUMS", "SHA256SUMS-v0.12.1"):
+        for name in ("SHA256SUMS", "SHA256SUMS-v0.12.2"):
             (stage / name).write_bytes(sums)
             digests[name] = sha(sums)
         require({p.name for p in stage.iterdir()} == set(digests)

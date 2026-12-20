@@ -3,7 +3,7 @@ name: Publish verified maintenance drafts
 on:
   push:
     branches: ['codex/maintenance-release']
-    paths: ['config/maintenance/v0.12.1.json']
+    paths: ['config/maintenance/v0.12.2.json']
 
 permissions:
   contents: read
@@ -25,16 +25,19 @@ jobs:
           sparse-checkout: |
             /scripts/check_maintenance_scope.py
             /scripts/publish_maintenance.py
-            /docs/releases/V0.12.1.md
-            /config/maintenance/v0.12.1.json
+            /docs/releases/V0.12.2.md
+            /config/maintenance/v0.12.2.json
+      - name: Read the reviewed maintenance identity
+        id: pins
+        run: python3 -I -B controller/scripts/check_maintenance_scope.py --workflow-pins >> "$GITHUB_OUTPUT"
       - name: Read the exact proposed tag source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           path: candidate
           fetch-depth: 3
-          ref: 'fa352159eff9822ae7bb9942c8fc14da84a3fbcd'
+          ref: ${{ steps.pins.outputs.source_sha }}
           persist-credentials: false
-      - name: Confirm maintenance scope against v0.12.0
+      - name: Confirm maintenance scope against v0.12.1
         run: python3 -I -B controller/scripts/check_maintenance_scope.py --source candidate
       - name: Match the draft and every digest before publishing
         env:

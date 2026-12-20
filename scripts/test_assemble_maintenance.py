@@ -25,6 +25,7 @@ class Maintenance(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.root = fixture.assets.parent
         self.source = fixture.source
+        self.source["pins"]["version"] = "0.12.2"
         self.output = self.root / "result"
         self.bundles = self.root / "bundles"
         self.network = {"smzl.json": b"manifest", "smzl.pins.json": b"pins"}
@@ -40,6 +41,7 @@ class Maintenance(unittest.TestCase):
             manifest = fixture.originals[f"provenance/hegemon-release-artifacts-{label}.json"]
             self.reports(folder, triple, manifest)
             for name, (count, _) in a.SUITES.items():
+                count = 12 if name == "network" else count
                 tests = [f"{name}::test_{i:03}" for i in range(count)]
                 suites[name] = (count, a.sha("\n".join(tests).encode()))
                 lines = "".join(f"test {t} ... ok\n" for t in reversed(tests))
@@ -68,11 +70,11 @@ class Maintenance(unittest.TestCase):
         bound = dict(artifact_manifest_sha256=digest, pins_sha256=a.pkg.PINS_SHA,
                      manifest_sha256=pins["manifest_sha256"], production_authorized=False,
                      publishable=False)
-        candidate = dict(**bound, schema="hegemon.smzl-candidate.v1", mode="release", version="0.12.1",
+        candidate = dict(**bound, schema="hegemon.smzl-candidate.v1", mode="release", version="0.12.2",
                          isolated=True, rustc=rustc, rustup_toolchain="1.91.1", cargo_build_jobs=2,
                          build_command=a.pkg.build.build_command(triple), cargo_net_offline=True,
                          artifact_manifest=manifest, node_check=selection,
-                         versions={n: n + " 0.12.1" for _, n in a.pkg.build.PRODUCTS})
+                         versions={n: n + " 0.12.2" for _, n in a.pkg.build.PRODUCTS})
         content = a.companion.base.encoded(candidate)
         if label.startswith("windows-"):
             content = content.replace(b"\n", b"\r\n")
@@ -117,13 +119,20 @@ class Maintenance(unittest.TestCase):
             original = next((self.bundles / label).rglob("hegemon-release-artifacts.json"))
             self.assertEqual((self.output / name).read_bytes(), original.read_bytes())
         self.assertEqual(len(expected), 42)
-        checks = {"SHA256SUMS", "SHA256SUMS-v0.12.1"}
+        checks = {"SHA256SUMS", "SHA256SUMS-v0.12.2"}
         self.assertEqual({p.name for p in self.output.iterdir()}, expected | checks)
         lines = "".join(f"{a.sha((self.output / n).read_bytes())}  {n}\n" for n in sorted(expected))
         for name in checks:
             self.assertEqual((self.output / name).read_bytes(), lines.encode())
         with self.assertRaisesRegex(ValueError, "fresh separate"):
             self.assemble()
+
+    def test_previous_version_cannot_supply_current_receipt(self):
+        path = self.bundles / "linux-x86_64/release/smzl-candidate.json"
+        path.write_bytes(path.read_bytes().replace(b"0.12.2", b"0.12.1"))
+        with self.assertRaisesRegex(ValueError, "candidate receipt differs"):
+            self.assemble()
+        self.assertFalse(self.output.exists())
 
     def test_tampered_file_rejected_before_staging(self):
         folder = self.bundles / "windows-x86_64"

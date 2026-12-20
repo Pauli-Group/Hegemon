@@ -44,8 +44,6 @@ jobs:
         shell: bash
         working-directory: src
     env:
-      SOURCE_SHA: 'fa352159eff9822ae7bb9942c8fc14da84a3fbcd'
-      SOURCE_TREE: '58f07838f17b9592ae8dee1f5a533b4aab4e6692'
       PLATFORM: ${{ matrix.label }}
       NATIVE_TRIPLE: ${{ matrix.triple }}
       PRODUCTS: ${{ matrix.products }}
@@ -67,18 +65,31 @@ jobs:
           sparse-checkout: |
             /scripts/check_maintenance_scope.py
             /scripts/test_check_maintenance_scope.py
-      - name: Check out only the immutable v0.12.1 source
+      - name: Load the reviewed maintenance identity
+        id: pins
+        working-directory: controller
+        run: |
+          set -euo pipefail
+          python3 -I -B scripts/check_maintenance_scope.py --workflow-pins >> "$GITHUB_OUTPUT"
+      - name: Check out only the immutable maintenance source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           path: src
           fetch-depth: 3
-          ref: 'fa352159eff9822ae7bb9942c8fc14da84a3fbcd'
+          ref: ${{ steps.pins.outputs.source_sha }}
           persist-credentials: false
       - name: Enforce the exact maintenance scope before running candidate code
         run: |
           set -euo pipefail
           python3 -I -B ../controller/scripts/test_check_maintenance_scope.py
           python3 -I -B ../controller/scripts/check_maintenance_scope.py --source .
+          echo "SOURCE_SHA=${{ steps.pins.outputs.source_sha }}" >> "$GITHUB_ENV"
+          echo "SOURCE_TREE=${{ steps.pins.outputs.source_tree }}" >> "$GITHUB_ENV"
+          echo "SOURCE_DIGEST=${{ steps.pins.outputs.source_digest }}" >> "$GITHUB_ENV"
+          echo "NETWORK_COUNT=${{ steps.pins.outputs.network_count }}" >> "$GITHUB_ENV"
+      - name: Verify retirement of the pre-mainnet launcher and its historical fixture
+        if: runner.os == 'Linux'
+        run: python3 -I -B scripts/test_premainnet_launcher.py
       - name: Verify source, native host and locked dependencies
         run: |
           set -euo pipefail
@@ -164,7 +175,7 @@ jobs:
           manifest = base / 'hegemon-release-artifacts.json'
           m = json.loads(manifest.read_bytes())
           assert (m['source_head'], m['source_index_tree'], m['target_triple']) == (os.environ['SOURCE_SHA'], os.environ['SOURCE_TREE'], os.environ['NATIVE_TRIPLE'])
-          assert m['source_tree_sha256'] == 'd4e8b933e6267008bd1a23a179db2185dc3bc5b6ab8cf367794739aebfe437a5'
+          assert m['source_tree_sha256'] == os.environ['SOURCE_DIGEST']
           label = os.environ['PLATFORM']
           suffix = '.exe' if os.name == 'nt' else ''
           argv = [sys.executable, '-B', 'scripts/release_artifact_manifest.py', 'package', '--manifest', manifest.as_posix(), '--output-dir', 'target/distribution', '--asset-manifest-name', 'hegemon-release-assets-'+label+'.json']
@@ -211,7 +222,7 @@ jobs:
           cargo test --locked --offline -p wallet --bin private-spend bootstrap_tests 2>&1 | tee target/evidence/bootstrap.log
           cargo test --locked --offline -p wallet --lib private_spend_journal::expiry_tests 2>&1 | tee target/evidence/expiry.log
           cargo test --locked --offline -p wallet --lib private_spend_tests 2>&1 | tee target/evidence/recovery.log
-          grep -F 'test result: ok. 134 passed; 0 failed;' target/evidence/network.log
+          grep -F "test result: ok. $NETWORK_COUNT passed; 0 failed; 0 ignored;" target/evidence/network.log
           for suite in display:3 bootstrap:9 expiry:2 recovery:4; do
             grep -F "test result: ok. ${suite#*:} passed; 0 failed;" "target/evidence/${suite%:*}.log"
           done
@@ -220,7 +231,7 @@ jobs:
       - name: Retain only tested release products and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: maintenance-v0121-${{ matrix.label }}-${{ github.run_attempt }}
+          name: maintenance-v0122-${{ matrix.label }}-${{ github.run_attempt }}
           if-no-files-found: error
           retention-days: 7
           path: |

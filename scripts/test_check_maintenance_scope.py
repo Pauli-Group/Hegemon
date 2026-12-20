@@ -19,8 +19,8 @@ class ScopeTests(unittest.TestCase):
         self.chain = [scope.HEAD, scope.TREE, scope.IMPLEMENTATION, scope.BASE]
         self.dirty = b""
         self.old = {name: b"fixed" for name in scope.FIXED}
-        self.old.update({name: b'"0.12.0"' for name in scope.LABEL_ONLY})
-        self.old[scope.PINS] = json.dumps(dict(version="0.12.0", relation_digest="same",
+        self.old.update({name: b'"0.12.1"' for name in scope.LABEL_ONLY})
+        self.old[scope.PINS] = json.dumps(dict(version="0.12.1", relation_digest="same",
                                               manifest_sha256=scope.sha(b"fixed"))).encode()
         self.paths = [f"proof/{i}" for i in range(40)] + ["Cargo.lock"]
         self.old.update({name: b"fixed" for name in self.paths})
@@ -28,7 +28,7 @@ class ScopeTests(unittest.TestCase):
         self.old[scope.FIXTURE] = json.dumps(dict(source_inputs=rows, relation_digest="same")).encode()
         self.live = self.old.copy()
         for name in scope.LABEL_ONLY:
-            self.live[name] = self.old[name].replace(b"0.12.0", b"0.12.1")
+            self.live[name] = self.old[name].replace(b"0.12.1", b"0.12.2")
 
     def git(self, root, *args):
         if args[0] == "status":
@@ -67,11 +67,40 @@ class ScopeTests(unittest.TestCase):
                 scope.check(Path(tmp).resolve())
 
     def test_label_and_protected_paths(self):
-        self.assertEqual(self.check()["version"], "0.12.1")
+        self.assertEqual(self.check()["version"], "0.12.2")
         for name in scope.FIXED + scope.LABEL_ONLY:
             with self.subTest(name=name), patch.dict(self.live, {name: self.live[name] + b" "}):
                 with self.assertRaises(ValueError):
                     self.check()
+
+    def test_archive_cannot_be_used_as_new_release(self):
+        old, implementation, head, tree, _ = scope.HISTORY
+        self.chain = [head, tree, implementation, old]
+        with patch.object(scope, "git", side_effect=self.git):
+            scope.check_revision(self.root, historical=True)
+            with self.assertRaises(ValueError):
+                scope.check_revision(self.root)
+
+    def test_workflow_pins_require_exact_identifiers(self):
+        with patch.multiple(scope, HEAD="a"*40, TREE="b"*40, IMPLEMENTATION="c"*40,
+                            DELTA="d"*64, SOURCE_TREE_SHA256="e"*64, NETWORK_COUNT="150"):
+            self.assertEqual(scope.workflow_pins()["source_sha"], "a"*40)
+            for name in ("HEAD", "TREE", "IMPLEMENTATION", "SOURCE_TREE_SHA256", "DELTA", "NETWORK_COUNT"):
+                with patch.object(scope, name, "bad\nextra=x"), self.assertRaises(ValueError):
+                    scope.workflow_pins()
+
+    def test_only_peer_and_launcher_runtime_edits(self):
+        def row(name, mode="100644"):
+            return f":100644 {mode} a b M\0{name}\0".encode()
+        scope.check_paths(row("network/src/service.rs") + row("network/src/service/candidates.rs")
+                          + row("network/src/peer_store.rs") + row("start.sh", "100755"))
+        for name in ("wallet/src/store.rs", "walletd/src/main.rs", "network/Cargo.toml",
+                     "network/src/crypto.rs", "node/src/native/mod.rs", "Cargo.lock",
+                     ".github/workflows/release.yml", "network/src/service/a.rs/../../x.rs"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                scope.check_paths(row(name))
+        with self.assertRaises(ValueError):
+            scope.check_paths(row("network/src/service.rs", "100755"))
 
     def test_all_proof_inputs(self):
         for name in self.paths:
