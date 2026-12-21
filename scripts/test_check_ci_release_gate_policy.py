@@ -136,7 +136,7 @@ def check_app_transport_regression_controls() -> dict[str, int]:
             "required_commands": len(policy.APP_TRANSPORT_REGRESSION_COMMANDS)}
 
 
-def check_windows_launcher_regression_controls(workflow: str) -> dict[str, int]:
+def check_release_step_controls(workflow: str) -> dict[str, int]:
     """Reach semantic checks using canonical fixtures with deliberately re-pinned hashes."""
     reader_test = (
         "ReleaseLauncherPolicyTests.test_bounded_reader_preserves_crlf_and_ctrl_z_bytes"
@@ -192,6 +192,40 @@ def check_windows_launcher_regression_controls(workflow: str) -> dict[str, int]:
         changed_step = replace_once(step, "        shell: bash\n", replacement)
         cases.append((name, replace_once(workflow, step, changed_step), expected))
 
+    history = "          fetch-depth: 0\n"
+    inventory = "python3 -I -B scripts/check_v012_ntime_inventory.py"
+    gate = (
+        "      - name: Verify v0.12 source inventory and ancestry\n"
+        f"        run: {inventory}\n\n"
+    )
+    dependencies = (
+        "      - name: Install retained-artifact verifier build dependencies\n"
+        "        run: sudo apt-get update && sudo apt-get install -y "
+        "protobuf-compiler libclang-dev clang lld\n\n"
+    )
+    checkout_error = "release transaction-proof-authorization: checkout with-fields"
+    inventory_error = "release source inventory: executable command"
+    cases.extend([
+        ("missing depth", replace_once(workflow, history, ""), checkout_error),
+        ("shallow history", replace_once(workflow, history, history.replace("0", "1")), checkout_error),
+        ("missing inventory", replace_once(workflow, gate, ""),
+         "transaction-proof-authorization must contain exactly"),
+        ("late inventory", replace_once(workflow, gate + dependencies, dependencies + gate),
+         "release source inventory must immediately follow checkout"),
+        ("conditional inventory", replace_once(workflow, gate, gate.replace(
+            "        run:", "        if: false\n        run:")), inventory_error),
+        ("ignored inventory failure", replace_once(workflow, gate, gate.replace(
+            "        run:", "        continue-on-error: true\n        run:")),
+         "continue-on-error must be false"),
+    ])
+    for name, command in (
+        ("measurement only", inventory + " --measure"),
+        ("masked result", inventory + " || true"),
+        ("unisolated interpreter", inventory.replace(" -I", "")),
+        ("different checker", inventory.replace("inventory", "source")),
+    ):
+        cases.append((name, replace_once(workflow, inventory, command), inventory_error))
+
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         path = root / ".github/workflows/release.yml"
@@ -224,10 +258,10 @@ def check_windows_launcher_regression_controls(workflow: str) -> dict[str, int]:
             except SystemExit as error:
                 if expected not in str(error):
                     raise SystemExit(
-                        f"Windows launcher {name} rejected at the wrong gate: {error}"
+                        f"Release step {name} rejected at the wrong gate: {error}"
                     ) from error
             else:
-                raise SystemExit(f"Windows launcher {name} unexpectedly passed")
+                raise SystemExit(f"Release step {name} unexpectedly passed")
     return {"positive_controls": 1, "negative_controls": len(cases)}
 
 
@@ -1175,7 +1209,7 @@ def main() -> None:
             lambda: policy.require_commit_rooted_successor_authority(authority_root),
         )
     policy.check_release_workflow(ROOT / ".github/workflows/release.yml")
-    check_windows_launcher_regression_controls(release_workflow)
+    check_release_step_controls(release_workflow)
     authorization_build_dependency_step = (
         "      - name: Install retained-artifact verifier build dependencies\n"
         "        run: sudo apt-get update && sudo apt-get install -y "

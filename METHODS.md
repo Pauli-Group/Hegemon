@@ -645,6 +645,25 @@ restart/reorg, reservations and exact balance formatting. This maintenance
 reuses unchanged proof/formal evidence; it does not change proof verification,
 wallet serialization, encryption/KDF parameters or consensus.
 
+#### Combined v0.12.3 maintenance qualification
+
+Run `python3 -IB scripts/check_v012_release.py maintenance-review-inputs` on a
+clean candidate. Compare the measured source with the pinned b15dc1ef0c
+baseline and check `bash scripts/maintenance/test_issuance.sh` in a private
+build area. Keep ordinary and threshold payments on disposable actors. Never
+restore or use an official treasury key during qualification. Independently
+validate underlying native histories, issuance, maturity and replay for every
+platform before a maintenance decision. The separate `review-inputs` command
+continues to describe the full launch policy. Both commands are measurements.
+For isolated payments run the capture and replay in separate temporary
+source copies on each host. The test-only modules live under
+`scripts/maintenance/isolated`. Retain all 267 public test records per host.
+Use `scripts/qualify_v012_isolated.py` to join the paid histories to all
+four measured production package and genesis records. Its output is a
+component check. The reviewed index, observations and independent
+decisions remain mandatory.
+See [the evidence contract](docs/releases/SMZL_REVIEW.md).
+
 #### Wallet-only maintenance qualification
 
 The combined v0.12.1 node and wallet release stays on the full release workflow. For a later wallet-only patch use the separate read-only workflow in .github/workflows/qualify-wallet-maintenance.yml. Its controller runs outside the candidate checkout. Review the exact changed wallet file hashes and the wallet-local version against the controller's pinned baseline before dispatch. The initial template uses the v0.12.0 baseline and the reviewed wallet changes. A different baseline or different files require a new controller review. A version string alone never makes a patch eligible.

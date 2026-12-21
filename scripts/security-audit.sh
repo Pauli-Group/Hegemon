@@ -154,6 +154,7 @@ WARNINGS=0
 BINARY_PROFILE_CHECKED=false
 BINARY_PROFILE_AUTHORIZED=false
 BINARY_PRIVATE_LAUNCH_AUTHORIZED=false
+BINARY_MAINTENANCE_AUTHORIZED=false
 BINARY_CURRENT_BACKEND_ATTESTED=false
 BINARY_COMBINED_SOFTWARE_CANDIDATE_ATTESTED=false
 BINARY_NTIME_SOFTWARE_CANDIDATE_ATTESTED=false
@@ -364,7 +365,7 @@ release_crypto_profile() {
             return 1
         fi
         if ! private_output=$(python3 -I -B "$PROJECT_ROOT/scripts/check_release_crypto_profile.py" \
-            --manifest "$BINARY_MANIFEST" --require-executed --private-spend-launch); then
+            --manifest "$BINARY_MANIFEST" --require-executed --smzl-distribution); then
             return 1
         fi
         if [ -z "$private_output" ] || [ "$(type -t python3)" != file ]; then
@@ -420,6 +421,17 @@ if p.get("passed") is not True:
     raise SystemExit("release profile did not pass")
 if p.get("production_authority") is True and p.get("mode") == "executed":
     print("legacy")
+elif (p.get("mode") == "executed-smzl-maintenance"
+      and p.get("authorization_scope") == "v0.12.3-maintenance-public-issuance"
+      and p.get("production_authority") is False and p.get("public_cutover_authorized") is False
+      and p.get("private_spend_launch_authority") is False
+      and p.get("maintenance_distribution_authority") is True
+      and p.get("receipt", {}).get("schema") == "hegemon.smzl.maintenance-authorization.v1"
+      and p["receipt"].get("artifact_authorized") is True
+      and p["receipt"].get("source_authorized") is True
+      and p["receipt"].get("treasury_custody_verified") is False
+      and p["receipt"].get("public_cutover_authorized") is False):
+    print("maintenance")
 elif (p.get("mode") == "executed-smzl-release"
       and p.get("authorization_scope") == "v0.12-smzl-reviewed-source-and-native-lifecycle"
       and p.get("production_authority") is False and p.get("public_cutover_authorized") is False
@@ -504,6 +516,8 @@ else:
         BINARY_PROFILE_CHECKED=true
         if [ "$PROFILE_SCOPE" = legacy ]; then
             BINARY_PROFILE_AUTHORIZED=true
+        elif [ "$PROFILE_SCOPE" = maintenance ]; then
+            BINARY_MAINTENANCE_AUTHORIZED=true
         elif [ "$PROFILE_SCOPE" = private ]; then
             BINARY_PRIVATE_LAUNCH_AUTHORIZED=true
         elif [ "$PROFILE_SCOPE" = current-backend ]; then
@@ -588,7 +602,9 @@ fi
 
 # Check the exact release artifacts report the production SmallWood path.
 echo -n "Checking shielded protocol uses SmallWood STARK/FRI proofs... "
-if [ "$BINARY_PRIVATE_LAUNCH_AUTHORIZED" = true ]; then
+if [ "$BINARY_MAINTENANCE_AUTHORIZED" = true ]; then
+    echo -e "${GREEN}✅ v0.12.3 distribution and public rewards attested. Treasury custody, launch and public cutover remain outside scope.${NC}"
+elif [ "$BINARY_PRIVATE_LAUNCH_AUTHORIZED" = true ]; then
     echo -e "${GREEN}✅ Current private CompFF01 profile attested; legacy global profile authority remains false${NC}"
 elif [ "$BINARY_CURRENT_BACKEND_ATTESTED" = true ]; then
     echo -e "${GREEN}✅ Exact current-source binary backend proofs and H0 attested; fresh-network G8 and launch authority remain false${NC}"

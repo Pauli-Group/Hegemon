@@ -1129,6 +1129,42 @@ HEGEMON_LEAN_STATEMENT_HASH_VECTORS="$LEAN_STATEMENT_HASH_VECTORS" \
 HEGEMON_LEAN_TX_VALIDITY_CLAIM_MATCHING_VECTORS="$LEAN_TX_VALIDITY_CLAIM_MATCHING_VECTORS" \
   cargo test -p consensus lean_generated_tx_validity_claim_matching_vectors_match_production --lib -- --nocapture
 cargo test -p consensus tx_validity_ --lib -- --nocapture
+
+# Both generated-vector tests return early when their input is absent.
+(
+  export HEGEMON_LEAN_NATIVE_TX_LEAF_ARTIFACT_VECTORS="$LEAN_NATIVE_TX_LEAF_ARTIFACT_VECTORS"
+  export HEGEMON_LEAN_NATIVE_RECEIPT_ROOT_VECTORS="$LEAN_NATIVE_RECEIPT_ROOT_VECTORS"
+  python3 -IB - <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+
+for name, schema, groups in (
+    ("HEGEMON_LEAN_NATIVE_TX_LEAF_ARTIFACT_VECTORS", 2,
+     ("native_tx_leaf_artifact_cases", "native_tx_leaf_projection_count_cases")),
+    ("HEGEMON_LEAN_NATIVE_RECEIPT_ROOT_VECTORS", 1, ("native_receipt_root_cases",)),
+):
+    raw = Path(os.environ[name]).read_bytes()
+    data = json.loads(raw)
+    if data.get("schema_version") != schema:
+        raise SystemExit(f"{name} requires schema {schema}")
+    for group in groups:
+        if not isinstance(data.get(group), list) or not data[group]:
+            raise SystemExit(f"{name} requires nonempty {group}")
+    counts = " ".join(f"{key}={len(data[key])}" for key in groups)
+    print(f"{name} schema={schema} {counts} sha256={hashlib.sha256(raw).hexdigest()}")
+PY
+  for test_name in \
+    tests::lean_generated_native_tx_leaf_artifact_vectors_match_production \
+    tests::native_tx_leaf_artifact_parser_matches_raw_byte_oracle_regression \
+    tests::lean_generated_native_receipt_root_vectors_match_production \
+    tests::native_receipt_root_parser_matches_independent_oracle_on_mutation_corpus
+  do
+    run_exact_lib_test superneo-hegemon "$test_name" 2>&1 |
+      awk '{ print } /skipping generated Lean vector check/ { skipped = 1 } END { if (skipped) exit 97 }'
+  done
+)
 fi
 
 if run_stage policy; then

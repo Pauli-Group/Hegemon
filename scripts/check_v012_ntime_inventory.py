@@ -13,14 +13,21 @@ import sys
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = "config/mainnet/0.12/ci-source-v0123.json"
+LOCK = "config/mainnet/0.12/ci-maintenance-v0123.json"
 NATIVE = "config/mainnet/0.12/smzl-build-inputs.sha256"
 CHECKER = "scripts/check_v012_release.py"
 RECORDS = "release-evidence/v0.12-production/"
 INDEX = RECORDS + "review.json"
 EMPTY_SLOT = b"INDEPENDENT_APPROVAL_SHA256 = None"
 SLOT = re.compile(rb'^INDEPENDENT_APPROVAL_SHA256 = (None|"[0-9a-f]{64}")$', re.M)
-PARENT = "86b7e5e8dd8f126a7d437acbc8e3eb60d92f8f38"
+PARENT = "b15dc1ef0cabdbcfbb4b07b7380cd0b10cac3a0e"
+# The release checker pins the contract, which pins this inventory through
+# check_v012_scope. Normalize just that one line to avoid a hash cycle.
+CHECKER_NORMALIZED = "01c079f71e337061ca8b92f9e3e9ca61784b5457a36b9d0e6eb95819f46ee422"
+AUTHORIZATION = "6bc8345215a681e81fb1a3d97ae65bcf76259a98c60497b699a948deeba25061"
+MAINTENANCE = "6d015f9228a1a659d252931b76219b5a9932d998cf3e0840be796d79516ee928"
+ISOLATED = "ea728d787b9fb92185a32685457519c9ce8d953813abf973358c48e6a20731e6"
+REWARD = "109aacf22bf057b71357e415638fd07197067b10f81b4490774e136bc0c78f57"
 FROZEN = "311214bae54f7f36323c8fcf62da077e25e4f737"
 BASE = "ad77c8d564944972b6ae5e7cab26fcf500972aff"
 PREVIOUS = {
@@ -177,18 +184,20 @@ def check_slot(original, active, trust):
 def implementation_rows(snapshot, first, files, m):
     live = snapshot["source_inventory"]
     original = git("show", first + ":" + CHECKER)
-    parent = git("show", PARENT + ":" + CHECKER)
-    native = native_inputs(git("show", PARENT + ":" + NATIVE), live)
-    require(git("show", first + ":" + NATIVE) == native, "native source inventory differs")
-    # Allow only the software label, native input count and contract
-    # digest to change from the published v0.12.2 authorization gate.
-    parent = parent.replace(b'VERSION = "0.12.2"', b'VERSION = "0.12.3"')
-    parent = parent.replace(b'len(inputs) == 577', b'len(inputs) == %d' % len(native.splitlines()))
-    expected, count = re.subn(rb'^CONTRACT_SHA256 = "[a-f0-9]{64}"$',
-                              b'CONTRACT_SHA256 = "' + snapshot["contract_sha256"].encode() + b'"',
-                              parent, flags=re.M)
-    require(count == 1 and original == expected and git("show", PARENT + ":scripts/v012_authorization.py")
-            == m.safe_file(ROOT, "scripts/v012_authorization.py").read_bytes(), "authorization logic changed")
+    native = git("show", PARENT + ":" + NATIVE)
+    require(git("show", first + ":" + NATIVE) == native == native_inputs(native, live),
+            "maintenance native source inventory differs")
+    binding = b'CONTRACT_SHA256 = "' + snapshot["contract_sha256"].encode() + b'"'
+    normalized, count = re.subn(rb'^CONTRACT_SHA256 = "[a-f0-9]{64}"$',
+                                b'CONTRACT_SHA256 = None', original, flags=re.M)
+    require(count == 1 and binding in original and sha(normalized) == CHECKER_NORMALIZED,
+            "maintenance checker differs")
+    for path, expected in (("scripts/v012_authorization.py", AUTHORIZATION),
+                           ("scripts/v012_maintenance.py", MAINTENANCE),
+                           ("scripts/v012_reward.py", REWARD),
+                           ("scripts/v012_isolated.py", ISOLATED)):
+        require(sha(m.safe_file(ROOT, path).read_bytes()) == expected,
+                "authorization logic changed " + path)
     require(SLOT.findall(original) == [b"None"] and original.count(EMPTY_SLOT) == 1,
             "implementation must have no approval")
     require({r["path"] for r in live if r["path"].startswith(RECORDS)} == files,
@@ -213,6 +222,11 @@ def implementation_rows(snapshot, first, files, m):
                     identity=m.strict_json(m.safe_file(ROOT, "config/mainnet/0.12/smzl.pins.json").read_bytes()),
                     artifact_authorized=False, public_cutover_authorized=False,
                     **{k: snapshot[k] for k in ("source_head", "source_index_tree", "source_tree_sha256")})
+    schema = m.strict_json(m.safe_file(ROOT, INDEX).read_bytes())["schema"]
+    if schema == "hegemon.smzl.maintenance-evidence.v1":
+        expected.update(schema="hegemon.smzl.maintenance-authorization.v1", treasury_custody_verified=False)
+    else:
+        require(schema == "hegemon.smzl.production-evidence.v1", "unknown policy")
     require(canonical(actual) == canonical(expected), "production source decision differs")
     return [dict(r, bytes=len(original), sha256=sha(original)) if r["path"] == CHECKER else r
             for r in live if r["path"] not in files]

@@ -33,6 +33,7 @@ spec.loader.exec_module(scope)
 # Exact retired inputs from 3060bc67abbdad4eea66283e18c708bfe8e2aac2.
 # These are inert test data. Never install this policy or resolve this lock.
 HISTORY = ROOT / "scripts/tests/fixtures/expired-release-scope"
+DISTINCT_DIGEST_MANIFEST = "scripts/maintenance/digest/Cargo.toml"
 HISTORICAL_POLICY_SHA256 = "d4a854163f99fed1d1d5b88adc15da13c3b2d71b2daa4eb3722c20a2367ee53c"
 # The successor also removed the affected serde_json and url versions.
 # They were never waived. These lock assertions complement the real audit.
@@ -75,10 +76,36 @@ class CurrentReleaseTests(unittest.TestCase):
         # historical counterpart is retained for the expired policy tests.
         historical = json.loads((HISTORY / "expired-policy.json").read_bytes())
         inputs = historical[scope.BINDING_KEY]["source_sha256"]
-        self.assertEqual(scope.source_paths(ROOT), set(inputs))
+        self.assertEqual(scope.source_paths(ROOT), set(inputs) | {DISTINCT_DIGEST_MANIFEST})
         self.assertEqual({name for name, expected in inputs.items()
                           if hashlib.sha256((ROOT / name).read_bytes()).hexdigest() != expected},
                          {"Cargo.lock", "tests/Cargo.toml", producer})
+
+    def test_maintenance_digest_uses_only_release_locked_dependencies(self):
+        # This standalone workspace is outside the three packaged Cargo graphs.
+        # Bind its entire resolution, including build and platform dependencies.
+        manifest = ROOT / DISTINCT_DIGEST_MANIFEST
+        helper = manifest.with_name("Cargo.lock").read_bytes()
+        release = (ROOT / "Cargo.lock").read_bytes()
+        self.assertEqual(hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                         "06ac763c6cfa34c56de1302a3deebc239b700073fc4f13fd8dec51bb042042a9")
+        self.assertEqual(hashlib.sha256(helper).hexdigest(),
+                         "312b87bf89d9c45dfc3564e4d846040aa6329c3a3a3ff31e319b2758a74a2acb")
+        self.assertEqual(hashlib.sha256(release).hexdigest(),
+                         "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d")
+
+        def packages(raw):
+            return tomllib.loads(raw.decode("utf-8"))["package"]
+
+        def identity(package):
+            return tuple(package[key] for key in ("name", "version", "source", "checksum"))
+
+        locked = {identity(p) for p in packages(release) if "checksum" in p}
+        rows = packages(helper)
+        self.assertEqual([p["name"] for p in rows if "source" not in p], ["hegemon-maintenance-digest"])
+        dependencies = {identity(p) for p in rows if "source" in p}
+        self.assertEqual(len(dependencies), 10)
+        self.assertFalse(dependencies - locked, dependencies - locked)
 
     def test_current_gate_rejects_all_four_historical_findings(self):
         self.current_policy()

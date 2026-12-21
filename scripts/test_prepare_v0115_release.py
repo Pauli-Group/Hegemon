@@ -23,6 +23,18 @@ class WorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.release = (ROOT / '.github/workflows/release.yml').read_text()
         cls.workflow = preparation.expected_workflow(cls.release)
+        cls.previous = preparation.inherited.installer_only_release(cls.release.encode()).decode()
+
+    def test_preparation_uses_the_authenticated_pre_inventory_workflow(self):
+        self.assertNotIn('scripts/check_v012_ntime_inventory.py', self.workflow)
+        job = self.workflow.split('  transaction-proof-authorization:\n', 1)[1].split(
+            '  security-gates:\n', 1)[0]
+        self.assertEqual(job.count('          fetch-depth: 0\n'), 1)
+        for change in (self.previous, self.release.replace('fetch-depth: 0', 'fetch-depth: 1'),
+                       self.release.replace('check_v012_ntime_inventory.py',
+                                            'check_v012_ntime_inventory.py --measure')):
+            with self.assertRaisesRegex(ValueError, 'historical reconstruction'):
+                preparation.expected_workflow(change)
 
     def test_checked_in_workflow_is_exact_and_all_nine_jobs_remain(self):
         preparation.verify_preparation(self.release, (ROOT / preparation.WORKFLOW_PATH).read_text())
@@ -100,7 +112,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(assembly.count('--bundle-manifest target/prepared-artifacts/'), 4)
 
     def test_complete_original_upload_options_never_attach_to_new_step(self):
-        historical = preparation.historical.expected_workflow(self.release, v0113=True, combined=True)
+        historical = preparation.historical.expected_workflow(self.previous, v0113=True, combined=True)
         for _job, (_selected, artifact, _directory) in preparation.PLATFORMS.items():
             anchor = f'          name: {artifact}\n          path: release/\n'
             historical = historical.replace(anchor, anchor + '          if-no-files-found: error\n          retention-days: 14\n', 1)
@@ -141,7 +153,7 @@ class WorkflowTests(unittest.TestCase):
             preparation.verify_preparation(self.release, late)
 
     def test_changed_windows_install_anchor_requires_generator_review(self):
-        historical = preparation.historical.expected_workflow(self.release, v0113=True, combined=True)
+        historical = preparation.historical.expected_workflow(self.previous, v0113=True, combined=True)
         historical = historical.replace('      - name: Install LLVM\n', '      - name: Changed Windows install\n')
         with patch.object(preparation.historical, 'expected_workflow', return_value=historical):
             with self.assertRaisesRegex(ValueError, 'review changed preparation anchor'):
@@ -218,7 +230,7 @@ class WorkflowTests(unittest.TestCase):
                 preparation.verify_preparation(self.release, self.workflow.replace(before, after, 1))
 
     def test_changed_windows_lean_metadata_anchor_requires_generator_review(self):
-        historical = preparation.historical.expected_workflow(self.release, v0113=True, combined=True)
+        historical = preparation.historical.expected_workflow(self.previous, v0113=True, combined=True)
         for before, after in (("$version = 'v4.2.2'", "$version = 'v4.2.3'"),
                               ('https://api.github.com/repos/leanprover/elan/releases/tags/$version',
                                'https://example.com/metadata')):

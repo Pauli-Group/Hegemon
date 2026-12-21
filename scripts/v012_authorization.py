@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 
 REGISTRY = "config/mainnet/0.12/production-registry.json"
 HISTORICAL = "scripts/private_spend_launch_authorized_registry.json"
@@ -97,7 +98,7 @@ def projection(root):
     return sha(encode(rows)), records
 
 
-def material(root, source, policy):
+def material(root, source, policy, maintenance=None):
     data = proposal(root, source["pins"])
     require(sha((root / "docs/crypto/RP05_INDEPENDENT_REVIEW_RESOLUTIONS.md").read_bytes()) == PR205,
             "PR205 F1/F4 contract mismatch")
@@ -117,6 +118,9 @@ def material(root, source, policy):
                    bridge_roles=sorted(policy.BRIDGE_ROLES),
                    evidence_contract_sha256=sha((root / policy.CONTRACT).read_bytes()),
                    proof_cases=list(policy.CASES), action_cases=action_cases(policy))
+    if maintenance is not None:
+        maintenance.eligible(root, records)
+        subject = maintenance.subject(subject)
     return subject, records
 
 
@@ -259,23 +263,33 @@ def body_actions(body):
     return actions
 
 
-def action_evidence(evidence, run, pins, scope, policy):
+def action_evidence(evidence, run, pins, scope, policy, reward=None):
     """Join all nine retained action wires to final canonical bodies and proof references."""
     cases = action_cases(policy)
     exact(run["proofs"], cases, "action proof inventory")
     blocks, seen, inclusions = ["0x" + pins["genesis_hash"]], set(), {}
+    batches, accepted, bodies, headers = [], {}, [], [None]
     for height, descriptor in enumerate(run["canonical_bodies"], 1):
         # Bind the block context even when two heights have identical empty bodies.
         row = evidence.read(descriptor)
-        exact(row, ("scope_sha256", "height", "block_hash", "parent_hash", "body_hex", "body_sha256"),
-              "canonical block")
+        fields = ("scope_sha256", "height", "block_hash", "parent_hash", "body_hex", "body_sha256")
+        exact(row, fields + (("header_hex",) if reward is not None else ()), "canonical block")
         block = row["block_hash"]
         require(row["scope_sha256"] == scope and type(row["height"]) is int and row["height"] == height
                 and re.fullmatch("0x[0-9a-f]{64}", block) and block not in seen and block != blocks[0]
                 and row["parent_hash"] == blocks[-1], "canonical block linkage differs")
         body = bytes.fromhex(row["body_hex"])
         require(body.hex() == row["body_hex"] and sha(body) == row["body_sha256"], "body digest differs")
-        for action in body_actions(body):
+        actions = body_actions(body)
+        if reward is not None:
+            reward.check_header(height, blocks[-1], block, actions, row["header_hex"])
+            headers.append(row["header_hex"])
+            require(height == 1 or headers[-1][-96:] > headers[-2][-96:], "non-increasing cumulative work")
+            bodies.append(row["body_sha256"])
+            allocation = reward.check_body(height, actions)
+            if allocation is not None:
+                batches.append(dict(allocation, height=height, block_hash=block, body_sha256=row["body_sha256"]))
+        for action in actions:
             inclusions.setdefault(sha(action), []).append(height)
         seen.add(block)
         blocks.append(block)
@@ -301,16 +315,19 @@ def action_evidence(evidence, run, pins, scope, policy):
                 and type(item["reference_parent_height"]) is int and ref == item["reference_parent_height"]
                 and "0x" + carrier[104:136].hex() == item["reference_parent_hash"] == blocks[ref],
                 "action inclusion or reference differs " + name)
+        if reward is not None:
+            joined = dict(case=case, action_sha256=sha(action), carrier_sha256=sha(carrier),
+                          proof_sha256=sha(raw), height=height, block_hash=blocks[height],
+                          reference_parent_hash=blocks[ref])
+            accepted[name] = (joined, action, ref)
+    return blocks, batches, accepted, bodies, headers
 
 
 
-def lifecycle(evidence, record, subject, platform, policy):
-    exact(record, ("products", "h0", "lifecycle", "observations", "review"), "platform review")
-    products = record["products"]
+def packaged_h0(subject, platform, products, h0):
     hashes = check_products(products, platform, subject["cargo_lock_sha256"])
     scope = sha(encode([subject, products]))
     pins = subject["registry"]["identity"]
-    h0 = evidence.read(record["h0"])
     require(h0["closed"] is True and h0["scope_sha256"] == scope
             and h0["node_sha256"] == hashes["hegemon-node"] and h0["pins"] == pins
             and h0["relation"]["relation_digest"] == pins["relation_digest"]
@@ -321,23 +338,52 @@ def lifecycle(evidence, record, subject, platform, policy):
             and all(type(status[k]) is int for k in ("pow_bits", "height", "peers"))
             and status["pow_bits"] == 0x1903130f and status["height"] == status["peers"] == 0
             and status["mining"] is False and status["rpc"] == "safe", "wrong H0 observation")
+    return hashes, scope
+
+
+def lifecycle(evidence, record, subject, platform, policy, maintenance=None, reward=None,
+              isolated=None, seen=None):
+    exact(record, ("products", "h0", "lifecycle", "observations", "review"), "platform review")
+    hashes, scope = packaged_h0(subject, platform, record["products"], evidence.read(record["h0"]))
+    pins = subject["registry"]["identity"]
     run = evidence.read(record["lifecycle"])
-    require(run["scope_sha256"] == scope and run["artifact_sha256"] == hashes
-            and run["identity"] == pins and run["actual_proof_verification"] is True
-            and run["state_admission_verified"] is True and run["fresh_network_lifecycle_verified"] is True,
-            "foreign, historical or backend-only evidence")
-    # Keep every original lifecycle obligation, including the treasury spend.
-    require(type(run["canonical_bodies"]) is list and type(run["proofs"]) is dict,
-            "missing canonical body or proof inventory")
-    policy.lifecycle_checks(run)
-    action_evidence(evidence, run, pins, scope, policy)
+    if "schema" in run:
+        # The outer authenticated review selects maintenance. A nested record
+        # can never select it from production or recover from a failed check.
+        require(maintenance is not None and isolated is not None and reward is not None
+                and run["schema"] == isolated.SCHEMA and seen is not None,
+                "isolated payments require the maintenance policy")
+        isolated.verify(sys.modules[__name__], policy, reward, subject, scope, platform, hashes,
+                        evidence, run, seen)
+    else:
+        packaged_payments(evidence, subject, policy, maintenance, reward, pins, hashes, scope, run)
     observations(evidence, record["observations"], set(subject["lifecycle"]) | set(subject["composite_obligations"])
                  | set(subject["external_gates"])
                  | {"actual_backend_verification", "address_migration", "legacy_isolation"}, scope)
     return hashes
 
 
-def verify(root, source, policy, trust, manifest=None, manifest_sha256=None):
+def packaged_payments(evidence, subject, policy, maintenance, reward, pins, hashes, scope, run):
+    require(run["scope_sha256"] == scope and run["artifact_sha256"] == hashes
+            and run["identity"] == pins and run["actual_proof_verification"] is True
+            and run["state_admission_verified"] is True and run["fresh_network_lifecycle_verified"] is True,
+            "foreign, historical or backend-only evidence")
+    require(type(run["canonical_bodies"]) is list and type(run["proofs"]) is dict,
+            "missing canonical body or proof inventory")
+    if maintenance is None:
+        policy.lifecycle_checks(run)
+        action_evidence(evidence, run, pins, scope, policy)
+    else:
+        require(reward is not None and reward.FUNDING_SHA256 == pins["funding_sha256"]
+                and len(run["canonical_bodies"]) <= reward.MAX_HEIGHT, "wrong reward verifier or schedule")
+        maintenance.lifecycle_checks(run, subject)
+        blocks, batches, accepted, bodies, headers = action_evidence(evidence, run, pins, scope, policy, reward)
+        maintenance.verify_execution(sys.modules[__name__], reward, evidence, run, scope,
+                                     blocks, batches, accepted, bodies, headers)
+
+
+def verify(root, source, policy, trust, manifest=None, manifest_sha256=None, *,
+           maintenance=None, reward=None, isolated=None):
     require(hex_digest(trust), "independent launch validation requires a reviewed pin")
     path = root / INDEX
     require(path.is_file() and path.resolve() == path, "independent launch validation requires source evidence")
@@ -345,8 +391,14 @@ def verify(root, source, policy, trust, manifest=None, manifest_sha256=None):
     require(sha(blob) == trust, "independent launch validation digest differs")
     review = parse(blob)
     exact(review, ("schema", "subject", "producer", "gates", "source", "platforms", "g7"), "production index")
-    subject, records = material(root, source, policy)
-    require(INDEX in records and review["schema"] == "hegemon.smzl.production-evidence.v1"
+    # Choose only after authenticating the complete index. Never fall back on failure.
+    if review["schema"] == "hegemon.smzl.production-evidence.v1":
+        maintenance = reward = None
+    else:
+        require(maintenance is not None and reward is not None and review["schema"] == maintenance.SCHEMA,
+                "unknown distribution policy")
+    subject, records = material(root, source, policy, maintenance)
+    require(INDEX in records
             and encode(review["subject"]) == encode(subject), "stale or untracked production review")
     producer = review["producer"]
     require(isinstance(producer, str) and producer.strip(), "missing producer")
@@ -356,9 +408,9 @@ def verify(root, source, policy, trust, manifest=None, manifest_sha256=None):
     observations(evidence, review["source"], subject["source_cases"], sha(encode(subject)))
     check_decision(review["g7"], sha(encode([subject, review["gates"], review["source"]])), producer, evidence)
     exact(review["platforms"], TARGETS, "native platform inventory")
-    binary_hashes = set()
+    binary_hashes, isolated_seen = set(), set()
     for host, row in review["platforms"].items():
-        actual = lifecycle(evidence, row, subject, host, policy)
+        actual = lifecycle(evidence, row, subject, host, policy, maintenance, reward, isolated, isolated_seen)
         require(binary_hashes.isdisjoint(actual.values()), "artifact reused across targets")
         binary_hashes.update(actual.values())
         digest = sha(encode([subject, review["g7"], {k:v for k,v in row.items() if k != "review"}]))
@@ -371,6 +423,8 @@ def verify(root, source, policy, trust, manifest=None, manifest_sha256=None):
                    source_tree_sha256=source["source_tree_sha256"], identity=source["pins"],
                    source_projection_sha256=subject["source_projection_sha256"],
                    source_authorized=True, artifact_authorized=False, public_cutover_authorized=False)
+    if maintenance is not None:
+        receipt.update(schema=maintenance.RECEIPT, treasury_custody_verified=False)
     if manifest is not None:
         target = manifest["target_triple"]
         require(target in TARGETS and hex_digest(manifest_sha256)

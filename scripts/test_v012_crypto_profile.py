@@ -145,7 +145,7 @@ release_crypto_profile
                                 text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
-        self.assertEqual(result.stderr.count("--private-spend-launch"), 1)
+        self.assertEqual(result.stderr.count("--smzl-distribution"), 1)
         self.assertIn("independent review", result.stderr)
 
 

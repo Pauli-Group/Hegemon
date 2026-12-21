@@ -147,6 +147,23 @@ cannot widen that interval or install authority. Production capability registrie
 remain empty; the approved source integration still needs its affected compiler,
 policy and genuine unchanged-carrier lifecycle checks.
 
+### v0.12.3 maintenance distribution
+
+The maintenance decision is scoped to the unchanged native source and network
+of the governance refresh. Each of four platform reviews covers the canonical
+treasury allocation, maturity, fork replacement and replay. The treasury
+recipient stays fixed. Only disposable actors exercise backup restoration and
+spending. Official custody and withdrawal remain outside this claim. The full
+launch decision retains its original obligations. Neither permits public cutover.
+For maintenance, packaged genesis and payment behavior have distinct
+evidence. Each production package must match the production identity at
+height zero. An isolated Development history can demonstrate payment
+behavior when it uses the published public funding destination, the
+source proof relation and two separately built test processes. Its
+authority is confined to disposable stores. The production and
+Development network identities must differ.
+See [release evidence](docs/releases/SMZL_REVIEW.md).
+
 ### 0.3 Native node cutover posture
 
 For a single missing winning sibling delivered by sync, the v0.12.3 node

@@ -449,6 +449,9 @@ def sha256_file(file: Path) -> str:
 
 
 V012_CONTROLS = (
+    "scripts/v012_maintenance.py", "scripts/v012_reward.py", "scripts/v012_blake3.py",
+    "scripts/maintenance/digest/Cargo.toml", "scripts/maintenance/digest/Cargo.lock",
+    "scripts/maintenance/digest/src/main.rs",
     "scripts/v012_authorization.py", "config/mainnet/0.12/production-registry.json",
     "scripts/check_v012_scope.py", "scripts/check_v012_inherited.py",
     "scripts/check_release_crypto_profile.py", "scripts/security-audit.sh",
@@ -785,7 +788,8 @@ def private_launch_profile(root: Path, manifest_path: Path) -> dict:
         # Reconstruct the only allowed result against this checkout and manifest.
         try:
             value = json.loads(completed.stdout)
-            if not isinstance(value, dict) or value.get("schema") != "hegemon.smzl.authorization.v1":
+            if not isinstance(value, dict) or value.get("schema") not in (
+                    "hegemon.smzl.authorization.v1", "hegemon.smzl.maintenance-authorization.v1"):
                 fail("v0.12 requires a reviewed production receipt verifier and exact receipt")
             import types
             checker = types.ModuleType("_smzl_release")
@@ -892,6 +896,12 @@ def private_launch_profile(root: Path, manifest_path: Path) -> dict:
             "predecessor_lifecycle_reexecuted": receipt.get("predecessor_lifecycle_reexecuted", True)}
 
 
+def require_launch(result):
+    if (result.get("private_spend_launch_authority") is not True
+            or result.get("receipt", {}).get("schema") != "hegemon.smzl.authorization.v1"):
+        fail("maintenance distribution does not authorize private launch")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=Path, required=True)
@@ -913,13 +923,19 @@ def main() -> None:
         "--private-spend-launch", action="store_true",
         help="require exact current86 source-owned final-artifact authorization and closed legacy profiles",
     )
+    parser.add_argument("--smzl-distribution", action="store_true",
+                        help="replay a reviewed v0.12 native release or maintenance decision")
     args = parser.parse_args()
     root = args.root.resolve()
+    if args.smzl_distribution and (args.private_spend_launch or root != SOURCE_ROOT or not v012_selected(root)):
+        fail("SMZL distribution requires the local release checkout and an unambiguous scope")
     if args.private_spend_launch or (root == SOURCE_ROOT and v012_selected(root)):
         if args.allow_unapproved_profile:
             fail("private launch cannot use review-only unapproved-profile mode")
         try:
             result = private_launch_profile(root, args.manifest)
+            if args.private_spend_launch and v012_selected(root):
+                require_launch(result)
         except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as error:
             fail("private launch attestation failed: " + str(error))
         print(json.dumps(result, sort_keys=True))

@@ -47,8 +47,8 @@ PINNED_UPLOAD_ARTIFACT_ACTION = (
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 )
 PINNED_RELEASE_WORKFLOW_SHA512 = (
-    "025d700567ca20b99e9eee4a908a500951b8a229459983ace78d4cc9641b2ca7"
-    "e6e7d5de030ef34abb1a082aff6ba696905303e939b5d30080a6610d596c3a60"
+    "7ac10811927c2169846f19ce4feb7374bed90959ac43173c17672c6d5ffd7970"
+    "e49caff76b9503bd15e98e2d67066127fcad62b63f1849e0753a82d6d69d9048"
 )
 SUCCESSOR_CHECKER_RELATIVE_PATH = Path(
     "scripts/check_transaction_proof_successor_authorization.py"
@@ -922,6 +922,8 @@ def require_action(name: str, steps: list[WorkflowStep], action: str) -> int:
 def require_checkout_credentials_disabled(
     name: str,
     steps: list[WorkflowStep],
+    *,
+    full_history: bool = False,
 ) -> int:
     checkout_steps = [
         step
@@ -938,10 +940,11 @@ def require_checkout_credentials_disabled(
         step.continue_on_error
     ):
         raise SystemExit(f"{name}: checkout must be unconditional and fail closed")
-    if tuple(step.with_fields) != (("persist-credentials", "false"),):
-        raise SystemExit(
-            f"{name}: checkout with-fields must be exactly persist-credentials=false"
-        )
+    expected = (("persist-credentials", "false"),)
+    if full_history:
+        expected += (("fetch-depth", "0"),)
+    if tuple(step.with_fields) != expected:
+        raise SystemExit(f"{name}: checkout with-fields must be exactly {expected!r}")
     if {"env", "shell", "working-directory"}.intersection(step.keys):
         raise SystemExit(f"{name}: checkout execution context must not be overridden")
     return step.index
@@ -1829,7 +1832,8 @@ def check_release_workflow(path: Path) -> None:
                 )
     for job_name in required_jobs:
         checkout_index = require_checkout_credentials_disabled(
-            f"release {job_name}", release_steps_by_job[job_name]
+            f"release {job_name}", release_steps_by_job[job_name],
+            full_history=job_name == "transaction-proof-authorization",
         )
         if job_name in {
             "transaction-proof-authorization",
@@ -1852,11 +1856,21 @@ def check_release_workflow(path: Path) -> None:
         ("transaction-proof-authorization",),
     )
     authorization_steps = workflow_steps(workflow, "transaction-proof-authorization")
-    if len(authorization_steps) != 7:
+    if len(authorization_steps) != 8:
         raise SystemExit(
-            "transaction-proof-authorization must contain exactly checkout, verifier build "
+            "transaction-proof-authorization must contain exactly checkout, inventory, verifier build "
             "dependencies, pinned Rust, authorization, workflow policy, and two regressions"
         )
+    inventory_index = require_executable_command(
+        "release source inventory",
+        authorization_steps,
+        "scripts/check_v012_ntime_inventory.py",
+        exact_argument_vectors=((),),
+        require_default_execution_context=True,
+        exact_interpreter_prefix=("python3", "-I", "-B"),
+    )
+    if inventory_index != 1:
+        raise SystemExit("release source inventory must immediately follow checkout")
     require_contains(
         "release authorization verifier build dependencies",
         authorization_gates,

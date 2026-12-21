@@ -21,6 +21,10 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify v0.12 source inventory and ancestry
+        run: python3 -I -B scripts/check_v012_ntime_inventory.py
 
       - name: Install retained-artifact verifier build dependencies
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libclang-dev clang lld

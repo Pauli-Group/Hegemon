@@ -22,7 +22,7 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "1a11cd7bcc183830fa8c44d83c0179b93fe959d1ea2900fc8c8903358f85c0c6"
+CONTRACT_SHA256 = "5266a3cd0aa406ce8aba8bfaf04aa53ef0299a7e2c7d5a836d11ad70324df692"
 FIXTURE = "release-evidence/v0.12-smzl-8773b738/manifest.json"
 LOCK = "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
 RELATION = "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411"
@@ -336,7 +336,17 @@ def qualify(directory, destination):
     return result
 
 
+def check_release_tag(env):
+    # Fail closed on a mismatched tag. A matching tag grants no authority.
+    ref = env.get("GITHUB_REF", "")
+    if env.get("GITHUB_REF_TYPE") == "tag" or ref.startswith("refs/tags/"):
+        expected = "v" + VERSION
+        require(ref == "refs/tags/" + expected and env.get("GITHUB_REF_NAME", expected) == expected,
+                "release tag differs from the checked software version")
+
+
 def authorize(args):
+    check_release_tag(os.environ)
     # Only these arguments are provided by the independently enforced CI policy.
     require(args and args[0] == "--require-authorized", "explicit release authorization required")
     artifact = None
@@ -390,8 +400,12 @@ def authorize(args):
     # lifecycle validation against the complete source-owned decision graph.
     policy = load_module("check_private_spend_launch_authorization")
     before = original if artifact is not None else None
+    reward = load_module("v012_reward")
+    reward.BLAKE3 = load_module("v012_blake3").digest
     receipt = gate.verify(ROOT, result, policy, INDEPENDENT_APPROVAL_SHA256,
-                          verified if artifact is not None else None, before)
+                          verified if artifact is not None else None, before,
+                          maintenance=load_module("v012_maintenance"), reward=reward,
+                          isolated=load_module("v012_isolated"))
     load_module("check_v012_scope").verify_source(ROOT)
     require(result == source(), "source changed during authorization")
     if artifact is not None:
@@ -401,6 +415,17 @@ def authorize(args):
 
 
 def checked_profile(authorization):
+    if authorization.get("schema") == "hegemon.smzl.maintenance-authorization.v1":
+        require(authorization.get("artifact_authorized") is True
+                and authorization.get("source_authorized") is True
+                and authorization.get("public_cutover_authorized") is False
+                and authorization.get("treasury_custody_verified") is False,
+                "incomplete maintenance authorization")
+        return dict(passed=True, mode="executed-smzl-maintenance",
+                    authorization_scope="v0.12.3-maintenance-public-issuance",
+                    production_authority=False, private_spend_launch_authority=False,
+                    maintenance_distribution_authority=True,
+                    public_cutover_authorized=False, receipt=authorization)
     require(authorization.get("schema") == "hegemon.smzl.authorization.v1"
             and authorization.get("artifact_authorized") is True
             and authorization.get("source_authorized") is True,
@@ -425,10 +450,11 @@ def main(argv):
         require(gate.encode(received) == gate.encode(expected), "private profile does not match evidence")
         print(json.dumps(expected, sort_keys=True))
         return
-    if argv == ["review-inputs"]:
+    if argv in (["review-inputs"], ["maintenance-review-inputs"]):
         info = source()
         subject, _ = load_module("v012_authorization").material(
-            ROOT, info, load_module("check_private_spend_launch_authorization"))
+            ROOT, info, load_module("check_private_spend_launch_authorization"),
+            load_module("v012_maintenance") if argv == ["maintenance-review-inputs"] else None)
         scope = load_module("check_v012_scope").snapshot(ROOT)
         require(info == source(), "source changed during measurement")
         print(json.dumps(dict(subject=subject, scope=scope, production_authorized=False), sort_keys=True))

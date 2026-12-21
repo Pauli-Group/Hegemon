@@ -18,7 +18,13 @@ DISPATCH = "scripts/check_private_spend_launch_authorization.py"
 ORIGINAL = "7f5265e5ddc8ec947bbc93df31df276c0fae787bfdcbc7b1e5a2547958ae60ab"
 CURRENT = "8e0fdb5e6701f524f4b0a4499d57af3cb5100343b3b4463d6af5dc7b0c2a091f"
 WORKFLOW = ".github/workflows/release.yml"
-WORKFLOW_CURRENT = "5750ddaeadb9128540f2db51d7876c02095a45491b4deda8d7d3099e7d4f947f"
+WORKFLOW_INSTALLER_ONLY = "5750ddaeadb9128540f2db51d7876c02095a45491b4deda8d7d3099e7d4f947f"
+WORKFLOW_CURRENT = "6eed4069153bc6bee11097c6bb2ad57cbeb3a7ad0c9a9c70132d1b72ceea8b8b"
+INVENTORY_STEP = (
+    b"          fetch-depth: 0\n\n"
+    b"      - name: Verify v0.12 source inventory and ancestry\n"
+    b"        run: python3 -I -B scripts/check_v012_ntime_inventory.py\n"
+)
 PREPARATION = ".github/workflows/prepare-premainnet-release.yml"
 # This generated companion was frozen later, in the v0.11.5 source inventory.
 PREPARATION_ORIGINAL = "db92244a877156ad865023e93d99454e5ca74a925197f20961efa6d9e15cacad"
@@ -86,13 +92,25 @@ def evidence_paths(root):
                 yield item.relative_to(root).as_posix()
 
 
+def installer_only_release(raw):
+    """Recover the exact pre-inventory workflow used by v0.11.5 preparation."""
+    previous = raw.replace(INVENTORY_STEP, b"", 1)
+    require(raw.count(INVENTORY_STEP) == 1
+            and hashlib.sha256(previous).hexdigest() == WORKFLOW_INSTALLER_ONLY,
+            "control changed " + WORKFLOW + ": historical reconstruction differs")
+    require(hashlib.sha256(raw).hexdigest() == WORKFLOW_CURRENT,
+            "control changed " + WORKFLOW + ": successor digest differs")
+    return previous
+
+
 def verify_workflow(raw, historical_sha256, *, name=WORKFLOW):
     # Reconstruct the frozen file byte for byte, including its checksum,
     # command arguments, permissions and every other job. Never normalize YAML.
-    current = WORKFLOW_CURRENT if name == WORKFLOW else QUALIFICATION_FILES[name][1]
     count = 4 if name == PREPARATION else 1
     require(raw.count(ELAN_PINNED) == count and ELAN_ORIGINAL not in raw,
             "control changed " + name + ": pinned installer count differs")
+    if name == WORKFLOW:
+        raw = installer_only_release(raw)
     original = raw.replace(ELAN_PINNED, ELAN_ORIGINAL)
     require(hashlib.sha256(original).hexdigest() == historical_sha256
             and original.replace(ELAN_ORIGINAL, ELAN_PINNED) == raw,
@@ -103,8 +121,9 @@ def verify_workflow(raw, historical_sha256, *, name=WORKFLOW):
         inherited = original.replace(ELAN_ORIGINAL, ELAN_PINNED, 1)
         require(hashlib.sha256(inherited).hexdigest() == PREPARATION_RELEASE_ONLY,
                 "control changed " + name + ": inherited installer differs")
-    require(hashlib.sha256(raw).hexdigest() == current,
-            "control changed " + name + ": successor digest differs")
+    if name != WORKFLOW:
+        require(hashlib.sha256(raw).hexdigest() == QUALIFICATION_FILES[name][1],
+                "control changed " + name + ": successor digest differs")
 
 
 def verify_files(root, mod):

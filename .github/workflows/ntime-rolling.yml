@@ -10,6 +10,7 @@ on:
       - 'protocol/versioning/**'
       - 'scripts/*ntime*'
       - 'scripts/*v012*'
+      - 'scripts/maintenance/**'
       - 'config/mainnet/0.12/**'
       - 'config/ntime-rolling-candidate-v0115.json'
       - 'scripts/check-core.sh'
@@ -60,6 +61,12 @@ jobs:
           python3 -I -B scripts/test_check_v012_ntime_candidate.py
           python3 -I -B scripts/check_v012_ntime_inventory.py
           python3 -I -B scripts/test_check_v012_ntime_inventory.py
+          python3 -I -B scripts/test_v012_authorization.py
+          python3 -I -B scripts/test_v012_crypto_profile.py
+          python3 -I -B scripts/test_v012_maintenance.py
+          python3 -I -B scripts/test_v012_isolated.py
+          python3 -I -B scripts/test_v012_reward.py
+          python3 -I -B scripts/check_v012_release.py maintenance-review-inputs
           python3 -I -B scripts/check_v012_ntime_history.py \
             scripts/test_check_ntime_rolling_source.py scripts/check_ntime_rolling_source.py \
             scripts/test_check_ntime_rolling_candidate.py

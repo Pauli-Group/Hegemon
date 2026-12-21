@@ -32,9 +32,12 @@ class RetainedFiles(unittest.TestCase):
         self.assertEqual(gate.verify(ROOT)["evidence_files"], 503)
         self.assertEqual(gate.verify_files(self.root, self.mod), self.paths)
 
-    def test_installer_is_the_only_change_to_the_frozen_workflow(self):
+    def test_only_inventory_and_installer_change_the_frozen_workflow(self):
         current = (self.root / gate.WORKFLOW).read_bytes()
-        previous = current.replace(gate.ELAN_PINNED, gate.ELAN_ORIGINAL)
+        installer = current.replace(gate.INVENTORY_STEP, b"", 1)
+        self.assertEqual(current.count(gate.INVENTORY_STEP), 1)
+        self.assertEqual(hashlib.sha256(installer).hexdigest(), gate.WORKFLOW_INSTALLER_ONLY)
+        previous = installer.replace(gate.ELAN_PINNED, gate.ELAN_ORIGINAL)
         pin = self.mod.IMMUTABLE[gate.WORKFLOW]
         checksum = b"a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53"
         self.assertEqual(current.count(checksum), 1)
@@ -52,8 +55,16 @@ class RetainedFiles(unittest.TestCase):
                         current.replace(b"\n", b"\r\n")):
             with self.assertRaisesRegex(ValueError, "historical reconstruction"):
                 gate.verify_workflow(changed, pin)
-        # Even a matching pair of modified inputs must fail the independent current pin.
+        for changed in (installer, current + gate.INVENTORY_STEP,
+                        current.replace(b"fetch-depth: 0", b"fetch-depth: 1", 1),
+                        current.replace(b"check_v012_ntime_inventory.py",
+                                        b"check_v012_ntime_inventory.py --measure")):
+            with self.assertRaisesRegex(ValueError, "historical reconstruction"):
+                gate.verify_workflow(changed, pin)
+        # Moving the step still recovers the frozen bytes but must fail the current pin.
         with self.assertRaisesRegex(ValueError, "successor digest"):
+            gate.verify_workflow(installer + gate.INVENTORY_STEP, pin)
+        with self.assertRaisesRegex(ValueError, "historical reconstruction"):
             gate.verify_workflow(current + b" ", hashlib.sha256(previous + b" ").hexdigest())
 
     def test_qualification_inputs_reverse_to_frozen_bytes_and_reject_partial_pins(self):
