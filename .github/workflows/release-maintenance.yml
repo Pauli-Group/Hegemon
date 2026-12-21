@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     # Build once for both distribution repositories.
-    if: github.repository == 'Pauli-Group/Hegemon' && github.ref == 'refs/heads/codex/maintenance-release'
+    if: github.repository == 'Pauli-Group/Hegemon' && github.ref == 'refs/heads/codex/maintenance-release' && github.run_attempt == 1
     name: Build and test ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -73,14 +73,22 @@ jobs:
           python3 -I -B scripts/check_maintenance_scope.py --workflow-pins >> "$GITHUB_OUTPUT"
       - name: Check out only the immutable maintenance source
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.longpaths
+          GIT_CONFIG_VALUE_1: 'true'
         with:
           path: src
-          fetch-depth: 3
+          # Include both inventory commits and the v0.12.2 baseline.
+          fetch-depth: 5
           ref: ${{ steps.pins.outputs.source_sha }}
           persist-credentials: false
       - name: Enforce the exact maintenance scope before running candidate code
         run: |
           set -euo pipefail
+          test ! -e target
           python3 -I -B ../controller/scripts/test_check_maintenance_scope.py
           python3 -I -B ../controller/scripts/check_maintenance_scope.py --source .
           echo "SOURCE_SHA=${{ steps.pins.outputs.source_sha }}" >> "$GITHUB_ENV"
@@ -220,18 +228,27 @@ jobs:
           set -euo pipefail
           cargo test --locked --offline -p wallet --bin wallet wallet_display_tests 2>&1 | tee target/evidence/display.log
           cargo test --locked --offline -p wallet --bin private-spend bootstrap_tests 2>&1 | tee target/evidence/bootstrap.log
+          cargo test --locked --offline -p wallet --bin private-spend send::tests:: 2>&1 | tee target/evidence/send.log
           cargo test --locked --offline -p wallet --lib private_spend_journal::expiry_tests 2>&1 | tee target/evidence/expiry.log
           cargo test --locked --offline -p wallet --lib private_spend_tests 2>&1 | tee target/evidence/recovery.log
-          grep -F "test result: ok. $NETWORK_COUNT passed; 0 failed; 0 ignored;" target/evidence/network.log
-          for suite in display:3 bootstrap:9 expiry:2 recovery:4; do
-            grep -F "test result: ok. ${suite#*:} passed; 0 failed;" "target/evidence/${suite%:*}.log"
+          # RPC fixtures bind loopback. The sibling tests use local Development
+          # blocks and exclude the ignored 2,691-block timing experiment.
+          cargo test --locked --offline -p wallet --lib node_rpc::block_sync::tests:: 2>&1 | tee target/evidence/range.log
+          cargo test --locked --offline -p hegemon-node --lib -- shallow_sync action_range_tests:: --skip shallow_sync_h2691_single_replacement 2>&1 | tee target/evidence/shallow.log
+          for suite in "network:$NETWORK_COUNT" display:3 bootstrap:13 send:3 expiry:8 recovery:13 range:6 shallow:15; do
+            grep -F "test result: ok. ${suite#*:} passed; 0 failed; 0 ignored;" "target/evidence/${suite%:*}.log"
           done
+          grep -F 'send_requires_one_amount_and_one_unlock ... ok' target/evidence/send.log
+          grep -F 'private_spend_recovery_restores_change_from_an_older_encrypted_backup ... ok' target/evidence/recovery.log
+          grep -F 'missing_range_method_is_cached_and_chunk_zero_keeps_its_hash ... ok' target/evidence/range.log
+          grep -F 'action_range_tests::range_rechecks_all_hashes_and_fails_closed_during_publication ... ok' target/evidence/shallow.log
+          grep -F 'shallow_sync_replays_only_the_winner_and_survives_reopen ... ok' target/evidence/shallow.log
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test -z "$(git status --porcelain)"
       - name: Retain only tested release products and evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: maintenance-v0122-${{ matrix.label }}-${{ github.run_attempt }}
+          name: maintenance-v0123-${{ matrix.label }}-${{ github.run_attempt }}
           if-no-files-found: error
           retention-days: 7
           path: |
@@ -241,7 +258,10 @@ jobs:
             src/target/evidence/recovery.log
             src/target/evidence/display.log
             src/target/evidence/bootstrap.log
+            src/target/evidence/send.log
             src/target/evidence/expiry.log
+            src/target/evidence/range.log
+            src/target/evidence/shallow.log
             src/target/distribution/
             src/${{ matrix.products }}/hegemon-release-artifacts.json
             src/${{ matrix.products }}/smzl-candidate.json
