@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the four native v0.12.2 bundles and stage exactly 44 maintenance assets.
+"""Verify the four native v0.12.3 bundles and stage exactly 44 maintenance assets.
 
 Run after check_maintenance_scope.py on the same clean build source. Trusted CI
 provenance is a separate prerequisite. No downloaded program is executed, and
@@ -24,23 +24,27 @@ gate = companion.gate
 # isolated copy of its byte-exact receipt checker with the new product pins.
 # The release gate and the companion's package reader stay unchanged.
 pkg = gate.load_module("package_v012_candidate")
-pkg.VERSION = "0.12.2"
-pkg.PINS_SHA = "08bd652e9f6411a28744510ff5946d6df9e335a1e06b456719153bf1e4252b25"
-CONTRACT_SHA256 = "a9ccc3086dcc6843573d455798b18702731a253689146bbf349f253fd7ef517c"
+pkg.VERSION = "0.12.3"
+pkg.PINS_SHA = "2f317e1b9a0c0b0b67654868ca395ef9688ce09ab067f94ee96b222f7589c8b5"
+CONTRACT_SHA256 = "5266a3cd0aa406ce8aba8bfaf04aa53ef0299a7e2c7d5a836d11ad70324df692"
 read = companion.base.join.checked_bytes
 require = gate.require
 sha = gate.sha
 parse = pkg.build.parse
 SOURCE_DIGEST = scope.SOURCE_TREE_SHA256
 # SHA-256 of the sorted, LF-separated passing test names for each suite.
-# The wallet suites are unchanged from the reviewed v0.12.1 distribution.
+# Match release-maintenance.yml filters, including the explicit shallow timing-test skip.
 SUITES = {
     "network": (scope.NETWORK_COUNT, "2ed89d837674c52fa668196a2a2708b10fbaca3ce99c03027da23964d5e52aee"),
     "display": (3, "0418abec72c2d6f2bff9d26763a1249cbcb7d4acc622614080e7ab2d547c69e7"),
-    "expiry": (2, "a9ffb3a63cc65de36c9e4d9e9d1a3b519119608f72e291fd332efc44a7fdf7a2"),
-    "bootstrap": (9, "0eccbe66162ec2978bf4d3e78f77f9b2f94d0a54d97d5acca06036fc6816741c"),
-    "recovery": (4, "87a1aca77dbb84410f5741e6553be663fa0a90dac522c70485308a58346b8907"),
+    "bootstrap": (13, "b4a00b5e7ff640f8d1db5917c9a2af558a982dcb874b2e4f432236f78b961437"),
+    "send": (3, "995a0ccfa0f75100d0a7938d35b6dfd551633971657195627eaeb08c42e4c59e"),
+    "expiry": (8, "68d1a09aa43e340d018671b944e02d940e3f6d908d64d443f0e653f015791e9a"),
+    "recovery": (13, "ea0118d0692d1402c0f5fc9e36d0caebe06ebef0467f5f14b3cc23a00e3af176"),
+    "range": (6, "3c9471b7948e3ff4a08c52562ed56b38c107aecc8eda0187810d1a6bc663d4a5"),
+    "shallow": (15, "2b97140373029753306eee670bb7f839be9e9bb40f07c786e09672d2ca20739f"),
 }
+ACTION_RANGE_TEST = "native::rpc::action_range_tests::range_rechecks_all_hashes_and_fails_closed_during_publication"
 NEGATIVES = {"changed_statement", "changed_proof", "truncated_proof", "oversize_proof",
              "truncated_statement", "oversize_statement"}
 
@@ -51,7 +55,7 @@ def source_inputs(root):
     network = {"smzl.json": read(root, pkg.NETWORK), "smzl.pins.json": read(root, pkg.PINS)}
     pins = parse(network["smzl.pins.json"])
     fixture = read(root, gate.FIXTURE)
-    require(sha(network["smzl.pins.json"]) == pkg.PINS_SHA and pins["version"] == "0.12.2"
+    require(sha(network["smzl.pins.json"]) == pkg.PINS_SHA and pins["version"] == pkg.VERSION
             and sha(network["smzl.json"]) == pins["manifest_sha256"]
             and gate.digest(root / "Cargo.lock") == gate.LOCK
             and gate.digest(root / gate.CONTRACT) == CONTRACT_SHA256,
@@ -70,10 +74,13 @@ def test_results(folder):
         count = int(count)
         log = read(folder, "evidence/" + suite + ".log", 8 << 20).decode().replace("\r\n", "\n")
         passed = sorted(re.findall(r"^test (\S+) \.\.\. ok$", log, re.M))
+        if suite == "shallow":
+            require(ACTION_RANGE_TEST in passed, f"{folder.name} missing action range publication check")
         summaries = [line for line in log.splitlines() if line.startswith("test result:")]
         require(len(summaries) == 1 and summaries[0].startswith(
                 f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; ")
-                and len(passed) == count and sha("\n".join(passed).encode()) == digest,
+                and len(re.findall(r"^test \S+ \.\.\. ", log, re.M)) == len(passed) == count
+                and sha("\n".join(passed).encode()) == digest,
                 f"{folder.name} {suite} test results differ")
 
 
@@ -117,7 +124,7 @@ def check_host(folder, source, fixture, original):
     raw = read(folder, release + "smzl-candidate.json")
     selection = dict(schema="hegemon.smzl-selection.v1", pins=pins, isolated=True,
                      production_authorized=False)
-    versions = {name: name + " 0.12.2" for _, name in pkg.build.PRODUCTS}
+    versions = {name: f"{name} {pkg.VERSION}" for _, name in pkg.build.PRODUCTS}
     # Candidate receipts were written in text mode on their native host.
     normalized = raw.replace(b"\r\n", b"\n") if label == "windows-x86_64" else raw
     if label == "windows-x86_64":
@@ -206,7 +213,7 @@ def assemble(source_root, bundles, output):
             digests[name] = sha(raw)
         require(len(digests) == 42, "wrong asset count")
         sums = "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items())).encode()
-        for name in ("SHA256SUMS", "SHA256SUMS-v0.12.2"):
+        for name in ("SHA256SUMS", f"SHA256SUMS-v{pkg.VERSION}"):
             (stage / name).write_bytes(sums)
             digests[name] = sha(sums)
         require({p.name for p in stage.iterdir()} == set(digests)

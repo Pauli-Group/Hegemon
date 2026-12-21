@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Download one successful release matrix and verify the exact products it tested."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -18,7 +17,7 @@ import check_maintenance_scope as scope
 
 BUILD_REPO = "Pauli-Group/Hegemon"
 WORKFLOW = ".github/workflows/release-maintenance.yml"
-CONTROLLER = "4ec1dc908bcf04f6cfdf8d76f7528b1d23b130a6"
+CONTROLLER = "25e9e34af7f5de201da4316bb165bdf0c84ab7ea"
 LABELS = set(assembly.companion.base.PLATFORMS)
 BRANCH = "codex/maintenance-release"
 require = scope.require
@@ -51,31 +50,45 @@ def verify_run(run, jobs, artifacts, run_id):
                  "Exercise the native network tests including seed fallback and authenticated referrals",
                  "Exercise the wallet regression suites with default features",
                  "Retain only tested release products and evidence"} <= steps, "missing checks")
-    expected = {"maintenance-v0122-" + label + "-1": label for label in LABELS}
-    require(len(artifacts) == 4 and {a["name"] for a in artifacts} == set(expected),
+    expected = {"maintenance-v0123-" + label + "-1": label for label in LABELS}
+    require(len(artifacts) == len({a["id"] for a in artifacts}) == len(expected)
+            and {a["name"] for a in artifacts} == set(expected),
             "wrong bundle inventory")
     for a in artifacts:
         require(a["workflow_run"]["id"] == run_id and a["workflow_run"]["head_sha"] == CONTROLLER
                 and a["expired"] is False and 0 < a["size_in_bytes"] <= 512 << 20
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", a["digest"])
-                and type(a["id"]) is int, "invalid archive metadata")
+                and type(a["id"]) is int and a["id"] > 0, "invalid archive metadata")
     return {expected[a["name"]]: a for a in artifacts}
 
 
+def bundle_files(label):
+    """Exact upload inventory, relative to the workflow's target directory."""
+    require(label in LABELS, "unknown platform")
+    triple = assembly.companion.base.PLATFORMS[label][0]
+    release = assembly.pkg.build.release_dir(triple).relative_to("target").as_posix()
+    files = {f"distribution/{n}" for n in assembly.companion.base.expected_inputs()
+             if "-" + label in n}
+    files.update(f"evidence/{n}.log" for n in ("host", "qualify", *assembly.SUITES))
+    files.update(f"{release}/{n}.json" for n in ("hegemon-release-artifacts", "smzl-candidate"))
+    files.update(f"v012-qualification/{n}.json" for n in
+                 ("source", "package", "qualification", "ordinary", "launcher", "backend/receipt"))
+    return files
+
+
 def extract(archive, folder):
+    expected = bundle_files(folder.name)
     with zipfile.ZipFile(archive) as z:
         members = z.infolist()
         require(0 < len(members) <= 64 and sum(m.file_size for m in members) <= 768 << 20,
                 "unexpected bundle size")
-        for m in members:
-            if m.is_dir():
-                continue
-            parts = m.filename.split("/")
-            require(1 < len(parts) <= 4 and parts[0] in
-                    ("distribution", "evidence", "release", "x86_64-apple-darwin", "v012-qualification")
-                    and all(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", part) for part in parts)
-                    and not stat.S_ISLNK(m.external_attr >> 16), "unexpected archive entry")
-            path = folder.joinpath(*parts)
+        files = [m for m in members if not m.is_dir()]
+        require(len(files) == len(expected) and {m.filename for m in files} == expected,
+                "bundle file set differs " + folder.name)
+        require(all(stat.S_IFMT(m.external_attr >> 16) in (0, stat.S_IFREG)
+                    and m.orig_filename == m.filename for m in files), "unexpected archive entry")
+        for m in files:
+            path = folder / m.filename
             path.parent.mkdir(parents=True, exist_ok=True)
             with z.open(m) as src, path.open("xb") as dest:
                 shutil.copyfileobj(src, dest, 1 << 20)

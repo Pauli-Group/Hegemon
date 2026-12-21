@@ -25,7 +25,7 @@ class Maintenance(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.root = fixture.assets.parent
         self.source = fixture.source
-        self.source["pins"]["version"] = "0.12.2"
+        self.source["pins"]["version"] = "0.12.3"
         self.output = self.root / "result"
         self.bundles = self.root / "bundles"
         self.network = {"smzl.json": b"manifest", "smzl.pins.json": b"pins"}
@@ -43,7 +43,9 @@ class Maintenance(unittest.TestCase):
             for name, (count, _) in a.SUITES.items():
                 count = 12 if name == "network" else count
                 tests = [f"{name}::test_{i:03}" for i in range(count)]
-                suites[name] = (count, a.sha("\n".join(tests).encode()))
+                if name == "shallow":
+                    tests[-1] = a.ACTION_RANGE_TEST
+                suites[name] = (count, a.sha("\n".join(sorted(tests)).encode()))
                 lines = "".join(f"test {t} ... ok\n" for t in reversed(tests))
                 lines += f"test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1s\n"
                 write(folder / "evidence" / (name + ".log"), lines.encode())
@@ -70,11 +72,11 @@ class Maintenance(unittest.TestCase):
         bound = dict(artifact_manifest_sha256=digest, pins_sha256=a.pkg.PINS_SHA,
                      manifest_sha256=pins["manifest_sha256"], production_authorized=False,
                      publishable=False)
-        candidate = dict(**bound, schema="hegemon.smzl-candidate.v1", mode="release", version="0.12.2",
+        candidate = dict(**bound, schema="hegemon.smzl-candidate.v1", mode="release", version="0.12.3",
                          isolated=True, rustc=rustc, rustup_toolchain="1.91.1", cargo_build_jobs=2,
                          build_command=a.pkg.build.build_command(triple), cargo_net_offline=True,
                          artifact_manifest=manifest, node_check=selection,
-                         versions={n: n + " 0.12.2" for _, n in a.pkg.build.PRODUCTS})
+                         versions={n: n + " 0.12.3" for _, n in a.pkg.build.PRODUCTS})
         content = a.companion.base.encoded(candidate)
         if label.startswith("windows-"):
             content = content.replace(b"\n", b"\r\n")
@@ -119,7 +121,7 @@ class Maintenance(unittest.TestCase):
             original = next((self.bundles / label).rglob("hegemon-release-artifacts.json"))
             self.assertEqual((self.output / name).read_bytes(), original.read_bytes())
         self.assertEqual(len(expected), 42)
-        checks = {"SHA256SUMS", "SHA256SUMS-v0.12.2"}
+        checks = {"SHA256SUMS", "SHA256SUMS-v0.12.3"}
         self.assertEqual({p.name for p in self.output.iterdir()}, expected | checks)
         lines = "".join(f"{a.sha((self.output / n).read_bytes())}  {n}\n" for n in sorted(expected))
         for name in checks:
@@ -129,7 +131,7 @@ class Maintenance(unittest.TestCase):
 
     def test_previous_version_cannot_supply_current_receipt(self):
         path = self.bundles / "linux-x86_64/release/smzl-candidate.json"
-        path.write_bytes(path.read_bytes().replace(b"0.12.2", b"0.12.1"))
+        path.write_bytes(path.read_bytes().replace(b"0.12.3", b"0.12.2"))
         with self.assertRaisesRegex(ValueError, "candidate receipt differs"):
             self.assemble()
         self.assertFalse(self.output.exists())
@@ -164,6 +166,28 @@ class Maintenance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "network test results"):
             self.assemble()
         self.assertFalse(self.output.exists())
+
+    def test_wallet_and_sync_suites_require_exact_results(self):
+        folder = self.bundles / "windows-x86_64"
+        for name in ("bootstrap", "send", "expiry", "recovery", "range", "shallow"):
+            path = folder / "evidence" / (name + ".log")
+            raw = path.read_bytes().replace(b"\n", b"\r\n")
+            path.write_bytes(raw)
+            a.test_results(folder)
+            for bad in (raw.replace(b"test_000", b"wrong_case"), raw + raw,
+                        raw.replace(b"0 failed", b"1 failed"), raw + b"test extra ... ignored\n"):
+                with self.subTest(name=name, result=bad[-35:]):
+                    path.write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError, name + " test results differ"):
+                        a.test_results(folder)
+            path.write_bytes(raw)
+
+    def test_shallow_requires_publication_check(self):
+        folder = self.bundles / "linux-x86_64"
+        path = folder / "evidence/shallow.log"
+        path.write_bytes(path.read_bytes().replace(a.ACTION_RANGE_TEST.encode(), b"other::test"))
+        with self.assertRaisesRegex(ValueError, "missing action range publication"):
+            a.test_results(folder)
 
     def test_missing_control_even_with_updated_evidence(self):
         path = self.bundles / "linux-x86_64"

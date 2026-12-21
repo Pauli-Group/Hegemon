@@ -15,12 +15,12 @@ import publish_maintenance as release
 
 class Publication(unittest.TestCase):
     def setUp(self):
-        self.assertEqual(release.TAG, "v0.12.2")
+        self.assertEqual(release.TAG, "v0.12.3")
         self.assertEqual(release.CONTROLLER, collect.CONTROLLER)
-        self.assertEqual(release.SUMS, ("SHA256SUMS", "SHA256SUMS-v0.12.2"))
+        self.assertEqual(release.SUMS, ("SHA256SUMS", "SHA256SUMS-v0.12.3"))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        notes = Path(temp.name) / "V0.12.2.md"
+        notes = Path(temp.name) / "V0.12.3.md"
         notes.write_text("Synthetic maintenance notes")
         for mock in (patch.object(release, "NOTES", notes), patch.object(release, "RUN", 123),
                      patch.object(release, "CONTROLLER", "f" * 40),
@@ -31,7 +31,8 @@ class Publication(unittest.TestCase):
         self.files = {name: release.scope.sha(name.encode()) for name in release.expected_names()}
         for name in release.SUMS:
             self.files[name] = release.scope.sha(release.checksum_bytes(self.files))
-        self.record = dict(tag=release.TAG, source=release.scope.HEAD, controller=release.CONTROLLER,
+        self.record = dict(isolated_payments_sha256=release.PAYMENTS,
+                           tag=release.TAG, source=release.scope.HEAD, controller=release.CONTROLLER,
                            run=release.RUN, files=self.files, drafts=dict(zip(release.REPOS, (12, 13))),
                            notes=release.scope.sha(release.NOTES.read_bytes()))
         self.draft = dict(id=12, name=release.TITLE, tag_name=release.TAG, target_commitish=release.scope.HEAD,
@@ -74,7 +75,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.writes, ["releases/12"])
 
     def test_wrong_source_tag_notes_or_release(self):
-        for key, bad in (("target_commitish", "main"), ("tag_name", "v0.12.1"),
+        for key, bad in (("target_commitish", "main"), ("tag_name", "v0.12.2"),
                          ("body", "other"), ("prerelease", True), ("name", "other")):
             with self.subTest(key=key), patch.dict(self.draft, {key: bad}):
                 self.blocked()
@@ -98,12 +99,21 @@ class Publication(unittest.TestCase):
                 self.blocked()
 
     def test_record_requires_complete_evidence(self):
-        for key, bad in (("source", "b" * 40), ("tag", "v0.12.1"), ("run", 1), ("controller", "c" * 40),
+        for key, bad in (("isolated_payments_sha256", "0"*64), ("source", "b" * 40), ("tag", "v0.12.2"), ("run", 1), ("controller", "c" * 40),
                          ("notes", ""), ("files", {}), ("drafts", {})):
             with self.subTest(key=key), patch.dict(self.record, {key: bad}):
                 self.blocked()
         self.files["wallet-macos-arm64"] = "a" * 64
         self.blocked()
+
+    def test_staging_requires_pinned_isolated_history_before_api_access(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(release.scope, "check") as check, \
+                patch.object(release.subprocess, "check_output", return_value=b"{}"), \
+                patch.object(release, "api") as api:
+            with self.assertRaisesRegex(ValueError, "payment evidence"):
+                release.stage(Path(root), Path(root), Path(root))
+            api.assert_not_called()
+            check.assert_called_once_with(Path(root).resolve())
 
     def test_read_only_does_not_publish(self):
         with self.assertRaises(ValueError):
@@ -133,7 +143,7 @@ class Publication(unittest.TestCase):
             "Retain only tested release products and evidence")]
         jobs = [dict(name="Build and test " + label, run_id=release.RUN, head_sha=release.CONTROLLER,
                      conclusion="success", steps=steps) for label in collect.LABELS]
-        artifacts = [dict(name=f"maintenance-v0122-{label}-1", id=i, expired=False,
+        artifacts = [dict(name=f"maintenance-v0123-{label}-1", id=i, expired=False,
                           size_in_bytes=100, digest="sha256:" + "b" * 64, workflow_run=run)
                      for i, label in enumerate(collect.LABELS, 1)]
         with self.assertRaisesRegex(ValueError, "launcher retirement"):
@@ -143,7 +153,7 @@ class Publication(unittest.TestCase):
             name="Verify retirement of the pre-mainnet launcher and its historical fixture",
             conclusion="success")]
         self.assertEqual(set(collect.verify_run(run, jobs, artifacts, release.RUN)), collect.LABELS)
-        artifacts[0]["name"] = artifacts[0]["name"].replace("v0122", "v0121")
+        artifacts[0]["name"] = artifacts[0]["name"].replace("v0123", "v0122")
         with self.assertRaisesRegex(ValueError, "bundle inventory"):
             collect.verify_run(run, jobs, artifacts, release.RUN)
         with patch.object(release, "RUN", 0), patch.dict(self.record, run=0):

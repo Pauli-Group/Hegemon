@@ -7,20 +7,24 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check_maintenance_scope as scope
 
 require = scope.require
-TAG = "v0.12.2"
-TITLE = "Hegemon v0.12.2 — Peer connectivity update"
+TAG = "v0.12.3"
+TITLE = "Hegemon v0.12.3 — Wallet recovery, payments and sync"
 REPOS = ("Pauli-Group/Hegemon", "HegemonProtocol/Hegemon")
-CONTROLLER = "4ec1dc908bcf04f6cfdf8d76f7528b1d23b130a6"
-RUN = 50591155743
-NOTES = HERE.parent / "docs/releases/V0.12.2.md"
-RECORD = HERE.parent / "config/maintenance/v0.12.2.json"
-SUMS = ("SHA256SUMS", "SHA256SUMS-v0.12.2")
+CONTROLLER = "25e9e34af7f5de201da4316bb165bdf0c84ab7ea"
+RUN = 50735805749
+# Output of the candidate's offline four-platform payment component verifier.
+# This binds behavior to source. The public native builds have separate manifests.
+PAYMENTS = "bc64fa9abd9859f5479fc951306c66cc78b6281c2676555819d3828ef7525568"
+NOTES = HERE.parent / "docs/releases/V0.12.3.md"
+RECORD = HERE.parent / "config/maintenance/v0.12.3.json"
+SUMS = ("SHA256SUMS", "SHA256SUMS-v0.12.3")
 
 
 def api(repo, path, method="GET", data=None):
@@ -52,9 +56,32 @@ def require_run():
     require(RUN > 0 and re.fullmatch("[0-9a-f]{40}", CONTROLLER), "unreviewed build or run")
 
 
+def check_payments(source, packet):
+    source = source.resolve(strict=True)
+    packet = packet.resolve(strict=True)
+    scope.check(source)
+    with tempfile.TemporaryDirectory() as work:
+        raw = subprocess.check_output([
+            sys.executable, "-I", "-B", "scripts/qualify_v012_isolated.py",
+            "--input", packet / "isolated", "--scopes", packet / "scopes",
+            "--output", Path(work) / "verified",
+            "--producer", "OpenAI Codex, local v0.12.3 qualification",
+        ], cwd=source, env={**os.environ, "CARGO_NET_OFFLINE": "true"}, timeout=900)
+    require(scope.sha(raw) == PAYMENTS, "wrong isolated payment evidence")
+    report = json.loads(raw)
+    require(report["source_head"] == scope.HEAD and report["source_index_tree"] == scope.TREE
+            and report["production_authorized"] is report["launch_authorized"] is report["publishable"] is False
+            and set(report["payment_components"]) == {
+                "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu",
+                "x86_64-apple-darwin", "aarch64-apple-darwin"},
+            "invalid isolated payment scope")
+    return PAYMENTS
+
+
 def validate(record):
     require_run()
     require(record["tag"] == TAG and record["source"] == scope.HEAD
+            and record["isolated_payments_sha256"] == PAYMENTS
             and record["controller"] == CONTROLLER and record["run"] == RUN
             and record["notes"] == scope.sha(NOTES.read_bytes()), "unreviewed release record")
     files = record["files"]
@@ -93,19 +120,21 @@ def check_tag(repo, published):
         require(not found, "tag already exists")
 
 
-def stage(work):
+def stage(work, source, packet):
     require_run()
+    payments = check_payments(source, packet)
     manifest = json.loads((work / "assembly.json").read_bytes())
     folder = (work / "assets").resolve(strict=True)
     require(manifest["driver"] == CONTROLLER and manifest["run_id"] == RUN
             and manifest["source_head"] == scope.HEAD and manifest["files"] == 44
+            and manifest["production_authorized"] is False
             and manifest["output"] == str(folder), "wrong assembly or workflow run")
     files = {}
     for file in sorted(folder.iterdir()):
         require(file.is_file() and not file.is_symlink(), "non-regular release file")
         files[file.name] = scope.sha(file.read_bytes())
     require(files[SUMS[0]] == manifest["sha256sums"], "assembly checksum differs")
-    record = dict(tag=TAG, source=scope.HEAD, run=RUN, controller=CONTROLLER,
+    record = dict(isolated_payments_sha256=payments, tag=TAG, source=scope.HEAD, run=RUN, controller=CONTROLLER,
                   notes=scope.sha(NOTES.read_bytes()), files=files, drafts={})
     # Inspect both repositories before making the first change.
     drafts = {}
@@ -158,9 +187,15 @@ if __name__ == "__main__":
     modes.add_argument("--stage", type=Path, metavar="WORK")
     modes.add_argument("--publish", action="store_true")
     modes.add_argument("--verify", action="store_true")
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--payment-packet", type=Path)
     args = parser.parse_args()
+    if args.stage and not (args.source and args.payment_packet):
+        parser.error("staging requires --source and --payment-packet")
+    if not args.stage and (args.source or args.payment_packet):
+        parser.error("payment inputs only apply to staging")
     if args.stage:
-        stage(args.stage.resolve(strict=True))
+        stage(args.stage.resolve(strict=True), args.source, args.payment_packet)
     elif args.verify:
         for destination in REPOS:
             publish(destination, json.loads(RECORD.read_bytes()), verify_only=True)

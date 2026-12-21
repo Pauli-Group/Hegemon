@@ -12,7 +12,11 @@ must identify the exact native products across both repositories.
 
 - [x] 2026-12-21 05:27 UTC. Identified both published v0.12.2 tags, their common
   controller e1694853a2, the four-commit candidate da3923ead3 and the isolated runs.
-- [ ] Check scope, review changes, and build four native platforms.
+- [x] 2026-12-21 05:31 UTC. Checked the frozen scope, all 41 inputs and both
+  historical profiles. Started native matrix 50735805749 at 25e9e34af7.
+- [x] 2026-12-21 05:34 UTC. Reproduced the payment report digest. Confirmed
+  both range and fallback paths on synthetic data with the same reopened tip.
+- [ ] Complete independent review and four-platform builds.
 - [ ] Collect one successful build, bind isolated evidence and verify both drafts.
 - [ ] Promote the recorded drafts and verify the public digests and targets.
 
