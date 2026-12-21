@@ -16,9 +16,14 @@ must identify the exact native products across both repositories.
   historical profiles. Started native matrix 50735805749 at 25e9e34af7.
 - [x] 2026-12-21 05:34 UTC. Reproduced the payment report digest. Confirmed
   both range and fallback paths on synthetic data with the same reopened tip.
-- [ ] Complete independent review and four-platform builds.
-- [ ] Collect one successful build, bind isolated evidence and verify both drafts.
-- [ ] Promote the recorded drafts and verify the public digests and targets.
+- [x] 2026-12-21 06:14 UTC. All four native jobs passed at the first attempt.
+  Daybreak rechecked the suite selectors and resolved the range evidence request.
+- [x] 2026-12-21 06:20 UTC. Reproduced isolated evidence. Compared both
+  drafts and all assets with the original archives. The independent record
+  review supported distribution.
+- [x] 2026-12-21 06:21 UTC. Both promotions passed. Verified both tags,
+  latest releases, notes and asset inventories. Anonymous checksum downloads
+  matched the assembled bytes.
 
 ## Surprises & Discoveries
 
@@ -58,4 +63,20 @@ Resume only matching partial drafts. Never replace a published version.
 
 ## Outcomes & Retrospective
 
-Pending the independent review, build and public verification.
+[Build 50735805749](https://github.com/Pauli-Group/Hegemon/actions/runs/50735805749)
+passed 206 named tests and 35 proof checks on each host. The command selected
+four range and eleven shallow-sync tests. A review question about the count
+was resolved against the actual executable and the recorded test names.
+A separate Development fixture exercised the wallet sync engine through H35
+with both range support and a simulated missing method.
+
+[Publication record](../config/maintenance/v0.12.3.json) at d1d8b04dec promoted
+the same 44 assets to [Pauli-Group](https://github.com/Pauli-Group/Hegemon/releases/tag/v0.12.3)
+and [HegemonProtocol](https://github.com/HegemonProtocol/Hegemon/releases/tag/v0.12.3).
+Both tags resolve to da3923ead3a1496654495909ddb0b590c12aa4e3.
+The SHA-256 of each SHA256SUMS file is
+609895acaf93025440ee865b313c40145a198e12fef809e856b06479b529aa13.
+No production decision, deployment or treasury transaction was made.
+
+Revision note, 2026-12-21. Recorded actual hosted results and public readback
+after promotion. The controller and product pins remain unchanged.
