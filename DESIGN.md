@@ -149,6 +149,20 @@ policy and genuine unchanged-carrier lifecycle checks.
 
 ### 0.3 Native node cutover posture
 
+For a single missing winning sibling delivered by sync, the v0.12.3 node
+can reuse the announcement importer and the verified parent checkpoint.
+Request binding and exact stored-record classification precede dispatch.
+Publication still checks the state generation and storage health. Missing
+checkpoints and longer competing branches retain full validation. A failed
+checkpoint or readback remains an error. The bounded import queue coalesces
+identical inline announcements or identical known locators separately.
+Each requested response retains its own request and completion state.
+Only the writer that publishes a new canonical block reports an import.
+A verified parent that drops out of the bounded cache during replay can
+still be used for that snapshot if the parent record matches exactly.
+An absent parent before replay selects full verification. A present but
+invalid checkpoint never selects this fallback.
+
 The [v0.12 SMZL identity](docs/releases/V0.12.md) binds the release target, timestamp, public treasury and proof route. H0 is the immutable ASERT anchor and the combined rules apply at H1. Ordinary launch requires explicit mainnet selection, the registered manifest and a listener. Omission keeps Legacy. The CPU identity is restricted to the historical test graph. The isolated launcher checks supplied pins before startup. Production and publication approval are separate and remain closed.
 
 The v0.12 production decision is separate from the build contract. The reviewed subject binds the native inputs, workflow, history, proof relation, verifier and platform product descriptors. A release containing the node or protocol changes requires a source-pinned independent evidence index. A separate read-only workflow qualifies reviewed wallet-only patches against an immutable baseline. That workflow cannot produce a node, change launch authority or publish a tag. A local package, its test receipts and a matching network identity carry no launch authority.
@@ -1641,9 +1655,61 @@ The lowercase Bech32m encoding uses HRP `shca` and has exactly 2,672 characters 
 
 ### 4.3 Wallet crate implementation
 
+The v0.12.3 wallet keeps one native inventory in the Rust store. The CLI
+and walletd share exact decimal JSON projections for amounts, note
+commitments and attempt status. The desktop keeps legacy spending separate
+and compares the wallet's native genesis and tip against the selected node
+before labeling a balance current. The local attempt ID, creation time,
+acknowledged transaction ID and canonical inclusion are distinct facts.
+
+The v0.12.3 native node's opt-in `--wallet-rpc` selects the existing
+public-submit policy with a loopback-only listener and no CORS. The local
+read budget is sized for catch-up. Submission quotas and proof admission
+remain bounded. Safe stays the default. There is no dynamic policy switch.
+
+The `private-spend send` command keeps one exclusive writer from unlock
+through acknowledgement and any requested inclusion wait. It checks
+discovery and network readiness before opening, selects ordinary HGN from
+the shared reservation-aware inventory and proves against one reference.
+A second sync precedes retention. Branch and expiry checks still apply to
+that original reference. The existing exposure transition precedes the
+only mutating RPC. Discovery, acknowledgement and canonical inclusion are
+separate observations. The wallet never retries the payment automatically.
+
+The encrypted V22 envelope leaves the positional V20/V21 payload intact.
+It records optional attempt times by matching ID, the original creation
+block for new keys, and a bounded interval to try during recovery. The
+persisted birthday grants no scan shortcut on restore or reopen. A fresh
+creation handle can enter an exclusive first scan that omits historical
+key trials. The encrypted store remains at genesis until the linked
+history reaches the exact observed height and hash. Interruption leaves
+the genesis snapshot intact. A replacement branch discards the skipped
+prefix and restarts ownership checks. A regular handle always checks
+ownership, including after rollback or reopening. All
+blocks still pass through the same authenticated mirror, proof verification,
+commitment, nullifier and reward logic. Recovery trials never change the
+issuance cursor until an owned note passes verification. Explicit range
+registration reserves every requested address. On a second restore,
+trial indices below the saved cursor stay in the historical registry.
+The remaining trial suffix is combined with the new search window.
+Only indices in these bounded intervals are added.
+
+A full wallet can opt in to one ordinary transfer recipient from its solo
+payout schedule. Matching requires the entire address at index zero of the
+child derived from the pinned chain and the chosen absolute schedule height.
+The historical scan uses the stored block references, verified source actions
+and exact canonical leaf positions. The creation height belongs to the
+inclusion block. The selected child supplies the spending key and nullifier.
+The encrypted V23 envelope retains the V22 metadata and records the schedule
+chain, height and child note positions. The recorded selection survives
+rollback, while the canonical position list follows the wallet journal.
+Old wallet encodings and reward selection are unchanged. Saving a verified
+snapshot preserves the full store and requires a fresh destination.
+
 The repository now contains a `wallet` crate that wires these ideas into code:
 
-* `wallet/src/private_spend_journal.rs` retains expired local candidates when the owner explicitly abandons them. The first such transition writes V21 so older readers reject the new journal state. Other current wallets stay V20. An abandoned record can never be exported or submitted again. Its input reservation becomes active whenever the canonical tip is unknown or rolls back into or below the original reference window. A later attempt using those inputs must pass the live exclusivity check again before export or submission. The original action, its identifier and any subsequent receipt remain available for reconciliation.
+* The encrypted PrivateSpend journal preserves the five historical status encodings. New byte handoffs and detached receipts record exposure. The app displays these as `SubmissionUncertain` and they are ineligible for historical Safe-refusal recovery. An explicitly attested expired legacy refusal can become permanently non-exportable under the same canonical and reservation checks as an abandoned candidate. A later detached receipt permanently holds retired inputs, even past another expiry. These journal markers require the V22 envelope or V23 for a scheduled wallet. The app displays retired records as `Abandoned`. Uncertainty alone never authorizes release.
+* `wallet/src/private_spend_journal.rs` retains expired local candidates when the owner explicitly abandons them. The first such transition writes V21 so older readers reject the new journal state. Wallets without abandonment or V22 metadata stay V20. An abandoned record can never be exported or submitted again. Its input reservation becomes active whenever the canonical tip is unknown or rolls back into or below the original reference window. A later attempt using those inputs must pass the live exclusivity check again before export or submission. The original action, its identifier and any subsequent receipt remain available for reconciliation.
 * `wallet/src/keys.rs` keeps the established key domains byte-for-byte, including `hegemon.wallet.spend-nullifier-key.v3`, `hegemon.wallet.view-nullifier-key.v3` and `hegemon.wallet.recipient-key.v3`. These immutable names identify inputs to the framed BLAKE2b-384 derivation, which takes the leading 32 bytes for each key. Changing a label changes derived material for the same root. The public address version is independent of those names.
 * `DerivedKeys::address(index)` delegates to `poseidon2_v8_address`. Ordinary single-key addresses combine the indexed recipient words and deterministic ML-KEM key with the complete authorization digest from the spend key.
 * `wallet/src/address.rs` validates the public `ShieldedAddress` separately from `RecoveredRecipient`, which preserves encrypted historical note metadata. Only a recipient passing the full current validation can be exposed as an address. Decryption by itself cannot supply missing authorization words.

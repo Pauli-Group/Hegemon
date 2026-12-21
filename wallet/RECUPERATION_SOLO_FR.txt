@@ -1,0 +1,63 @@
+Récupérer un paiement ordinaire envoyé à une adresse de minage solo
+Linux x86_64, Bash, private-spend v0.12.3 avec la commande solo-recover
+
+1. Fermez les applications qui utilisent le portefeuille. Conservez l’original
+   chiffré et le fichier JSON du calendrier de minage en lieu sûr. Utilisez une
+   copie du portefeuille complet le plus récent. Ne partagez ni fichier, ni
+   mot de passe, ni résultat. N’utilisez jamais deux copies pour payer.
+
+2. Utilisez un nœud local de confiance, synchronisé sur le bon réseau. Remplacez
+   les chemins et la valeur de GENESIS par les valeurs vérifiées localement.
+   Le dossier de travail doit être neuf. Saisissez les mots de passe seulement
+   aux invites. Arrêtez-vous si une commande échoue.
+
+    umask 077
+    BIN='/chemin/vers/private-spend'
+    ORIGINAL='/chemin/vers/portefeuille-chiffre'
+    CALENDRIER='/chemin/vers/calendrier-solo.json'
+    MANIFESTE='/chemin/vers/smzl.json'
+    GENESIS='empreinte_genesis_hexadecimale_verifiee'
+    RPC='http://127.0.0.1:9944'
+    DOSSIER=$(mktemp -d "$HOME/recuperation-solo.XXXXXXXX")
+    COPIE="$DOSSIER/copie.wallet"
+    SORTIE="$DOSSIER/recupere.wallet"
+    cp --no-clobber -- "$ORIGINAL" "$COPIE"
+    RESEAU=(--manifest "$MANIFESTE" --genesis "$GENESIS" --rpc "$RPC")
+    "$BIN" --wallet "$COPIE" "${RESEAU[@]}" --json status
+
+3. Choisissez la hauteur absolue de l’adresse dans le calendrier. Dans cet
+   exemple fictif, l’adresse 4096 reçoit un paiement au bloc 676. Le premier
+   bloc est inclus. Choisissez 1 en cas de doute sur le tout premier paiement.
+
+    HAUTEUR=4096
+    DEBUT=676
+    RECHERCHE=(solo-recover --schedule "$CALENDRIER" --height "$HAUTEUR" --from-height "$DEBUT")
+    "$BIN" --wallet "$COPIE" "${RESEAU[@]}" --json "${RECHERCHE[@]}"
+
+   Cette vérification seule ne modifie pas le portefeuille. Contrôlez
+   result.destination_verified, result.saved (false) et result.matches.
+   Pour chaque paiement, vérifiez created_height, position, commitment,
+   asset_id, atoms, spent et reserved. Un HGN vaut 100 000 000 atomes.
+   Une sortie dépensée ou réservée ne compte pas dans le solde disponible.
+   Si la liste est vide ou inattendue, arrêtez-vous et vérifiez le fichier,
+   la hauteur et le premier bloc. Une liste vide ne couvre pas les blocs omis.
+
+4. Si les résultats correspondent, créez un nouveau portefeuille chiffré.
+   Saisissez le mot de passe de la copie, puis deux fois le nouveau mot de passe.
+
+    "$BIN" --wallet "$COPIE" "${RESEAU[@]}" --json "${RECHERCHE[@]}" --save-to "$SORTIE"
+    "$BIN" --wallet "$SORTIE" "${RESEAU[@]}" --json status
+
+   Vérifiez saved (true), les paiements et le solde après synchronisation.
+   Si la chaîne a changé, relancez status sur COPIE et recommencez la
+   vérification. Ne réutilisez jamais un chemin de sortie déjà créé.
+   Le format V23 requiert un lecteur compatible. Sauvegardez la nouvelle
+   copie chiffrée. Une sauvegarde ancienne peut ignorer des opérations en
+   attente. Vérifiez-les dans le dernier portefeuille avant toute dépense.
+
+Essais locaux avec données fictives sur macOS ARM64. La recherche a retrouvé
+deux paiements non consécutifs sans perdre le paiement principal ultérieur.
+Deux preuves réelles ont été vérifiées hors ligne pour les hauteurs 676 et
+4096. Avec un serveur RPC simulé, la commande a vérifié le paiement, créé et
+rouvert une copie, puis refusé un changement de chaîne et un écrasement.
+Aucun envoi sur le réseau. Le binaire Linux x86_64 reste à qualifier.

@@ -7,7 +7,7 @@
     "mode": "release",
     "network": "mainnet",
     "proof": "SMZL",
-    "version": "0.12.2",
+    "version": "0.12.3",
     "manifest_sha256": "e5981d97b0e1cbde0bdf399e68f36b0fc6ea7bcf94ba069ea95d13f5a445e788",
     "chain_id": "6ff3d5d269d67175f7572bda1ee0e12bd3c3e2859f6a57a8f6688e52f9a8f11c",
     "genesis_hash": "25650fe1ceeb2ce946fbab2d3a3b5d7f0c624f4d9832879fdae2e60d8f6202b3",

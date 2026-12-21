@@ -34,6 +34,16 @@ class InventoryControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.measure()
 
+    def test_native_inventory_keeps_parent_and_new_modules(self):
+        previous = b"a  Cargo.lock\nb  node/src/lib.rs\n"
+        paths = ["Cargo.lock", "node/src/lib.rs", "node/src/native/rpc/range.rs",
+                 "wallet/src/bin/private_spend/app.rs", "walletd/src/status.rs"]
+        rows = [dict(path=name, sha256=str(i)) for i, name in enumerate(paths + ["DESIGN.md"])]
+        self.assertEqual(gate.native_inputs(previous, reversed(rows)),
+                         "".join(f"{i}  {name}\n" for i, name in enumerate(paths)).encode())
+        with self.assertRaisesRegex(ValueError, "previous native input"):
+            gate.native_inputs(previous, rows[1:])
+
     def test_every_field_and_serialization_bound(self):
         current = self.current
         raw = gate.canonical(current)

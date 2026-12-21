@@ -1834,6 +1834,17 @@ const CHUNK_PUBLICATION_WAIT: Duration = Duration::from_secs(1);
 #[error("block publication in progress, retry the same chunk")]
 pub(super) struct NativeChunkPublicationBusy;
 
+/// Only a cache miss permits the sync dispatcher to use full replay.
+/// A present entry that fails validation must retain its original error.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "canonical ancestor checkpoint at height {height} ({hash}) was not verified in this process"
+)]
+pub(super) struct NativeCanonicalCheckpointMissing {
+    height: u64,
+    hash: String,
+}
+
 /// Take ownership of both writer epochs so no writer can drop them between
 /// detecting a failed publication and making fail-stop visible to readers.
 /// Fields drop in order, including on an early commit or durability error.
@@ -8194,6 +8205,8 @@ impl NativeNode {
         validate_block_actions_locked(&parent_state, &actions)?;
         verify_native_block_artifacts_locked(self, &parent_state, &actions, &meta)?;
         self.remember_verified_block_in_process(&meta)?;
+        #[cfg(test)]
+        announcement_snapshot_precheck_tests::after_announcement_verification();
         let candidate_wins = native_meta_better_than(&meta, &snapshot.best);
         if candidate_wins {
             if parent.hash == snapshot.best.hash {
@@ -8222,7 +8235,7 @@ impl NativeNode {
                         drop(block_store_epoch);
                         drop(persistence_epoch);
                         self.persist_noncanonical_block_record(&meta)?;
-                        return self.promote_stored_block_if_better(meta.hash);
+                        return self.retry_announced_block_promotion(meta.hash);
                     }
                     (
                         self.pending_action_generation.load(Ordering::Acquire),
@@ -8322,13 +8335,17 @@ impl NativeNode {
                     snapshot_generation,
                     vec![meta.clone()],
                     Some(verified_replay),
+                    Some(&parent_state),
                     NativeAtomicCommitKind::CanonicalSuffixReorgCommit,
                 );
                 if let Err(err) = reorg_result {
+                    // A failed post-commit readback advances our own generation
+                    // before poisoning storage. Never classify it as a race.
                     if self.canonical_state_generation.load(Ordering::Acquire)
                         != snapshot_generation
+                        && self.ensure_native_storage_healthy().is_ok()
                     {
-                        return self.promote_stored_block_if_better(meta.hash);
+                        return self.retry_announced_block_promotion(meta.hash);
                     }
                     return Err(err);
                 }
@@ -8360,40 +8377,54 @@ impl NativeNode {
                 "announced native block chain id does not match selected network"
             ));
         }
-        if let Some((_, exact_match)) =
-            self.inspect_stored_pow_metadata(&meta.hash, Some(meta), "known native block announce")?
-        {
-            if !exact_match {
-                return Err(anyhow!(
-                    "announced native block aliases a stored hash with different metadata"
-                ));
-            }
-            let best_tip = self.best_fork_choice_tip();
-            if best_tip.hash != meta.hash && native_meta_better_than_tip(meta, best_tip) {
-                return self
-                    .promote_stored_block_if_better_outcome(meta.hash)
-                    .map(|outcome| match outcome {
-                        NativeStoredBlockPromotionOutcome::Promoted => {
-                            NativeAnnouncedBlockImportOutcome::CanonicalAdvanced
-                        }
-                        NativeStoredBlockPromotionOutcome::AlreadyCanonical
-                        | NativeStoredBlockPromotionOutcome::NotBetter => {
-                            NativeAnnouncedBlockImportOutcome::AlreadyKnown
-                        }
-                    });
-            }
-            return Ok(NativeAnnouncedBlockImportOutcome::AlreadyKnown);
-        }
-        if self.header_by_hash(&meta.parent_hash)?.is_none() {
-            return Ok(NativeAnnouncedBlockImportOutcome::MissingParent);
-        }
-        if self.import_announced_block(meta)? {
-            return Ok(NativeAnnouncedBlockImportOutcome::CanonicalAdvanced);
-        }
-        if self.header_by_hash(&meta.hash)?.is_some() {
-            Ok(NativeAnnouncedBlockImportOutcome::StoredNoncanonical)
+        let inspect = || {
+            self.ensure_native_storage_healthy()?;
+            self.inspect_stored_pow_metadata(&meta.hash, Some(meta), "known native block announce")
+        };
+        let (exact_match, known_before_import) = if let Some((_, exact)) = inspect()? {
+            (exact, true)
         } else {
-            Ok(NativeAnnouncedBlockImportOutcome::MissingParent)
+            if self.header_by_hash(&meta.parent_hash)?.is_none() {
+                return Ok(NativeAnnouncedBlockImportOutcome::MissingParent);
+            }
+            if self.import_announced_block(meta)? {
+                return Ok(NativeAnnouncedBlockImportOutcome::CanonicalAdvanced);
+            }
+            // A concurrent writer can insert the row between either of the
+            // announcement importer's cheap duplicate checks. Require exact
+            // bytes again and re-evaluate fork choice before reporting progress.
+            let Some((_, exact)) = inspect()? else {
+                return Ok(NativeAnnouncedBlockImportOutcome::MissingParent);
+            };
+            (exact, false)
+        };
+        if !exact_match {
+            return Err(anyhow!(
+                "announced native block aliases a stored hash with different metadata"
+            ));
+        }
+        let best_tip = self.best_fork_choice_tip();
+        if best_tip.hash != meta.hash && native_meta_better_than_tip(meta, best_tip) {
+            return self
+                .promote_stored_block_if_better_outcome(meta.hash)
+                .map(|outcome| match outcome {
+                    NativeStoredBlockPromotionOutcome::Promoted => {
+                        NativeAnnouncedBlockImportOutcome::CanonicalAdvanced
+                    }
+                    NativeStoredBlockPromotionOutcome::AlreadyCanonical
+                    | NativeStoredBlockPromotionOutcome::NotBetter => {
+                        NativeAnnouncedBlockImportOutcome::AlreadyKnown
+                    }
+                });
+        }
+        if known_before_import
+            || best_tip.hash == meta.hash
+            || (meta.height < best_tip.height
+                && self.hash_by_height(meta.height)? == Some(meta.hash))
+        {
+            Ok(NativeAnnouncedBlockImportOutcome::AlreadyKnown)
+        } else {
+            Ok(NativeAnnouncedBlockImportOutcome::StoredNoncanonical)
         }
     }
 
@@ -10264,6 +10295,8 @@ impl NativeNode {
         meta: NativeBlockMeta,
         expected_pow_bits: u32,
     ) -> Result<()> {
+        #[cfg(test)]
+        super::service::SYNC_REPLAY_CALLS.with(|count| count.set(count.get() + 1));
         verify_native_block_meta_projection(Some(&state.best), &meta, Some(expected_pow_bits))
             .with_context(|| {
                 format!(
@@ -10449,12 +10482,9 @@ impl NativeNode {
         } else {
             let checkpoint = self
                 .in_process_canonical_checkpoint(ancestor)?
-                .ok_or_else(|| {
-                    anyhow!(
-                        "canonical ancestor checkpoint at height {} ({}) was not verified in this process",
-                        ancestor.height,
-                        hex32(&ancestor.hash)
-                    )
+                .ok_or_else(|| NativeCanonicalCheckpointMissing {
+                    height: ancestor.height,
+                    hash: hex32(&ancestor.hash),
                 })?;
             validate_native_canonical_state_checkpoint(&checkpoint, ancestor)?
         };
@@ -11039,6 +11069,7 @@ impl NativeNode {
             snapshot_generation,
             supplied_chain,
             None,
+            None,
             NativeAtomicCommitKind::TipExtensionBatchCommit,
         )?;
         Ok(metas.len())
@@ -11065,6 +11096,7 @@ impl NativeNode {
             snapshot_generation,
             new_chain,
             verified_replay,
+            None,
             NativeAtomicCommitKind::CanonicalSuffixReorgCommit,
         )
     }
@@ -11078,6 +11110,7 @@ impl NativeNode {
         // persistence already guarantees the candidate is not lost if both
         // attempts race, while the bound prevents attacker-driven retry loops.
         for _ in 0..2 {
+            self.ensure_native_storage_healthy()?;
             let (snapshot, snapshot_generation) = {
                 let state = self.state.read();
                 (
@@ -11099,23 +11132,34 @@ impl NativeNode {
                 snapshot_generation,
                 vec![target],
                 None,
+                None,
                 NativeAtomicCommitKind::CanonicalSuffixReorgCommit,
             ) {
                 Ok(()) => return Ok(NativeStoredBlockPromotionOutcome::Promoted),
                 Err(_)
                     if self.canonical_state_generation.load(Ordering::Acquire)
-                        != snapshot_generation =>
+                        != snapshot_generation
+                        && self.ensure_native_storage_healthy().is_ok() =>
                 {
                     continue;
                 }
                 Err(err) => return Err(err),
             }
         }
+        self.ensure_native_storage_healthy()?;
         Ok(if self.state.read().best.hash == block_hash {
             NativeStoredBlockPromotionOutcome::AlreadyCanonical
         } else {
             NativeStoredBlockPromotionOutcome::NotBetter
         })
+    }
+
+    // Only the writer that published the block can report import progress.
+    // Returning false for a concurrent publication lets the outcome wrapper
+    // recheck the exact stored row just as it does for an early duplicate.
+    fn retry_announced_block_promotion(&self, block_hash: [u8; 32]) -> Result<bool> {
+        self.promote_stored_block_if_better_outcome(block_hash)
+            .map(|outcome| outcome == NativeStoredBlockPromotionOutcome::Promoted)
     }
 
     pub(crate) fn promote_stored_block_if_better(&self, block_hash: [u8; 32]) -> Result<bool> {
@@ -11457,6 +11501,7 @@ impl NativeNode {
         snapshot_generation: u64,
         new_chain: Vec<NativeBlockMeta>,
         verified_replay: Option<NativeVerifiedSuffixReplay>,
+        verified_parent: Option<&NativeState>,
         commit_kind: NativeAtomicCommitKind,
     ) -> Result<()> {
         if !matches!(
@@ -11519,7 +11564,17 @@ impl NativeNode {
                 ));
             }
         }
-        let base_state = self.canonical_state_at_ancestor(snapshot, &ancestor)?;
+        // Replaying the winner can evict its parent from the bounded cache.
+        // Reuse only the exact parent already validated against this snapshot.
+        // Any present but invalid checkpoint still fails, and publication
+        // below still requires the same canonical generation.
+        let base_state = match self.canonical_state_at_ancestor(snapshot, &ancestor) {
+            Err(error) if error.is::<NativeCanonicalCheckpointMissing>() => verified_parent
+                .filter(|parent| parent.best == ancestor)
+                .cloned()
+                .ok_or(error)?,
+            result => result?,
+        };
 
         let NativeVerifiedSuffixReplay {
             state: mut new_state,
@@ -13041,6 +13096,98 @@ impl NativeNode {
         load_block_meta_by_hash(&self.block_tree, hash)
     }
 
+    /// The publication guard covers only bounded height-index reads. Never
+    /// hold it over a block load, an ancestry walk, or body verification.
+    fn action_body_index_guard(&self) -> Result<parking_lot::RwLockReadGuard<'_, ()>> {
+        self.ensure_native_storage_healthy()?;
+        let Some(publication) = self.block_publication.try_read_for(CHUNK_PUBLICATION_WAIT) else {
+            self.ensure_native_storage_healthy()?;
+            return Err(NativeChunkPublicationBusy.into());
+        };
+        self.ensure_native_storage_healthy()?;
+        Ok(publication)
+    }
+
+    /// Return a prefix of at most 32 complete single-chunk bodies, with one
+    /// chunk's aggregate byte budget. A block that would overflow the budget
+    /// ends the page. An empty page directs the wallet to the chunk method.
+    pub(super) fn canonical_action_body_range(
+        &self,
+        start: u64,
+        count: u32,
+    ) -> Result<Vec<NativeActionBodyRpcChunk>> {
+        self.canonical_action_body_range_with_recheck(start, count, || {})
+    }
+
+    pub(super) fn canonical_action_body_range_with_recheck(
+        &self,
+        start: u64,
+        count: u32,
+        before_recheck: impl FnOnce(),
+    ) -> Result<Vec<NativeActionBodyRpcChunk>> {
+        if start == 0 || !(1..=32).contains(&count) {
+            return Err(anyhow!(
+                "chain_getBlockActionsRange requires a positive height and count in 1..=32"
+            ));
+        }
+        let end = start
+            .checked_add(u64::from(count) - 1)
+            .context("chain_getBlockActionsRange height overflow")?;
+        // Pin the parent as well as every requested hash. The two short
+        // publication waits are per page, independent of the row count.
+        let snapshot = || -> Result<Vec<[u8; 32]>> {
+            let _publication = self.action_body_index_guard()?;
+            let best = self
+                .state
+                .try_read()
+                .ok_or(NativeChunkPublicationBusy)?
+                .best
+                .height;
+            if end > best {
+                return Err(anyhow!(
+                    "chain_getBlockActionsRange ends above the canonical tip"
+                ));
+            }
+            (start - 1..=end)
+                .map(|height| {
+                    self.hash_by_height(height)?
+                        .ok_or_else(|| anyhow!("missing canonical hash at height {height}"))
+                })
+                .collect()
+        };
+        let hashes = snapshot()?;
+        let response = (|| -> Result<Vec<NativeActionBodyRpcChunk>> {
+            let mut rows = Vec::new();
+            let mut remaining = MAX_NATIVE_BLOCK_BODY_CHUNK_BYTES;
+            for (height, pair) in (start..=end).zip(hashes.windows(2)) {
+                let meta = self
+                    .header_by_hash(&pair[1])?
+                    .ok_or_else(|| anyhow!("missing canonical block at height {height}"))?;
+                if meta.height != height || meta.hash != pair[1] || meta.parent_hash != pair[0] {
+                    return Err(anyhow!("inconsistent canonical block at height {height}"));
+                }
+                let row = self.verified_action_body_chunk(&meta, 0)?;
+                if row.chunk_count != 1 || row.bytes.len() > remaining {
+                    break;
+                }
+                remaining -= row.bytes.len();
+                rows.push(row);
+                if remaining == 0 {
+                    break;
+                }
+            }
+            Ok(rows)
+        })();
+        before_recheck();
+        // A reorg or storage failure also supersedes a typed ASERT deferral.
+        if snapshot()? != hashes {
+            return Err(anyhow!(
+                "chain_getBlockActionsRange changed canonicality during response construction"
+            ));
+        }
+        response
+    }
+
     /// Return one exact 1 MiB-or-smaller chunk of the canonical SCALE action
     /// body for a hash-addressed canonical block. The full action body is
     /// checked against the header count/root and every action's self id before
@@ -13064,23 +13211,11 @@ impl NativeNode {
         let Some(meta) = self.header_by_hash(&block_hash)? else {
             return Ok(None);
         };
-        if meta.rules_hash != consensus_light_client::native_rules_hash(&meta.chain_id, meta.height)
-        {
-            return Err(anyhow!(
-                "chain_getBlockActionsChunk serves only active native blocks"
-            ));
-        }
         // Two independent, bounded waits. Neither waits on the much longer
         // fork validation/replay epoch. Never retain a read guard while
         // walking ancestry, checking the body or constructing the chunk.
         let still_canonical = || -> Result<bool> {
-            self.ensure_native_storage_healthy()?;
-            let Some(_publication) = self.block_publication.try_read_for(CHUNK_PUBLICATION_WAIT)
-            else {
-                self.ensure_native_storage_healthy()?;
-                return Err(NativeChunkPublicationBusy.into());
-            };
-            self.ensure_native_storage_healthy()?;
+            let _publication = self.action_body_index_guard()?;
             Ok(self.hash_by_height(meta.height)? == Some(block_hash))
         };
         if !still_canonical()? {
@@ -13105,6 +13240,12 @@ impl NativeNode {
         meta: &NativeBlockMeta,
         chunk_index: u32,
     ) -> Result<NativeActionBodyRpcChunk> {
+        if meta.rules_hash != consensus_light_client::native_rules_hash(&meta.chain_id, meta.height)
+        {
+            return Err(anyhow!(
+                "chain_getBlockActionsChunk serves only active native blocks"
+            ));
+        }
         self.verify_loaded_canonical_header(meta)
             .context("chain_getBlockActionsChunk header admission failed")?;
         verify_canonical_sync_block_body(meta)
@@ -15421,7 +15562,10 @@ impl NativeNode {
 #[cfg(test)]
 mod announcement_snapshot_precheck_tests {
     use super::*;
-    use crate::native::tests::{mine_ordered_empty_native_fork, test_config};
+    use crate::native::service::SYNC_REPLAY_CALLS;
+    use crate::native::tests::{
+        mine_ordered_empty_native_fork, mined_empty_child_for_chain_at, test_config,
+    };
     use std::cell::RefCell;
     use std::sync::mpsc;
 
@@ -15433,10 +15577,19 @@ mod announcement_snapshot_precheck_tests {
         // without adding a release-time branch or shared node field.
         static AFTER_STORED_ROW_MISS: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
+        static AFTER_ANNOUNCEMENT_VERIFICATION: RefCell<Option<Box<dyn FnOnce()>>> =
+            const { RefCell::new(None) };
     }
 
     pub(super) fn after_stored_row_miss() {
         let observer = AFTER_STORED_ROW_MISS.with(|slot| slot.borrow_mut().take());
+        if let Some(observer) = observer {
+            observer();
+        }
+    }
+
+    pub(super) fn after_announcement_verification() {
+        let observer = AFTER_ANNOUNCEMENT_VERIFICATION.with(|slot| slot.borrow_mut().take());
         if let Some(observer) = observer {
             observer();
         }
@@ -15474,6 +15627,228 @@ mod announcement_snapshot_precheck_tests {
         assert!(started.is_ok(), "import worker did not start: {started:?}");
         joined.expect("import worker panicked");
         early.expect("stored-row decision waited for the canonical-state lock")
+    }
+
+    #[test]
+    fn shallow_sync_reclassifies_concurrent_insert_after_absent_lookup() {
+        let (_path, source) = fixture();
+        let (winning, losing) = mine_ordered_empty_native_fork(&source, TEST_BITS, 1);
+        for (prestore, alias) in [(true, false), (false, false), (true, true)] {
+            let (_dir, node) = fixture();
+            assert!(node.import_announced_block(&losing[1]).unwrap());
+            let writer = Arc::clone(&node);
+            let block = winning[1].clone();
+            AFTER_STORED_ROW_MISS.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    if prestore {
+                        let stored = writer
+                            .validate_and_persist_noncanonical_sync_batch(
+                                block.parent_hash,
+                                &[block],
+                            )
+                            .unwrap();
+                        assert_eq!(stored, 1);
+                    } else {
+                        assert!(writer.import_announced_block(block).unwrap());
+                    }
+                }));
+            });
+            let mut candidate = winning[1].clone();
+            if alias {
+                candidate.action_bytes.push(vec![0xff]);
+            }
+            let report = import_native_sync_response_blocks(
+                &node,
+                vec![candidate],
+                1,
+                NativeSyncResponseImportProgress::new(1),
+                true,
+            );
+            assert!(AFTER_STORED_ROW_MISS.with(|slot| slot.borrow().is_none()));
+            assert_eq!(report.progress.stored_noncanonical_blocks, 0);
+            assert_eq!(
+                report.progress.imported_blocks,
+                u64::from(prestore && !alias)
+            );
+            assert_eq!(report.progress.stopped_on_error, alias);
+            if alias {
+                assert!(report.failure.unwrap().error.contains("different metadata"));
+                assert_eq!(node.best_meta(), losing[1]);
+            } else {
+                assert!(report.failure.is_none());
+                assert_eq!(node.best_meta(), winning[1]);
+            }
+        }
+    }
+
+    fn install_losing_sibling(node: &NativeNode, chain: &[NativeBlockMeta]) -> NativeBlockMeta {
+        let stamp =
+            chain.last().unwrap().timestamp_ms + consensus::reward::TARGET_BLOCK_INTERVAL_MS;
+        let mut winner = mined_empty_child_for_chain_at(chain, TEST_BITS, 100, stamp);
+        let mut loser = mined_empty_child_for_chain_at(chain, TEST_BITS, 200, stamp);
+        if native_meta_better_than(&loser, &winner) {
+            std::mem::swap(&mut winner, &mut loser);
+        }
+        assert!(node.import_announced_block(&loser).unwrap());
+        winner
+    }
+
+    #[test]
+    fn shallow_sync_winner_can_evict_its_verified_parent_during_replay() {
+        let (_dir, node) = fixture();
+        let mut chain = vec![node.best_meta()];
+        let height = MAX_NATIVE_IN_PROCESS_CANONICAL_CHECKPOINTS;
+        let interval = consensus::reward::TARGET_BLOCK_INTERVAL_MS;
+        for h in 1..height as u64 {
+            let step = if h % consensus::reward::RETARGET_WINDOW == 1 {
+                2
+            } else {
+                1
+            };
+            let stamp = chain.last().unwrap().timestamp_ms + step * interval;
+            chain.push(mined_empty_child_for_chain_at(&chain, TEST_BITS, h, stamp));
+        }
+        for page in chain[1..].chunks(MAX_NATIVE_SYNC_IMPORT_BATCH_BLOCKS) {
+            node.commit_sync_tip_extension_batch(page).unwrap();
+        }
+        let winner = install_losing_sibling(&node, &chain);
+
+        // A partial competing range replays H1..509 then a new H510.
+        // This makes H511 the oldest entry without changing the tip.
+        let other = mined_empty_child_for_chain_at(
+            &chain[..height - 2],
+            TEST_BITS,
+            999,
+            chain[height - 2].timestamp_ms,
+        );
+        node.validate_and_persist_noncanonical_sync_batch(other.parent_hash, &[other])
+            .unwrap();
+        {
+            let cache = node.in_process_canonical_checkpoints.lock();
+            assert_eq!(cache.entries.len(), height);
+            assert_eq!(cache.order.front(), Some(&winner.parent_hash));
+        }
+        SYNC_REPLAY_CALLS.with(|calls| calls.set(0));
+        let report = import_native_sync_response_blocks(
+            &node,
+            vec![winner.clone()],
+            winner.height,
+            NativeSyncResponseImportProgress::new(1),
+            true,
+        );
+        assert!(report.failure.is_none());
+        assert_eq!(report.progress.imported_blocks, 1);
+        assert_eq!(node.best_meta(), winner);
+        SYNC_REPLAY_CALLS.with(|calls| assert_eq!(calls.get(), 1));
+        assert!(!node
+            .in_process_canonical_checkpoints
+            .lock()
+            .entries
+            .contains_key(&winner.parent_hash));
+    }
+
+    #[test]
+    fn shallow_sync_cache_miss_after_hint_replays_but_late_corruption_fails() {
+        for corrupt in [false, true] {
+            let (_dir, node) = fixture();
+            let (chain, _) = mine_ordered_empty_native_fork(&node, TEST_BITS, 1);
+            let winner = install_losing_sibling(&node, &chain);
+            let loser = node.best_meta();
+            let parent = winner.parent_hash;
+            let writer = Arc::clone(&node);
+            if corrupt {
+                AFTER_ANNOUNCEMENT_VERIFICATION.with(|slot| {
+                    *slot.borrow_mut() = Some(Box::new(move || {
+                        let mut cache = writer.in_process_canonical_checkpoints.lock();
+                        cache.entries.get_mut(&parent).unwrap().checkpoint_digest[0] ^= 1;
+                    }));
+                });
+            } else {
+                AFTER_STORED_ROW_MISS.with(|slot| {
+                    *slot.borrow_mut() = Some(Box::new(move || {
+                        let mut cache = writer.in_process_canonical_checkpoints.lock();
+                        cache.entries.remove(&parent).unwrap();
+                        cache.order.retain(|hash| *hash != parent);
+                    }));
+                });
+            }
+            SYNC_REPLAY_CALLS.with(|calls| calls.set(0));
+            let report = import_native_sync_response_blocks(
+                &node,
+                vec![winner.clone()],
+                winner.height,
+                NativeSyncResponseImportProgress::new(1),
+                true,
+            );
+            let calls = SYNC_REPLAY_CALLS.with(|calls| calls.get());
+            assert_eq!(report.progress.attempted_blocks, 1);
+            if corrupt {
+                assert!(report
+                    .failure
+                    .unwrap()
+                    .error
+                    .contains("identity/digest mismatch"));
+                assert_eq!(report.progress.imported_blocks, 0);
+                assert_eq!(node.best_meta(), loser);
+                assert_eq!(calls, 1);
+            } else {
+                assert!(report.failure.is_none());
+                assert_eq!(report.progress.imported_blocks, 1);
+                assert_eq!(node.best_meta(), winner);
+                assert!(calls >= winner.height as usize);
+            }
+        }
+    }
+
+    #[test]
+    fn shallow_sync_counts_only_the_writer_that_published_after_verification() {
+        let (_path, source) = fixture();
+        let (winning, losing) = mine_ordered_empty_native_fork(&source, TEST_BITS, 1);
+        for (sibling, same_block) in [(true, true), (false, true), (false, false)] {
+            let (_dir, node) = fixture();
+            if sibling {
+                assert!(node.import_announced_block(&losing[1]).unwrap());
+            }
+            // Publish after both duplicate checks and validation, before
+            // the first writer attempts to commit its now-stale snapshot.
+            let writer = Arc::clone(&node);
+            let block = if same_block {
+                winning[1].clone()
+            } else {
+                losing[1].clone()
+            };
+            AFTER_ANNOUNCEMENT_VERIFICATION.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(move || {
+                    assert!(writer.import_announced_block(block).unwrap());
+                }));
+            });
+            if sibling {
+                let report = import_native_sync_response_blocks(
+                    &node,
+                    vec![winning[1].clone()],
+                    1,
+                    NativeSyncResponseImportProgress::new(1),
+                    true,
+                );
+                assert!(report.failure.is_none());
+                assert!(report.progress.completed_with_only_known_blocks());
+            } else {
+                let outcome = node
+                    .import_announced_block_with_outcome_ref(&winning[1])
+                    .unwrap();
+                assert_eq!(
+                    outcome,
+                    if same_block {
+                        NativeAnnouncedBlockImportOutcome::AlreadyKnown
+                    } else {
+                        NativeAnnouncedBlockImportOutcome::CanonicalAdvanced
+                    }
+                );
+            }
+            assert!(AFTER_ANNOUNCEMENT_VERIFICATION.with(|slot| slot.borrow().is_none()));
+            assert_eq!(node.best_meta(), winning[1]);
+            assert_eq!(node.hash_by_height(1).unwrap(), Some(winning[1].hash));
+        }
     }
 
     #[test]

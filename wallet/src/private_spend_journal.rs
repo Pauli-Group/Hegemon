@@ -22,6 +22,116 @@ pub enum PrivateSpendAttemptStatus {
     /// but this wallet will never export or submit the old action again.
     Abandoned,
 }
+
+// Positional bincode. Keep all five historical discriminants in this order.
+// Only the encrypted journal distinguishes the new provenance markers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum StoredStatus {
+    Prepared,
+    Candidate,
+    SubmissionUncertain,
+    Submitted,
+    Abandoned,
+    // Append only. Old SubmissionUncertain rows cannot distinguish an RPC
+    // refusal from disclosure. Never create another such ambiguous row.
+    ExposureRecorded,
+    RetiredDisabled,
+    // A receipt contradicted the premise of retirement. Never release again,
+    // even if the receipt detaches and the reference expires a second time.
+    RetiredExposed,
+}
+impl StoredStatus {
+    fn retired(self) -> bool {
+        matches!(
+            self,
+            Self::Abandoned | Self::RetiredDisabled | Self::RetiredExposed
+        )
+    }
+
+    // Keep the public app protocol stable. The new discriminants are
+    // encrypted journal provenance, not a new route for submitting payments.
+    fn view(self) -> PrivateSpendAttemptStatus {
+        match self {
+            Self::Prepared => PrivateSpendAttemptStatus::Prepared,
+            Self::Candidate => PrivateSpendAttemptStatus::Candidate,
+            Self::Submitted => PrivateSpendAttemptStatus::Submitted,
+            Self::SubmissionUncertain | Self::ExposureRecorded => {
+                PrivateSpendAttemptStatus::SubmissionUncertain
+            }
+            Self::Abandoned | Self::RetiredDisabled | Self::RetiredExposed => {
+                PrivateSpendAttemptStatus::Abandoned
+            }
+        }
+    }
+}
+
+/// Explicit owner attestation for ONE historical direct Safe-policy refusal.
+/// The journal cannot authenticate external logs, intent or other wallet copies.
+/// No RPC response, including an exact error, constructs this automatically.
+pub struct DisabledSubmitEvidence {
+    id: [u8; 32],
+    genesis: [u8; 32],
+    parent_height: u64,
+}
+
+impl DisabledSubmitEvidence {
+    pub const MAX_BYTES: u64 = 4096;
+
+    pub fn from_operator_record(id: [u8; 32], bytes: &[u8]) -> Result<Self, WalletError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Refusal {
+            code: i32,
+            message: String,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Record {
+            attempt_id: String,
+            genesis_hash: String,
+            reference_parent_height: u64,
+            method: String,
+            error: Refusal,
+            verified_single_direct_safe_refusal_from_candidate: bool,
+            verified_ordinary_payment: bool,
+            verified_sole_active_wallet_and_no_other_exposure: bool,
+        }
+        let invalid = || {
+            err("requires verified, exclusive evidence of one direct Safe refusal for this ordinary payment")
+        };
+        if bytes.len() as u64 > Self::MAX_BYTES || id == [0; 32] {
+            return Err(invalid());
+        }
+        // Derived struct deserializers also accept positional arrays. Require
+        // named fields, then parse the original bytes to reject duplicate keys.
+        let shape: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        if !shape.is_object() || !shape["error"].is_object() {
+            return Err(invalid());
+        }
+        let r: Record = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        if r.attempt_id != hex::encode(id)
+            || r.method != "hegemon_submitAction"
+            || r.error.code != -32602
+            || r.error.message != "unsafe RPC method hegemon_submitAction is disabled; use --rpc-methods=unsafe only on a trusted local control plane"
+            || !r.verified_single_direct_safe_refusal_from_candidate
+            || !r.verified_ordinary_payment
+            || !r.verified_sole_active_wallet_and_no_other_exposure
+        {
+            return Err(invalid());
+        }
+        let mut genesis = [0; 32];
+        hex::decode_to_slice(
+            r.genesis_hash.strip_prefix("0x").unwrap_or(&r.genesis_hash),
+            &mut genesis,
+        )
+        .map_err(|_| invalid())?;
+        Ok(Self {
+            id,
+            genesis,
+            parent_height: r.reference_parent_height,
+        })
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct StoredPrivateTemplate {
     id: [u8; 32],
@@ -46,7 +156,11 @@ pub(crate) struct PrivateReservedInput {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct StoredPrivateAttempt {
-    id: [u8; 32],
+    pub(super) id: [u8; 32],
+    // The positional journal is shared with frozen historical wallets.
+    // Store this field only in the encrypted V22 envelope.
+    #[serde(skip)]
+    pub(super) created_at_ms: Option<u64>,
     chain: [u8; 32],
     genesis: [u8; 32],
     source: Vec<u8>,
@@ -55,7 +169,7 @@ pub(super) struct StoredPrivateAttempt {
     root: Digest,
     inputs: Vec<PrivateReservedInput>,
     public_binding: Vec<u8>,
-    status: PrivateSpendAttemptStatus,
+    status: StoredStatus,
     action: Vec<u8>,
     action_id: Vec<u8>,
     mined_in: Option<(u64, [u8; 32])>,
@@ -65,14 +179,28 @@ impl std::fmt::Debug for StoredPrivateAttempt {
         f.write_str("StoredPrivateAttempt { [REDACTED] }")
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PrivateSpendAttemptView {
+    /// Local reservation identifier. Never send this to an explorer.
     pub id: [u8; 32],
+    /// Local creation time in Unix milliseconds. Older entries have no clock
+    /// reading. This is never used to determine expiry or confirmation.
+    pub created_at_ms: Option<u64>,
+    /// The verified action ID after acknowledgement or canonical inclusion.
+    /// A locally constructed action or an uncertain response alone is private.
+    pub tx_id: Option<[u8; 48]>,
     pub status: PrivateSpendAttemptStatus,
     pub reference_parent_height: u64,
     pub reservation_active: bool,
     pub mined_in: Option<(u64, [u8; 32])>,
     pub inputs_consumed: bool,
+}
+impl std::fmt::Debug for PrivateSpendAttemptView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PrivateSpendAttemptView")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 fn authority(
     context: LaunchWalletContext,
@@ -145,16 +273,30 @@ impl StoredPrivateAttempt {
     }
 
     fn reservation_active(&self, tip: Option<u64>) -> bool {
-        self.status != PrivateSpendAttemptStatus::Abandoned
+        !matches!(
+            self.status,
+            StoredStatus::Abandoned | StoredStatus::RetiredDisabled
+        ) || self.mined_in.is_some()
             || !tip.is_some_and(|height| self.expired_at(height))
     }
 }
 
 impl WalletState {
+    pub(super) fn has_private_spend_provenance(&self) -> bool {
+        self.private_spend_attempts.iter().any(|r| {
+            matches!(
+                r.status,
+                StoredStatus::ExposureRecorded
+                    | StoredStatus::RetiredDisabled
+                    | StoredStatus::RetiredExposed
+            )
+        })
+    }
+
     pub(super) fn has_abandoned_private_spend(&self) -> bool {
         self.private_spend_attempts
             .iter()
-            .any(|r| r.status == PrivateSpendAttemptStatus::Abandoned)
+            .any(|r| r.status == StoredStatus::Abandoned)
     }
 
     pub(super) fn validate_private_spend_source_pin(&self) -> Result<(), WalletError> {
@@ -281,7 +423,7 @@ impl WalletState {
                 // a reorg revives the old hold. Outbound use checks both above.
                 || r.inputs.windows(2).any(|p| p[0].nullifier == p[1].nullifier)
                 || r.inputs.iter().any(|i| {
-                    (r.status != PrivateSpendAttemptStatus::Abandoned
+                    (!r.status.retired()
                         && !nullifiers.insert(i.nullifier))
                         || i.nullifier == [0; 7]
                         || i.position > u32::MAX as u64
@@ -294,12 +436,10 @@ impl WalletState {
                 return Err(err("invalid or overlapping private spend journal"));
             }
             match r.status {
-                PrivateSpendAttemptStatus::Prepared
-                    if !r.action.is_empty() || !r.action_id.is_empty() =>
-                {
+                StoredStatus::Prepared if !r.action.is_empty() || !r.action_id.is_empty() => {
                     return Err(err("prepared private attempt contains exported action"))
                 }
-                PrivateSpendAttemptStatus::Prepared => (),
+                StoredStatus::Prepared => (),
                 _ => {
                     let (id, args) =
                         crate::poseidon2_v8_sync::launch_sync::private_spend_journal_projection(
@@ -316,7 +456,7 @@ impl WalletState {
                     }
                     // Check the actual retained action on the atomic transition
                     // and every reopen. Expiry must never use an unrelated height.
-                    if r.status == PrivateSpendAttemptStatus::Abandoned {
+                    if r.status.retired() {
                         let p = &decoded.public;
                         if p.reference_parent_height != r.parent_height
                             || p.reference_parent_hash != r.parent_hash
@@ -346,9 +486,14 @@ impl WalletState {
             if r.mined_in
                 .is_some_and(|(h, hash)| self.poseidon2_v8.canonical_hash(h) != Some(hash))
             {
-                if r.status == PrivateSpendAttemptStatus::Candidate {
+                if r.status.retired() {
+                    r.status = StoredStatus::RetiredExposed;
+                } else if matches!(
+                    r.status,
+                    StoredStatus::Candidate | StoredStatus::SubmissionUncertain
+                ) {
                     // A detached receipt is evidence the action left this wallet.
-                    r.status = PrivateSpendAttemptStatus::SubmissionUncertain;
+                    r.status = StoredStatus::ExposureRecorded;
                 }
                 r.mined_in = None;
             }
@@ -425,10 +570,7 @@ impl WalletStore {
                 .ok_or(err("lock reservation absent"))?;
             if r.chain != context.chain_id()
                 || r.public_binding != prepared.public_statement().binding_bytes()
-                || !matches!(
-                    r.status,
-                    PrivateSpendAttemptStatus::Prepared | PrivateSpendAttemptStatus::Candidate
-                )
+                || !matches!(r.status, StoredStatus::Prepared | StoredStatus::Candidate)
             {
                 return Err(err(
                     "refund handoff does not match unsubmitted lock reservation",
@@ -732,6 +874,17 @@ impl WalletStore {
         &self,
         f: impl FnOnce(&mut WalletState) -> Result<T, WalletError>,
     ) -> Result<T, WalletError> {
+        self.private_journal_change(true, f)
+    }
+
+    // A preview exercises exactly the same validation as a write, under the
+    // same lock. Restore the journal before releasing the lock in either case
+    // of a preview or a failed transition.
+    fn private_journal_change<T>(
+        &self,
+        persist: bool,
+        f: impl FnOnce(&mut WalletState) -> Result<T, WalletError>,
+    ) -> Result<T, WalletError> {
         self.ensure_writable()?;
         let mut s = self.state.lock().map_err(|_| err("wallet poisoned"))?;
         let previous_pin = s.private_spend_relation_digest.clone();
@@ -740,10 +893,12 @@ impl WalletStore {
         let attempts = s.private_spend_attempts.clone();
         let result = f(&mut s).and_then(|result| {
             s.validate_private_spend_journal()?;
-            self.write_state(&s)?;
+            if persist {
+                self.write_state(&s)?;
+            }
             Ok(result)
         });
-        if result.is_err() {
+        if !persist || result.is_err() {
             s.private_spend_templates = templates;
             s.private_spend_attempts = attempts;
             s.private_spend_relation_digest = previous_pin;
@@ -873,6 +1028,10 @@ impl WalletStore {
             }
             s.private_spend_attempts.push(StoredPrivateAttempt {
                 id,
+                created_at_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| elapsed.as_millis().try_into().ok()),
                 chain: context.chain_id(),
                 genesis: context.genesis_hash(),
                 source: relation::relation_digest().to_vec(),
@@ -881,7 +1040,7 @@ impl WalletStore {
                 root: p.merkle_root,
                 inputs,
                 public_binding: p.binding_bytes(),
-                status: PrivateSpendAttemptStatus::Prepared,
+                status: StoredStatus::Prepared,
                 action: Vec::new(),
                 action_id: Vec::new(),
                 mined_in: None,
@@ -896,7 +1055,7 @@ impl WalletStore {
                 .iter()
                 .position(|r| r.id == id)
                 .ok_or(err("private attempt absent"))?;
-            if s.private_spend_attempts[at].status != PrivateSpendAttemptStatus::Prepared {
+            if s.private_spend_attempts[at].status != StoredStatus::Prepared {
                 return Err(err(
                     "cancel requires Prepared. Check attempts and see abandon-expired --help for expired local candidates",
                 ));
@@ -917,12 +1076,42 @@ impl WalletStore {
         ids: &[[u8; 32]],
         expected_tip: Poseidon2V8CanonicalTip,
     ) -> Result<(), WalletError> {
+        self.retire_expired_private_spends(context, ids, expected_tip, None, true)
+    }
+
+    /// The caller must first complete authenticated sync and verify a connected
+    /// trusted node at this exact tip. Only pre-upgrade uncertainty is eligible.
+    /// Applying retirement never returns action bytes or undoes a disclosure.
+    pub fn recover_disabled_private_spend(
+        &self,
+        context: LaunchWalletContext,
+        evidence: &DisabledSubmitEvidence,
+        expected_tip: Poseidon2V8CanonicalTip,
+        apply: bool,
+    ) -> Result<(), WalletError> {
+        self.retire_expired_private_spends(
+            context,
+            &[evidence.id],
+            expected_tip,
+            Some(evidence),
+            apply,
+        )
+    }
+
+    fn retire_expired_private_spends(
+        &self,
+        context: LaunchWalletContext,
+        ids: &[[u8; 32]],
+        expected_tip: Poseidon2V8CanonicalTip,
+        refusal: Option<&DisabledSubmitEvidence>,
+        persist: bool,
+    ) -> Result<(), WalletError> {
         use synthetic_crypto::private_note_payload::NoteState;
 
         if ids.is_empty() || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
             return Err(err("provide one or more distinct private attempt IDs"));
         }
-        self.with_private_journal_mut(|s| {
+        self.private_journal_change(persist, |s| {
             if s.mode != WalletMode::Full || s.derived.is_none() {
                 return Err(WalletError::WatchOnly);
             }
@@ -964,7 +1153,16 @@ impl WalletStore {
                     .enumerate()
                     .find(|(_, r)| r.id == id)
                     .ok_or(err("private attempt absent"))?;
-                if r.status != PrivateSpendAttemptStatus::Candidate || r.mined_in.is_some() {
+                if let Some(evidence) = refusal {
+                    if r.status != StoredStatus::SubmissionUncertain
+                        || r.mined_in.is_some()
+                        || evidence.genesis != context.genesis_hash()
+                        || evidence.parent_height != r.parent_height
+                        || evidence.id != r.id
+                    {
+                        return Err(err("requires a matching unmined legacy uncertain attempt with no recorded exposure"));
+                    }
+                } else if r.status != StoredStatus::Candidate || r.mined_in.is_some() {
                     return Err(err("only unmined private candidates can be abandoned"));
                 }
                 if !r.expired_at(tip.height) {
@@ -998,7 +1196,11 @@ impl WalletStore {
             }
             // The journal validator rechecks bindings before the atomic write.
             for index in selected {
-                s.private_spend_attempts[index].status = PrivateSpendAttemptStatus::Abandoned;
+                s.private_spend_attempts[index].status = if refusal.is_some() {
+                    StoredStatus::RetiredDisabled
+                } else {
+                    StoredStatus::Abandoned
+                };
             }
             Ok(())
         })
@@ -1055,7 +1257,7 @@ impl WalletStore {
                 .iter()
                 .find(|r| r.id == id)
                 .ok_or(err("private reservation absent"))?;
-            if r.status != PrivateSpendAttemptStatus::Prepared
+            if r.status != StoredStatus::Prepared
                 || r.public_binding != public.binding_bytes()
                 || r.inputs
                     .iter()
@@ -1097,14 +1299,12 @@ impl WalletStore {
                 .iter_mut()
                 .find(|r| r.id == id)
                 .ok_or(err("private reservation absent"))?;
-            if r.status != PrivateSpendAttemptStatus::Prepared
-                || r.public_binding != public.binding_bytes()
-            {
+            if r.status != StoredStatus::Prepared || r.public_binding != public.binding_bytes() {
                 return Err(err("private candidate differs from reserved statement"));
             }
             r.action = action.to_vec();
             r.action_id = action_id.to_vec();
-            r.status = PrivateSpendAttemptStatus::Candidate;
+            r.status = StoredStatus::Candidate;
             Ok(())
         })
     }
@@ -1143,10 +1343,7 @@ impl WalletStore {
                 .ok_or(err("private attempt absent"))?;
             s.require_private_spend_inputs_exclusive(id)?;
             let r = &s.private_spend_attempts[at];
-            if matches!(
-                r.status,
-                PrivateSpendAttemptStatus::Prepared | PrivateSpendAttemptStatus::Abandoned
-            )
+            if !matches!(r.status, StoredStatus::Candidate | StoredStatus::Submitted | StoredStatus::SubmissionUncertain | StoredStatus::ExposureRecorded)
                 || r.mined_in.is_some()
                 || r.inputs
                     .iter()
@@ -1154,7 +1351,7 @@ impl WalletStore {
             {
                 return Err(err("private candidate is not currently submit-ready"));
             }
-            if r.status == PrivateSpendAttemptStatus::Candidate
+            if r.status == StoredStatus::Candidate
                 && r.expired_at(s.poseidon2_v8.tip()?.height)
             {
                 return Err(err(
@@ -1168,7 +1365,7 @@ impl WalletStore {
                 .map_err(|_| err("private retained carrier invalid"))?;
             authorize(context, inclusion, decoded.proof.len())?;
             let r = &mut s.private_spend_attempts[at];
-            r.status = PrivateSpendAttemptStatus::SubmissionUncertain;
+            r.status = StoredStatus::ExposureRecorded;
             Ok(r.action.clone())
         })
     }
@@ -1183,12 +1380,14 @@ impl WalletStore {
                 .iter_mut()
                 .find(|r| r.id == id)
                 .ok_or(err("private attempt absent"))?;
-            if r.status != PrivateSpendAttemptStatus::SubmissionUncertain
-                || r.action_id != action_id
+            if !matches!(
+                r.status,
+                StoredStatus::SubmissionUncertain | StoredStatus::ExposureRecorded
+            ) || r.action_id != action_id
             {
                 return Err(err("private submission acknowledgment differs"));
             }
-            r.status = PrivateSpendAttemptStatus::Submitted;
+            r.status = StoredStatus::Submitted;
             Ok(())
         })
     }
@@ -1197,16 +1396,31 @@ impl WalletStore {
             let tip = s.poseidon2_v8.tip().ok().map(|t| t.height);
             Ok(s.private_spend_attempts
                 .iter()
-                .map(|r| PrivateSpendAttemptView {
-                    id: r.id,
-                    status: r.status,
-                    reference_parent_height: r.parent_height,
-                    reservation_active: r.reservation_active(tip),
-                    mined_in: r.mined_in,
-                    inputs_consumed: r
+                .map(|r| {
+                    let inputs_consumed = r
                         .inputs
                         .iter()
-                        .all(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier)),
+                        .all(|i| s.poseidon2_v8.has_canonical_nullifier(i.nullifier));
+                    // An offline snapshot must not publish a local candidate
+                    // based only on a stale receipt or a different spender.
+                    let included = inputs_consumed
+                        && r.mined_in.is_some_and(|(height, hash)| {
+                            s.poseidon2_v8.canonical_hash(height) == Some(hash)
+                        });
+                    PrivateSpendAttemptView {
+                        id: r.id,
+                        created_at_ms: r.created_at_ms,
+                        tx_id: if r.status == StoredStatus::Submitted || included {
+                            r.action_id.as_slice().try_into().ok()
+                        } else {
+                            None
+                        },
+                        status: r.status.view(),
+                        reference_parent_height: r.parent_height,
+                        reservation_active: r.reservation_active(tip),
+                        mined_in: r.mined_in,
+                        inputs_consumed,
+                    }
                 })
                 .collect())
         })
@@ -1259,6 +1473,7 @@ mod tests {
                 .unwrap();
         StoredPrivateAttempt {
             id: [11; 32],
+            created_at_ms: None,
             chain: context().chain_id(),
             genesis: context().genesis_hash(),
             source: relation::relation_digest().to_vec(),
@@ -1271,7 +1486,7 @@ mod tests {
                 position: 0,
             }],
             public_binding: public_from(&public).binding_bytes(),
-            status: PrivateSpendAttemptStatus::SubmissionUncertain,
+            status: StoredStatus::SubmissionUncertain,
             action,
             action_id: id.to_vec(),
             mined_in: None,
@@ -1503,8 +1718,95 @@ mod tests {
             s.private_spend_attempts().unwrap()[0].status,
             PrivateSpendAttemptStatus::SubmissionUncertain
         );
+        let restored = s.private_spend_attempts().unwrap().remove(0);
+        assert_eq!(restored.created_at_ms, None);
+        assert_eq!(restored.tx_id, None);
+        assert_eq!(s.source_file_version, FILE_VERSION);
         assert!(authority(context(), 101, 4).is_err());
     }
+
+    #[test]
+    fn private_spend_journal_v22_times_survive_ack_and_only_public_ids_are_exposed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wallet");
+        let store = setup(&path);
+        let mut row = attempt();
+        let id = row.id;
+        let tx_id: [u8; 48] = row.action_id.as_slice().try_into().unwrap();
+        let time = 1_797_766_400_123;
+        row.created_at_ms = Some(time);
+        store
+            .with_private_journal_mut(|state| {
+                state.private_spend_attempts.push(row);
+                Ok(())
+            })
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let mut file = deserialize_exact::<WalletFile>(&before).unwrap();
+        assert_eq!(file.version, METADATA_FILE_VERSION);
+        assert!(!before.windows(8).any(|bytes| bytes == time.to_le_bytes()));
+        file.version = FILE_VERSION;
+        let mislabeled = dir.path().join("mislabeled");
+        std::fs::write(&mislabeled, bincode::serialize(&file).unwrap()).unwrap();
+        assert!(WalletStore::open_read_only(&mislabeled, "test").is_err());
+
+        let mut wrong = tx_id;
+        wrong[0] ^= 1;
+        assert!(store.mark_private_spend_submitted(id, wrong).is_err());
+        assert_eq!(store.private_spend_attempts().unwrap()[0].tx_id, None);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        store.mark_private_spend_submitted(id, tx_id).unwrap();
+        drop(store);
+
+        let reopened = WalletStore::open_read_only(&path, "test").unwrap();
+        let view = reopened.private_spend_attempts().unwrap().remove(0);
+        assert_eq!(view.id, id);
+        assert_eq!(view.status, PrivateSpendAttemptStatus::Submitted);
+        assert_eq!(view.tx_id, Some(tx_id));
+        assert_eq!(view.created_at_ms, Some(time));
+        assert_eq!(view.mined_in, None);
+        assert!(view.reservation_active);
+        assert!(!format!("{view:?}").contains(&time.to_string()));
+    }
+
+    #[test]
+    fn private_spend_journal_v22_rejects_mismatched_or_missing_time_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = setup(&dir.path().join("wallet"));
+        let row = attempt();
+        let id = row.id;
+        store
+            .with_private_journal_mut(|state| {
+                state.private_spend_attempts.push(row);
+                Ok(())
+            })
+            .unwrap();
+        let state = store.state.lock().unwrap();
+        let historical = bincode::serialize(&*state).unwrap();
+        assert!(deserialize_wallet_state_v22(&historical).is_err());
+        let mut payload = WalletPayloadV22 {
+            version: METADATA_FILE_VERSION,
+            state: &*state,
+            birth: None,
+            restore_search: None,
+            attempt_times: vec![(id, Some(123))],
+        };
+        let encoded = bincode::serialize(&payload).unwrap();
+        assert!(deserialize_wallet_state(&encoded).is_err());
+        let restored = deserialize_wallet_state_v22(&encoded).unwrap();
+        assert_eq!(restored.private_spend_attempts[0].created_at_ms, Some(123));
+        assert_eq!(bincode::serialize(&restored).unwrap(), historical);
+        for rows in [
+            vec![],
+            vec![([10; 32], Some(123))],
+            vec![(id, Some(123)), (id, Some(456))],
+        ] {
+            payload.attempt_times = rows;
+            let bytes = bincode::serialize(&payload).unwrap();
+            assert!(deserialize_wallet_state_v22(&bytes).is_err());
+        }
+    }
+
     #[test]
     fn private_spend_journal_overlap_rolls_back_and_readonly_cannot_mutate() {
         let dir = tempfile::tempdir().unwrap();
@@ -1617,7 +1919,7 @@ mod tests {
                 assert_eq!(state.private_spend_attempts[0].action, exact);
                 assert_eq!(
                     state.private_spend_attempts[0].status,
-                    PrivateSpendAttemptStatus::SubmissionUncertain
+                    StoredStatus::SubmissionUncertain
                 );
                 assert_eq!(state.poseidon2_v8_reservations.len(), 1);
                 assert!(state.reserved_poseidon2_v8_nullifiers().contains(&[5; 7]));
@@ -1634,7 +1936,7 @@ mod tests {
         store
             .with_private_journal_mut(|state| {
                 let mut row = attempt();
-                row.status = PrivateSpendAttemptStatus::Prepared;
+                row.status = StoredStatus::Prepared;
                 row.action.clear();
                 row.action_id.clear();
                 state.private_spend_attempts.push(row);
@@ -2249,6 +2551,7 @@ mod tests {
             .unwrap();
         assert_eq!(lock_attempt.mined_in, Some((2, lock_block.hash)));
         assert_eq!(lock_attempt.status, PrivateSpendAttemptStatus::Candidate);
+        assert!(lock_attempt.tx_id.is_some());
         assert!(lock_attempt.inputs_consumed);
         let refund_attempt = receiver
             .private_spend_attempts()
@@ -2257,6 +2560,7 @@ mod tests {
             .find(|a| a.id == refund_id)
             .unwrap();
         assert_eq!(refund_attempt.mined_in, Some((16, refund_block.hash)));
+        assert!(refund_attempt.tx_id.is_some());
         assert_eq!(
             refund_attempt.status,
             PrivateSpendAttemptStatus::SubmissionUncertain

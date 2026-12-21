@@ -244,6 +244,19 @@ pub struct Poseidon2V8CanonicalTip {
     pub stablecoin_root: Option<Poseidon2V8Digest>,
 }
 
+/// Local accounting only. Polling history must not build spend paths or
+/// copy authorization material for every note in the wallet.
+pub(crate) struct Poseidon2V8HistoryNote {
+    pub position: u64,
+    pub commitment: Poseidon2V8Digest,
+    pub nullifier: Poseidon2V8Digest,
+    pub value: u64,
+    pub asset_id: u64,
+    pub spent: bool,
+    pub created_height: u64,
+    pub created_block_hash: [u8; 32],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Poseidon2V8OwnedNoteView {
     pub opening: SmallwoodPoseidon2V8NoteOpening,
@@ -809,20 +822,37 @@ impl Poseidon2V8WalletState {
     pub(crate) fn balance_notes(
         &self,
     ) -> Result<Vec<(u64, Poseidon2V8Digest, Poseidon2V8Digest, u64, u64, bool)>, WalletError> {
-        self.owned_notes
-            .iter()
-            .map(|note| {
-                let opening = words_to_opening(note.opening_words)?;
+        self.history_notes()
+            .map(|row| {
+                let note = row?;
                 Ok((
                     note.position,
                     note.commitment,
                     note.nullifier,
-                    opening.value,
-                    opening.asset_id,
-                    note.spent_by.is_some(),
+                    note.value,
+                    note.asset_id,
+                    note.spent,
                 ))
             })
             .collect()
+    }
+
+    pub(crate) fn history_notes(
+        &self,
+    ) -> impl Iterator<Item = Result<Poseidon2V8HistoryNote, WalletError>> + '_ {
+        self.owned_notes.iter().map(|note| {
+            let opening = words_to_opening(note.opening_words)?;
+            Ok(Poseidon2V8HistoryNote {
+                position: note.position,
+                commitment: note.commitment,
+                nullifier: note.nullifier,
+                value: opening.value,
+                asset_id: opening.asset_id,
+                spent: note.spent_by.is_some(),
+                created_height: note.created_height,
+                created_block_hash: note.created_block_hash,
+            })
+        })
     }
 
     /// Owned queued coinbases are not spendable leaves. Maturity is the first
@@ -4409,9 +4439,9 @@ impl Poseidon2V8WalletState {
         hash: [u8; 32],
     ) -> Option<u64> {
         self.blocks
-            .iter()
-            .find(|b| b.height == height && b.block_hash == hash)
-            .and_then(|b| u64::try_from(b.leaf_count_before).ok())
+            .get(usize::try_from(height.checked_sub(1)?).ok()?)
+            .filter(|b| b.height == height && b.block_hash == hash)
+            .map(|b| b.leaf_count_before)
     }
 }
 
@@ -4545,10 +4575,10 @@ impl Poseidon2V8WalletState {
         height: u64,
         hash: [u8; 32],
     ) -> Option<u64> {
-        let index = self
-            .blocks
-            .iter()
-            .position(|b| b.height == height && b.block_hash == hash)?;
+        let index = usize::try_from(height.checked_sub(1)?).ok()?;
+        self.blocks
+            .get(index)
+            .filter(|b| b.height == height && b.block_hash == hash)?;
         if let Some(next) = self.blocks.get(index + 1) {
             Some(next.leaf_count_before)
         } else {

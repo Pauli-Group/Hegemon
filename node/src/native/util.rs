@@ -778,6 +778,7 @@ const NATIVE_REGISTERED_RPC_METHODS: &[&str] = &[
     "block_getCommitmentProof",
     "chain_getBlock",
     "chain_getBlockActionsChunk",
+    "chain_getBlockActionsRange",
     "hegemon_pendingActionChunk",
     "chain_getBlockHash",
     "chain_getHeader",

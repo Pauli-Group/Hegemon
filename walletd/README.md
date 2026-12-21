@@ -1,4 +1,40 @@
-# walletd controlled-asset operator flow
+# walletd
+
+## PrivateSpend status and sync in v0.12.3
+
+The local JSON-lines request `{"id":1,"method":"status.get","params":{}}`
+reads the open encrypted store without contacting a node. The additive
+`result.native` object contains `genesisHash`, `balance`, `notes` and
+`attempts`. The existing top-level `balances`, `notes`, `pending`, `recent`
+and `lastSyncedHeight` still describe the legacy wallet.
+
+Check `native.balance.available` first. Watch-only and uninitialized
+snapshots report `false`, omit amounts and return null histories. For a
+supported full wallet, compare the native genesis and `balance.synced_height`
+and `balance.synced_hash` with the selected node. A matching tip says
+nothing about addresses outside the recovery search. When present,
+`balance.restore_search` gives the inclusive extra address range. Preserve
+the original encrypted store if a wider search is needed.
+
+Use `native.balance.ordinary_available.atoms` for available HGN. Amounts
+are exact decimal strings, with 100,000,000 atoms per HGN. Reserved funds,
+immature rewards, conditional notes and treasury value have separate
+categories. Never sum the history to compute a balance. The daemon and
+`private-spend` use the same native projections. The daemon includes spent
+notes and change in `native.notes`. Each note has a tree position and a
+112-digit hexadecimal commitment in wire order. A local `attempt_id` stays
+private. A public `tx_id` may be unknown, and `mined_in` can change after a
+reorganization. A missing `created_at_ms` value means no local time was
+recorded. Keep status output local and out of logs.
+
+`sync.once` reports changes during that pass under `result.native`, including
+`blocks`, `detachedBlocks`, `commitments`, `ciphertexts`, `recovered` and
+`spent`. An empty pass preserves the stored balance. Follow it with
+`status.get` to refresh the snapshot. The desktop legacy send form spends
+only its legacy inventory. Use the standalone `private-spend` workflow
+for native payments.
+
+## Controlled-asset operator flow
 
 This is the local **Development** recovery profile. It grants no production
 capability. HGN and assets without a genesis recovery opt-in keep their existing

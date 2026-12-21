@@ -12171,6 +12171,104 @@ fn replay_rejects_counterfeit_message_commitment() {
     assert!(err.to_string().contains("message_count_mismatch"));
 }
 
+fn wallet_rpc_config(flags: &[&str]) -> Result<NativeConfig> {
+    let cli = NativeCli::try_parse_from(
+        ["hegemon-node", "--dev", "--tmp"]
+            .into_iter()
+            .chain(flags.iter().copied()),
+    )?;
+    NativeConfig::from_cli(cli)
+}
+
+#[test]
+fn wallet_rpc_is_loopback_public_submit_with_separate_admission_caps() {
+    use public_admission::PublicAdmissionRejection;
+
+    let config = wallet_rpc_config(&["--wallet-rpc", "--rpc-port=19888"]).unwrap();
+    assert!(config.public_rpc_limits.wallet_rpc);
+    assert_eq!(config.rpc_addr, SocketAddr::from(([127, 0, 0, 1], 19888)));
+    assert!(!config.rpc_external && config.rpc_cors.is_none());
+    let policy = rpc_method_policy(&config.rpc_methods, config.rpc_external).unwrap();
+    assert_eq!(policy, RpcMethodPolicy::PublicSubmit);
+    let mut expected = native_rpc_methods(RpcMethodPolicy::Safe);
+    expected.push("hegemon_submitAction");
+    expected.sort_unstable();
+    assert_eq!(native_rpc_methods(policy), expected);
+
+    assert_eq!(config.public_rpc_limits.request_concurrency, 4);
+    let admission = PublicRpcAdmission::new(config.public_rpc_limits).unwrap();
+    let ip = config.rpc_addr.ip();
+    for _ in 0..6000 {
+        admission.charge_request(ip).unwrap();
+    }
+    assert_eq!(
+        admission.charge_request(ip),
+        Err(PublicAdmissionRejection::RequestRate)
+    );
+    for _ in 0..6 {
+        admission.charge_submission(ip).unwrap();
+    }
+    assert_eq!(
+        admission.charge_submission(ip),
+        Err(PublicAdmissionRejection::ClientRate)
+    );
+    let _permit = admission.try_submit().unwrap();
+    assert!(matches!(
+        admission.try_submit(),
+        Err(PublicAdmissionRejection::SubmissionCapacity)
+    ));
+}
+
+#[test]
+fn wallet_rpc_honors_explicit_limits_and_preserves_ordinary_defaults() {
+    let default = wallet_rpc_config(&[]).unwrap();
+    assert!(!default.public_rpc_limits.wallet_rpc);
+    assert_eq!(default.rpc_methods, "safe");
+    assert_eq!(default.public_rpc_limits.requests_per_minute, 60);
+    let public = wallet_rpc_config(&["--rpc-methods=public-submit", "--rpc-external"]).unwrap();
+    assert!(!public.public_rpc_limits.wallet_rpc);
+    assert!(public.rpc_external);
+    assert_eq!(public.public_rpc_limits.requests_per_minute, 60);
+    for limit in [1, 60, 1000] {
+        let config = wallet_rpc_config(&[
+            &format!("--rpc-public-requests-per-minute={limit}"),
+            "--wallet-rpc",
+            "--rpc-public-submissions-per-minute=2",
+        ])
+        .unwrap();
+        assert_eq!(config.public_rpc_limits.requests_per_minute, limit);
+        assert_eq!(config.public_rpc_limits.submissions_per_minute, 2);
+    }
+}
+
+#[test]
+fn wallet_rpc_rejects_conflicting_policy_exposure_and_excess_limits() {
+    for conflict in [
+        "--rpc-methods=auto",
+        "--rpc-methods=safe",
+        "--rpc-methods=pool",
+        "--rpc-methods=unsafe",
+        "--rpc-methods=public-submit",
+        "--rpc-external",
+        "--rpc-cors=https://example.org",
+    ] {
+        let error = NativeCli::try_parse_from(["hegemon-node", "--wallet-rpc", conflict])
+            .expect_err(conflict);
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+    for invalid in [
+        "--rpc-public-requests-per-minute=0",
+        "--rpc-public-requests-per-minute=6001",
+        "--rpc-public-submissions-per-minute=7",
+        "--rpc-public-submission-concurrency=2",
+    ] {
+        wallet_rpc_config(&["--wallet-rpc", invalid]).expect_err(invalid);
+    }
+    let mut direct = NativeCli::try_parse_from(["hegemon-node", "--wallet-rpc"]).unwrap();
+    direct.rpc_external = true;
+    assert!(NativeConfig::from_cli(direct).is_err());
+}
+
 #[test]
 fn rpc_policy_gates_unsafe_methods() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -38370,7 +38468,7 @@ fn mined_empty_child_for_chain(
     )
 }
 
-fn mined_empty_child_for_chain_at(
+pub(super) fn mined_empty_child_for_chain_at(
     chain: &[NativeBlockMeta],
     genesis_pow_bits: u32,
     round: u64,
@@ -38729,7 +38827,7 @@ fn mined_empty_child_with_commitment_mutation(
     })
 }
 
-fn mined_child_with_actions(
+pub(super) fn mined_child_with_actions(
     parent: &NativeBlockMeta,
     height: u64,
     pow_bits: u32,
@@ -41744,4 +41842,36 @@ fn sidecar_observer_rejects_timestamped_wires_and_preserves_canonical_projection
     let mut changed = original;
     changed.fee += 1;
     assert!(validate_pending_action_identity(&changed).is_err());
+}
+
+#[test]
+fn wallet_rpc_mainnet_keeps_the_p2p_listener_separate_from_rpc() {
+    let manifest = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../config/mainnet/0.12/smzl.json"
+    );
+    let cli = NativeCli::try_parse_from([
+        "hegemon-node",
+        "--network",
+        "mainnet",
+        "--network-manifest",
+        manifest,
+        "--tmp",
+        "--listen-addr",
+        "0.0.0.0:30334",
+        "--port",
+        "30334",
+        "--wallet-rpc",
+        "--rpc-port",
+        "9945",
+    ])
+    .unwrap();
+    let config = NativeConfig::from_cli(cli).unwrap();
+    assert_eq!(
+        config.network.chain_id(),
+        consensus_light_client::SMZL_CHAIN_ID
+    );
+    assert_eq!(config.rpc_addr, SocketAddr::from(([127, 0, 0, 1], 9945)));
+    assert_eq!(config.rpc_methods, "public-submit");
+    assert!(!config.rpc_external && config.rpc_cors.is_none());
 }

@@ -22,11 +22,11 @@ INVENTORY = CONFIG + "smzl-build-inputs.sha256"
 PINS = CONFIG + "smzl.pins.json"
 MANIFEST = CONFIG + "smzl.json"
 BUILD_MANIFEST = "target/release/hegemon-release-artifacts.json"
-CONTRACT_SHA256 = "a9ccc3086dcc6843573d455798b18702731a253689146bbf349f253fd7ef517c"
+CONTRACT_SHA256 = "1a11cd7bcc183830fa8c44d83c0179b93fe959d1ea2900fc8c8903358f85c0c6"
 FIXTURE = "release-evidence/v0.12-smzl-8773b738/manifest.json"
 LOCK = "8f4f4dc1ec04de2f32bf3728f037d2f784880a3b43a7a5027d728d0fb64aaf2d"
 RELATION = "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411"
-VERSION = "0.12.2"
+VERSION = "0.12.3"
 # No caller-controlled file or success receipt can supply release authority.
 INDEPENDENT_APPROVAL_SHA256 = None
 
@@ -113,7 +113,7 @@ def verify_backend_fixture(data, pins):
 def source():
     data = contract()
     inputs = (ROOT / INVENTORY).read_text().splitlines()
-    require(len(inputs) == 577, "wrong SMZL source inventory")
+    require(len(inputs) == 587, "wrong SMZL source inventory")
     for line in inputs:
         want, name = line.split("  ", 1)
         require(digest(ROOT / name) == want, "build input mismatch " + name)

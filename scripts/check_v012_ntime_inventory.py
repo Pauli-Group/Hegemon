@@ -13,13 +13,14 @@ import sys
 import types
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = "config/mainnet/0.12/ci-source-v0122.json"
+LOCK = "config/mainnet/0.12/ci-source-v0123.json"
+NATIVE = "config/mainnet/0.12/smzl-build-inputs.sha256"
 CHECKER = "scripts/check_v012_release.py"
 RECORDS = "release-evidence/v0.12-production/"
 INDEX = RECORDS + "review.json"
 EMPTY_SLOT = b"INDEPENDENT_APPROVAL_SHA256 = None"
 SLOT = re.compile(rb'^INDEPENDENT_APPROVAL_SHA256 = (None|"[0-9a-f]{64}")$', re.M)
-PARENT = "fa352159eff9822ae7bb9942c8fc14da84a3fbcd"
+PARENT = "86b7e5e8dd8f126a7d437acbc8e3eb60d92f8f38"
 FROZEN = "311214bae54f7f36323c8fcf62da077e25e4f737"
 BASE = "ad77c8d564944972b6ae5e7cab26fcf500972aff"
 PREVIOUS = {
@@ -156,6 +157,16 @@ def checked_lock(raw, observed):
     require(raw == canonical(observed), "CI inventory differs from measured implementation")
 
 
+def native_inputs(previous, rows):
+    """Keep every v0.12.2 native path and include all node and wallet Rust sources."""
+    names = {line.split("  ", 1)[1] for line in previous.decode().splitlines()}
+    current = {r["path"]: r["sha256"] for r in rows}
+    names.update(name for name in current if name.startswith(("node/", "wallet/", "walletd/"))
+                 and name.endswith(".rs"))
+    require(names <= current.keys(), "a previous native input is missing")
+    return "".join(f"{current[name]}  {name}\n" for name in sorted(names)).encode()
+
+
 def check_slot(original, active, trust):
     require(SLOT.findall(original) == [b"None"] and original.count(EMPTY_SLOT) == 1
             and trust != "0" * 64 and re.fullmatch("[0-9a-f]{64}", trust)
@@ -167,10 +178,12 @@ def implementation_rows(snapshot, first, files, m):
     live = snapshot["source_inventory"]
     original = git("show", first + ":" + CHECKER)
     parent = git("show", PARENT + ":" + CHECKER)
-    # Compare against the published v0.12.1 gate. Only the new label,
-    # two network source files and updated contract digest are expected.
-    parent = parent.replace(b'VERSION = "0.12.1"', b'VERSION = "0.12.2"')
-    parent = parent.replace(b'len(inputs) == 575', b'len(inputs) == 577')
+    native = native_inputs(git("show", PARENT + ":" + NATIVE), live)
+    require(git("show", first + ":" + NATIVE) == native, "native source inventory differs")
+    # Allow only the software label, native input count and contract
+    # digest to change from the published v0.12.2 authorization gate.
+    parent = parent.replace(b'VERSION = "0.12.2"', b'VERSION = "0.12.3"')
+    parent = parent.replace(b'len(inputs) == 577', b'len(inputs) == %d' % len(native.splitlines()))
     expected, count = re.subn(rb'^CONTRACT_SHA256 = "[a-f0-9]{64}"$',
                               b'CONTRACT_SHA256 = "' + snapshot["contract_sha256"].encode() + b'"',
                               parent, flags=re.M)

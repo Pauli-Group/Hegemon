@@ -17,6 +17,27 @@ PINS_SHA = "931f9855e2031d391b2c08c2d27bc6a457f25d348624c5d42a30738cdc5e3667"
 DISPATCH = "scripts/check_private_spend_launch_authorization.py"
 ORIGINAL = "7f5265e5ddc8ec947bbc93df31df276c0fae787bfdcbc7b1e5a2547958ae60ab"
 CURRENT = "8e0fdb5e6701f524f4b0a4499d57af3cb5100343b3b4463d6af5dc7b0c2a091f"
+WORKFLOW = ".github/workflows/release.yml"
+WORKFLOW_CURRENT = "5750ddaeadb9128540f2db51d7876c02095a45491b4deda8d7d3099e7d4f947f"
+PREPARATION = ".github/workflows/prepare-premainnet-release.yml"
+# This generated companion was frozen later, in the v0.11.5 source inventory.
+PREPARATION_ORIGINAL = "db92244a877156ad865023e93d99454e5ca74a925197f20961efa6d9e15cacad"
+PREPARATION_RELEASE_ONLY = "e5199c1e4c7540ca2a0f916729aa240f7a34e754fefc1402c1ab2548ffc3bb32"
+PREPARATION_CURRENT = "67e258c8600b1c050ff1bfd2c90b6111f4fed8b236e8584db07332d95c47d5dd"
+# Frozen v0.11.5 digest and exact URL-only successor for each qualification input.
+QUALIFICATION_FILES = {
+    PREPARATION: (PREPARATION_ORIGINAL, PREPARATION_CURRENT),
+    "scripts/prepare_premainnet_release.py": (
+        "919bbbbd422f87cc22bc53dfd51979744b2a19f84e7840eed29143e8b5c85c2c",
+        "989d8866ffffc168753c41ad7d0ed00360e06665eccb87363288e020d336a4d9",
+    ),
+    ".github/workflows/formal-crypto.yml": (
+        "401e43edf1b597facd6a9362f2c5f042f2f82159143784941659b561e06eba27",
+        "168933a5b074dee9c1527cd688d73c5a665ca56bf256554241e28966f065954d",
+    ),
+}
+ELAN_ORIGINAL = b"https://elan.lean-lang.org/elan-init.sh"
+ELAN_PINNED = b"https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh"
 EVIDENCE = "release-evidence/combined-upgrade-20261108/"
 # Sorted paths in BASE. Each row contains Git mode, path, size and SHA-256.
 EVIDENCE_SHA = "ae8b5af91c66e7a8765590b03125d5bb858ca67de395f1fc6c781857d44f1b88"
@@ -65,10 +86,36 @@ def evidence_paths(root):
                 yield item.relative_to(root).as_posix()
 
 
+def verify_workflow(raw, historical_sha256, *, name=WORKFLOW):
+    # Reconstruct the frozen file byte for byte, including its checksum,
+    # command arguments, permissions and every other job. Never normalize YAML.
+    current = WORKFLOW_CURRENT if name == WORKFLOW else QUALIFICATION_FILES[name][1]
+    count = 4 if name == PREPARATION else 1
+    require(raw.count(ELAN_PINNED) == count and ELAN_ORIGINAL not in raw,
+            "control changed " + name + ": pinned installer count differs")
+    original = raw.replace(ELAN_PINNED, ELAN_ORIGINAL)
+    require(hashlib.sha256(original).hexdigest() == historical_sha256
+            and original.replace(ELAN_ORIGINAL, ELAN_PINNED) == raw,
+            "control changed " + name + ": historical reconstruction differs")
+    if name == PREPARATION:
+        # Recreate the intermediate workflow with only the inherited tag step
+        # updated. The other three calls come from the qualification generator.
+        inherited = original.replace(ELAN_ORIGINAL, ELAN_PINNED, 1)
+        require(hashlib.sha256(inherited).hexdigest() == PREPARATION_RELEASE_ONLY,
+                "control changed " + name + ": inherited installer differs")
+    require(hashlib.sha256(raw).hexdigest() == current,
+            "control changed " + name + ": successor digest differs")
+
+
 def verify_files(root, mod):
     for name, pin in mod.IMMUTABLE.items():
+        if name == WORKFLOW:
+            verify_workflow(mod.safe_file(root, name).read_bytes(), pin)
+            continue
         expected = CURRENT if name == DISPATCH else pin
         require(mod.row(root, name)["sha256"] == expected, "control changed " + name)
+    for name, (pin, _) in QUALIFICATION_FILES.items():
+        verify_workflow(mod.safe_file(root, name).read_bytes(), pin, name=name)
     paths = sorted(evidence_paths(root))
     require(len(paths) == 503, "historical evidence count differs")
     rows = []
@@ -115,8 +162,10 @@ def verify(root=ROOT):
             require(tree[name] == ("100644", oid), "original blob differs " + name)
         history = "base-blobs" if shallow == b"true" else "base-blobs-and-ancestry"
     return {"schema": "hegemon.v012.inherited-files.v1", "base": BASE, "history": history,
-            "historical_controls_sha256": PINS_SHA, "fixed": 18,
+            "historical_controls_sha256": PINS_SHA, "fixed": 17,
             "dispatch_before": ORIGINAL, "dispatch_current": CURRENT,
+            "workflow_before": mod.IMMUTABLE[WORKFLOW], "workflow_current": WORKFLOW_CURRENT,
+            "preparation_before": PREPARATION_ORIGINAL, "preparation_current": PREPARATION_CURRENT,
             "evidence_files": len(paths), "evidence_sha256": EVIDENCE_SHA}
 
 

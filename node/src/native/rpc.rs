@@ -520,30 +520,26 @@ fn dispatch_rpc_request_admitted(
         .cloned()
         .unwrap_or(Value::Array(Vec::new()));
 
+    let action_body_read = matches!(
+        method,
+        "chain_getBlockActionsChunk" | "chain_getBlockActionsRange"
+    );
     match dispatch_rpc_method_admitted(node, method, params, permit) {
         Ok(result) => json!({
             "jsonrpc": "2.0",
             "result": result,
             "id": id,
         }),
-        Err(err)
-            if method == "chain_getBlockActionsChunk"
-                && err.is::<node_impl::NativeChunkPublicationBusy>() =>
-        {
+        Err(err) if action_body_read && err.is::<node_impl::NativeChunkPublicationBusy>() => {
             rpc_error(id, -32058, err.to_string())
         }
         // An evicted historical walk can still need another bounded slice.
         // Match the typed deferral only. Never turn invalid data into a retry.
-        Err(err)
-            if method == "chain_getBlockActionsChunk"
-                && err.is::<NativeAsertResolutionDeferred>() =>
-        {
-            rpc_error(
-                id,
-                -32057,
-                "ASERT ancestry resolution deferred, retry the same chunk",
-            )
-        }
+        Err(err) if action_body_read && err.is::<NativeAsertResolutionDeferred>() => rpc_error(
+            id,
+            -32057,
+            "ASERT ancestry resolution deferred, retry the same chunk",
+        ),
         Err(err) => rpc_error(id, -32602, err.to_string()),
     }
 }
@@ -699,6 +695,7 @@ fn dispatch_rpc_method_admitted(
         "chain_getBlockHash" => chain_get_block_hash(node, params),
         "chain_getBlock" => chain_get_block(node, params),
         "chain_getBlockActionsChunk" => chain_get_block_actions_chunk(node, params),
+        "chain_getBlockActionsRange" => chain_get_block_actions_range(node, params),
         "hegemon_pendingActionChunk" => pending_action_chunk(node, params),
         #[cfg(feature = "development-candidate")]
         "hegemon_developmentPendingActionChunk" => development_pending_action_chunk(node, params),
@@ -1156,7 +1153,22 @@ pub(crate) fn chain_get_block_actions_chunk(node: &NativeNode, params: Value) ->
     let chunk = node
         .canonical_action_body_chunk(block_hash, chunk_index)?
         .ok_or_else(|| anyhow!("unknown native block {}", hex32(&block_hash)))?;
-    Ok(json!({
+    Ok(action_body_chunk_json(chunk))
+}
+
+/// Read an inclusive start and a count. Every returned element has exactly
+/// the same wire representation as a complete chunk-zero response.
+fn chain_get_block_actions_range(node: &NativeNode, params: Value) -> Result<Value> {
+    let (start, count): (u64, u32) = serde_json::from_value(params)
+        .context("chain_getBlockActionsRange expects [start_height, count]")?;
+    let rows = node.canonical_action_body_range(start, count)?;
+    Ok(Value::Array(
+        rows.into_iter().map(action_body_chunk_json).collect(),
+    ))
+}
+
+fn action_body_chunk_json(chunk: NativeActionBodyRpcChunk) -> Value {
+    json!({
         "schema": NATIVE_ACTION_BODY_CHUNK_RPC_SCHEMA,
         "block_hash": hex32(&chunk.block_hash),
         "height": chunk.height,
@@ -1169,7 +1181,7 @@ pub(crate) fn chain_get_block_actions_chunk(node: &NativeNode, params: Value) ->
         "chunk_count": chunk.chunk_count,
         "chunk_len": chunk.bytes.len(),
         "chunk": format!("0x{}", hex::encode(&chunk.bytes)),
-    }))
+    })
 }
 
 /// Local observation of already-public canonical actions grants no proof authority.
@@ -2010,6 +2022,170 @@ pub(crate) fn bridge_checkpoint_output_json(output: &BridgeCheckpointOutputV2) -
         "confirmations_checked": output.confirmations_checked,
         "min_work_checked": format!("0x{}", hex::encode(output.min_work_checked)),
     })
+}
+
+#[cfg(test)]
+mod action_range_tests {
+    use super::*;
+    use crate::native::tests::{
+        mine_ordered_empty_native_fork, mined_child_with_actions, test_config,
+        test_outbound_bridge_action,
+    };
+
+    const METHOD: &str = "chain_getBlockActionsRange";
+    const BITS: u32 = 0x207f_ffff;
+
+    fn request(params: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": 1, "method": METHOD, "params": params})
+    }
+
+    #[test]
+    fn range_requires_exact_bounded_parameters_before_loading_bodies() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = NativeNode::open(test_config(dir.path(), BITS, "safe", false)).unwrap();
+        mine_ordered_empty_native_fork(&node, BITS, 1);
+        node.reset_block_meta_load_counters();
+        for params in [
+            Value::Null,
+            json!({"start": 1, "count": 1}),
+            json!([]),
+            json!([1]),
+            json!([1, 1, 1]),
+            json!(["1", 1]),
+            json!([1, -1]),
+            json!([1, 1.5]),
+            json!([0, 1]),
+            json!([1, 0]),
+            json!([1, 33]),
+            json!([1, u64::MAX]),
+            json!([u64::MAX, 2]),
+            json!([1, 2]), // above tip
+        ] {
+            let reply = dispatch_rpc_request(&node, request(params));
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+            assert!(reply.get("result").is_none());
+        }
+        assert_eq!(node.block_meta_decode_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn range_is_safe_but_charged_once_per_public_page() {
+        assert!(!native_rpc_methods(RpcMethodPolicy::Pool).contains(&METHOD));
+        assert!(native_rpc_methods(RpcMethodPolicy::Safe).contains(&METHOD));
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = test_config(dir.path(), BITS, "public-submit", false);
+        config.public_rpc_limits.requests_per_minute = 1;
+        let node = NativeNode::open(config).unwrap();
+        let (chain, _) = mine_ordered_empty_native_fork(&node, BITS, 32);
+        assert!(available_rpc_methods(&node).unwrap().contains(&METHOD));
+        let page = || {
+            let body = serde_json::to_vec(&request(json!([1, 32]))).unwrap();
+            let request = axum::http::Request::builder()
+                .method(axum::http::Method::POST)
+                .uri("/")
+                .extension(axum::extract::ConnectInfo(
+                    "127.0.0.1:1234".parse::<SocketAddr>().unwrap(),
+                ))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, body.len())
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            rpc_handler(State(Arc::clone(&node)), request)
+        };
+        let reply = page().await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(reply.into_body(), MAX_NATIVE_RPC_BODY_BYTES)
+            .await
+            .unwrap();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        let rows = parsed["result"].as_array().unwrap();
+        assert_eq!(rows.len(), 32);
+        for (row, block) in rows.iter().zip(&chain[1..]) {
+            let exact =
+                chain_get_block_actions_chunk(&node, json!([hex32(&block.hash), 0])).unwrap();
+            assert_eq!(row, &exact);
+        }
+        assert_eq!(page().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn range_stops_before_budget_or_multi_chunk_and_rejects_corrupt_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = NativeNode::open(test_config(dir.path(), BITS, "safe", false)).unwrap();
+        let publish = |height: u64, action_count: u8| {
+            let actions = (0..action_count)
+                .map(|i| {
+                    test_outbound_bridge_action(&vec![i; MAX_NATIVE_BRIDGE_MESSAGE_PAYLOAD_BYTES])
+                })
+                .collect();
+            let parent = node
+                .load_canonical_block_at_height_unverified(height - 1)
+                .unwrap();
+            let block = mined_child_with_actions(&parent, height, BITS, 0, actions);
+            persist_block(&node.meta_tree, &node.height_tree, &node.block_tree, &block).unwrap();
+            node.state.write().best = block.clone();
+            block
+        };
+        let first = publish(1, 9);
+        let second = publish(2, 9);
+        let read =
+            |start, count| dispatch_rpc_method(&node, METHOD, json!([start, count])).unwrap();
+        for block in [&first, &second] {
+            let rows = read(block.height, 3 - block.height);
+            let exact =
+                chain_get_block_actions_chunk(&node, json!([hex32(&block.hash), 0])).unwrap();
+            assert_eq!(rows, json!([exact]));
+        }
+        // Invalid data at the next row is not an acceptable partial page.
+        let mut corrupt = second;
+        corrupt.action_bytes[0][0] ^= 1;
+        persist_block_record(&node.block_tree, &corrupt).unwrap();
+        let reply = dispatch_rpc_request(&node, request(json!([1, 2])));
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        assert!(reply.get("result").is_none());
+
+        // Replace the corrupted tip with a valid, larger sibling.
+        let large = publish(2, 17);
+        assert_eq!(read(2, 1), json!([]));
+        assert!(
+            node.canonical_action_body_chunk(large.hash, 0)
+                .unwrap()
+                .unwrap()
+                .chunk_count
+                > 1
+        );
+    }
+
+    #[test]
+    fn range_rechecks_all_hashes_and_fails_closed_during_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = NativeNode::open(test_config(dir.path(), BITS, "safe", false)).unwrap();
+        let (chain, side) = mine_ordered_empty_native_fork(&node, BITS, 2);
+        let publication = node.block_publication.write();
+        let busy = dispatch_rpc_request(&node, request(json!([1, 2])));
+        drop(publication);
+        assert_eq!(busy["error"]["code"], -32058, "{busy}");
+        assert!(busy.get("result").is_none());
+
+        // Change an interior index only. Checking just the last hash would miss it.
+        let err = node
+            .canonical_action_body_range_with_recheck(1, 2, || {
+                node.height_tree
+                    .insert(height_key(1), side[1].hash.as_slice())
+                    .unwrap();
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("changed canonicality"), "{err}");
+        node.height_tree
+            .insert(height_key(1), chain[1].hash.as_slice())
+            .unwrap();
+        let err = node
+            .canonical_action_body_range_with_recheck(1, 2, || {
+                node.native_storage_poisoned.store(true, Ordering::Release);
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("fail-stop poisoned"), "{err}");
+    }
 }
 
 #[cfg(test)]

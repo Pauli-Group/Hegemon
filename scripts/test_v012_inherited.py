@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise retained-file rejection against disposable copies of public files."""
 from pathlib import Path
+import hashlib
 import os
 import runpy
 import shutil
@@ -19,7 +20,7 @@ class RetainedFiles(unittest.TestCase):
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.root = Path(cls.tmp.name)
         cls.mod = gate.historical(ROOT)
-        for name in [gate.HELPER, *cls.mod.IMMUTABLE]:
+        for name in [gate.HELPER, *gate.QUALIFICATION_FILES, *cls.mod.IMMUTABLE]:
             (cls.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(cls.mod.safe_file(ROOT, name), cls.root / name)
         cls.paths = sorted(gate.evidence_paths(ROOT))
@@ -30,6 +31,51 @@ class RetainedFiles(unittest.TestCase):
     def test_current_source(self):
         self.assertEqual(gate.verify(ROOT)["evidence_files"], 503)
         self.assertEqual(gate.verify_files(self.root, self.mod), self.paths)
+
+    def test_installer_is_the_only_change_to_the_frozen_workflow(self):
+        current = (self.root / gate.WORKFLOW).read_bytes()
+        previous = current.replace(gate.ELAN_PINNED, gate.ELAN_ORIGINAL)
+        pin = self.mod.IMMUTABLE[gate.WORKFLOW]
+        checksum = b"a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53"
+        self.assertEqual(current.count(checksum), 1)
+        self.assertIn(gate.ELAN_PINNED, (ROOT / ".github/workflows/ci.yml").read_bytes())
+        self.assertEqual(previous.count(gate.ELAN_ORIGINAL), 1)
+        self.assertEqual(hashlib.sha256(previous).hexdigest(), pin)
+        gate.verify_workflow(current, pin)
+        for changed in (previous, current + gate.ELAN_PINNED, current + gate.ELAN_ORIGINAL,
+                        current.replace(gate.ELAN_PINNED, b"https://example.invalid/elan-init.sh")):
+            with self.assertRaisesRegex(ValueError, "pinned installer count"):
+                gate.verify_workflow(changed, pin)
+        for changed in (current.replace(checksum, b"0" * 64),
+                        current.replace(b"sha256sum -c -", b"true"),
+                        current.replace(b"persist-credentials: false", b"persist-credentials: true", 1),
+                        current.replace(b"\n", b"\r\n")):
+            with self.assertRaisesRegex(ValueError, "historical reconstruction"):
+                gate.verify_workflow(changed, pin)
+        # Even a matching pair of modified inputs must fail the independent current pin.
+        with self.assertRaisesRegex(ValueError, "successor digest"):
+            gate.verify_workflow(current + b" ", hashlib.sha256(previous + b" ").hexdigest())
+
+    def test_qualification_inputs_reverse_to_frozen_bytes_and_reject_partial_pins(self):
+        frozen = {r["path"]: r["sha256"] for r in self.mod.load_config(ROOT)["source_inventory"]}
+        for name, (before, after) in gate.QUALIFICATION_FILES.items():
+            path = self.root / name
+            current = path.read_bytes()
+            original = current.replace(gate.ELAN_PINNED, gate.ELAN_ORIGINAL)
+            count = 4 if name == gate.PREPARATION else 1
+            self.assertEqual(before, frozen[name])
+            self.assertEqual(hashlib.sha256(original).hexdigest(), before)
+            self.assertEqual(hashlib.sha256(current).hexdigest(), after)
+            self.assertEqual(original.count(gate.ELAN_ORIGINAL), count)
+            self.assertEqual(original.replace(gate.ELAN_ORIGINAL, gate.ELAN_PINNED), current)
+            partial = [original.replace(gate.ELAN_ORIGINAL, gate.ELAN_PINNED, n) for n in range(count)]
+            try:
+                for changed in [*partial, current + b" ", current + gate.ELAN_PINNED]:
+                    path.write_bytes(changed)
+                    with self.subTest(path=name), self.assertRaisesRegex(ValueError, "control changed"):
+                        gate.verify_files(self.root, self.mod)
+            finally:
+                path.write_bytes(current)
 
     def test_helper_before_execution(self):
         path = self.root / gate.HELPER

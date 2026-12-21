@@ -34,6 +34,28 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('create-release:', self.workflow)
         self.assertEqual((ROOT / '.github/workflows/release.yml').read_text(), self.release)
 
+    def test_every_unix_installer_is_revision_pinned_and_checked_before_execution(self):
+        pinned = 'https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh'
+        moving = 'https://elan.lean-lang.org/elan-init.sh'
+        digest = 'a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53'
+        self.assertNotIn(moving, self.workflow)
+        self.assertEqual(self.workflow.count(pinned), 4)
+        for job in ('security-gates', 'build-linux', 'build-macos-intel', 'build-macos-arm'):
+            body = re.split(r'\n(?=  [a-z0-9-]+:\n)', self.workflow.split(f'  {job}:\n', 1)[1], maxsplit=1)[0]
+            with self.subTest(job=job):
+                download = f'curl --proto \'=https\' --tlsv1.2 --fail --location --show-error {pinned} -o "$ELAN_INIT"'
+                check = ('sha256sum -c -' if job == 'security-gates' else
+                         'assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2]')
+                install = 'sh "$ELAN_INIT" -y --default-toolchain none'
+                for command in ('ELAN_INIT_SHA256: ' + digest, download, check, install):
+                    self.assertEqual(body.count(command), 1)
+                self.assertLess(body.index(download), body.index(check))
+                self.assertLess(body.index(check), body.index(install))
+                for before, after in ((pinned, moving), (digest, '0' * 64), (check, 'true')):
+                    changed = self.workflow.replace(body, body.replace(before, after, 1), 1)
+                    with self.assertRaises(ValueError):
+                        preparation.verify_preparation(self.release, changed)
+
     def test_non_pr_push_is_exact_candidate_branch_and_manual_dispatch_remains(self):
         self.assertIn('  workflow_dispatch:\n  push:\n    branches: [ codex/v0.11.5-ntime-rolling ]\n', self.workflow)
         for branch in ('main', 'codex/**', '*'):

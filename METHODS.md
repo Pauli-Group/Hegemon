@@ -548,7 +548,7 @@ and the [v0.11.3 release checklist](docs/releases/v0.11.3.md).
 
 ### Independent transaction proofs and proof sidecars (product block path)
 
-For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.1 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
+For [v0.12 SMZL](docs/releases/V0.12.md), run make v012-candidate with installed dependencies. Check the 0.12.3 label, Legacy isolation, the release-mode pins and the [mainnet manifest](config/mainnet/0.12/smzl.json). The historical CPU fixtures cannot qualify the new genesis.
 The experimental dependency build uses release-evidence/v0.12-smzl-8773b738.
 The generation receipt names the parent that ran the five disposable proof
 cases. Check the 41 source hashes and the locked relation again at the
@@ -651,6 +651,52 @@ The combined v0.12.1 node and wallet release stays on the full release workflow.
 
 In the controller run `python3 -I -B scripts/check_wallet_maintenance.py source --source ../candidate --source-sha FULL_SHA --version 0.12.2` with a clean full checkout. Use the same source_sha and version for workflow dispatch on the reviewed controller branch. Each host tests and packages wallet, private-spend and walletd. Verify each downloaded archive with the same controller and the digest reported by the job. For example, run `python3 -I -B scripts/check_wallet_maintenance.py verify --source ../candidate --source-sha FULL_SHA --version 0.12.2 --platform linux-x86_64 --archive PATH --sha256 DIGEST_FROM_RUN_SUMMARY --extract NEW_DIRECTORY`. Repeat with windows-x86_64, macos-arm64 and macos-x86_64. The workflow has no write or publication permission. It cannot qualify a node, new dependency set, proof change or network edit.
 
+#### Wallet and fork synchronization in v0.12.3
+
+The combined node and wallet change uses the full v0.12 release controls.
+The [wallet guide](wallet/README.md#restoring-private-change-in-v0123)
+covers fresh restore destinations, bounded search, app pipe framing,
+availability and exact atoms. The wallet records local search bounds,
+never sends wallet-derived indices to a node, and replays the complete
+chain for recovery. A backup made during a restore retains the previous
+search interval even when a later discovery has moved the cursor. A
+connected new wallet stages its pre-creation scan in memory. Until the
+observed block hash is reached, the last saved native tip is genesis.
+After interruption, reopen with the usual status command for a full scan.
+No gateway or external RPC binding has been added.
+
+A wallet requests `chain_getBlockActionsRange` with a positive start and
+a count from 1 through 32. A page holds at most 1 MiB of raw canonical
+action bodies. The node checks the parent and height index before and
+after building the page. The wallet anchors the first hash, checks the
+linkage and complete action bytes of each row, rechecks the last hash,
+then applies blocks individually and verifies the final tip. Empty pages
+signal a large first body. Those and single-height requests use the chunk
+path. An explicit unknown method selects the old protocol for this client.
+Invalid data and changed canonical hashes fail the scan.
+
+For publication busy (-32058) and deferred ancestry (-32057) retry the
+same read up to eight times with randomized backoff. HTTP 429 and -32075
+allow one separate minute-long wait per read. Submission never uses this
+retry loop. A heavily rate-limited older node may require multiple sync
+passes. Use the last verified saved block to resume.
+
+From the repository root, run focused tests with the pinned Rust toolchain.
+The block_sync tests bind an ephemeral loopback port. The last test builds
+a synthetic history and checks that replacing the tip uses one replay.
+The fixture matches two encoded response pages to their requests and
+runs the real queue, worker and completion handler without live sockets.
+The timer covers the final page through completion. The replay counter
+covers both pages. Fixture generation is excluded.
+
+    cargo test --locked -p wallet --lib private_spend_recovery
+    cargo test --locked -p wallet --lib birthday
+    cargo test --locked -p wallet --lib node_rpc::block_sync
+    cargo test --locked -p wallet --test private_spend_app
+    cargo test --locked -p hegemon-node --lib action_range_tests
+    cargo test --locked -p hegemon-node --lib shallow_sync_
+    cargo test --locked -p hegemon-node --lib native::service::shallow_sync_tests::shallow_sync_h2691_single_replacement -- --exact --ignored --nocapture
+
 #### Wallet status and sync in v0.12.1
 
 `wallet status` uses `WalletStore::private_spend_balance` for the pinned
@@ -684,6 +730,57 @@ and `cargo test --locked -p wallet --bin private-spend` to exercise expiry,
 reopening, replacement, rollback, rejected batches and CLI preconditions.
 The synthetic retained actions test framing and accounting. No proof is
 generated or broadcast in the expiry tests.
+
+#### Local wallet payment sessions
+
+The native `--wallet-rpc` option selects loopback public-submit. Test
+ordinary mainnet startup parsing without running a node, default Safe
+behavior, mutually exclusive options, and bounded admission with
+`cargo test --locked -p hegemon-node --lib wallet_rpc`. The local profile
+defaults to 6,000 total requests per minute, at most six submissions per
+minute and one submission worker.
+
+Run `cargo test --locked -p wallet --bin private-spend --test private_spend_app --test node_rpc`
+and `cargo test --locked -p wallet --lib -- private_spend payment_inputs`.
+For an isolated payment exercise use a disposable full wallet with mature
+test notes and a local test RPC. Verify that disabled submission stops
+before credential input. Check a single exact fee, one proof and one
+handoff. Verify a matching transaction ID after reopen. Inject a mismatched
+acknowledgement and check that the attempt remains uncertain and a repeated
+send is blocked. Verify that a missing inclusion by the wait deadline
+preserves the acknowledgement. See the [operator procedure](wallet/README.md#send-hgn-with-one-unlock).
+
+The send path prefers one sufficient unreserved HGN note. Otherwise it
+sorts eligible occurrences by value and position and searches with two
+indices for the smallest sufficient representable sum. Explicit positions
+are checked against the same inventory. After proof creation the wallet
+synchronizes again before the journal verifies the original reference and
+retains the action. A changed tip can still race a network request. Any
+post-handoff ambiguity keeps the reservation. The optional wait observes
+the same journal and verifies the receipt against the canonical block hash.
+
+#### PrivateSpend Safe refusal and legacy recovery
+
+Before obtaining bytes for `submit`, check that `rpc_methods` lists
+`hegemon_submitAction` and the observed height and hash match the
+synced wallet. Recheck launch authority. Discovery cannot classify an
+earlier request. Any post-handoff failure retains the hold.
+
+The single-ID `recover-disabled-submit` procedure in `wallet/README.md`
+requires independent owner verification of an ordinary payment, one
+direct Safe refusal from Candidate, exclusive control and no other
+disclosure. Match the exact native pre-dispatch error and attempt,
+genesis and reference height. The historical journal cannot prove
+these external facts. Never derive the record automatically from an
+RPC error. Check and apply share the candidate expiry, tip, reference,
+ownership, conflict, secret-release and handoff checks. Both sync first.
+Only `--apply` persists retirement. No replacement is created.
+
+Use the offline tests above with synthetic framing, plus
+`cargo test --locked --offline -p wallet --lib store::private_spend_journal::tests::private_spend_journal_`.
+Check refusal of ambiguous records, R+12 versus R+13, partial spends,
+restart, a failed write, reactivated reservations and a later detached
+receipt. The fixtures do not test node provenance or actual payment.
 
 #### Ongoing native HGN correction (October22,2026)
 
@@ -856,6 +953,23 @@ maturity boundaries, then prove one ordinary spend with the two recovered keys.
 Compare its nullifiers with the restored mirror and verify that the native node
 includes the spend and that the wallet recognizes the outputs. The independent
 key-derivation vectors fix the scheme for future wallet restores.
+
+For ordinary transfers sent to a scheduled address, work on a closed,
+synchronized copy. Follow [the local procedure](wallet/README.md#ordinary-transfers-to-a-solo-payout-schedule).
+The command compares the entire scheduled destination locally, scans both
+output slots from the chosen block through the saved tip, rechecks that tip
+and preserves reservations. These checks still rely on a trusted node.
+Run the following synthetic tests from the repository root.
+
+    cargo test --locked -p wallet --lib --bin private-spend --test private_spend_app solo
+    cargo test --locked -p wallet --lib async_sync::tests::solo_recovery_source_proof_spends_child -- --ignored --exact --test-threads=1
+
+The short tests use fabricated blocks and a test-only projection to check
+disjoint payments, birthday, root balance, rollback and idempotence. The
+explicit long test uses the normal proof verifier on synthetic history. It
+spends the note recovered at block 676 with the child for schedule height
+4096 and reopens the wallet to check the spent input and primary balance.
+Neither test submits transactions.
 
 #### Compression feed-forward migration
 

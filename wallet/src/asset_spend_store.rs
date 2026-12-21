@@ -649,12 +649,13 @@ impl WalletStore {
                     rho: p.note.rho,
                     randomness: p.note.randomness,
                 };
+                let owner = n.spending_keys(keys)?;
                 native.push((
                     note.value,
                     n.position,
                     selected_input(
                         s,
-                        keys,
+                        &owner,
                         n.commitment,
                         n.nullifier,
                         n.position,

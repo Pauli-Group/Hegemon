@@ -474,7 +474,7 @@ def combined_lean_setup(*, windows: bool = False) -> str:
         run: |
           set -euo pipefail
           ELAN_INIT="$RUNNER_TEMP/combined-elan-init.sh"
-          curl --proto '=https' --tlsv1.2 --fail --location --show-error https://elan.lean-lang.org/elan-init.sh -o "$ELAN_INIT"
+          curl --proto '=https' --tlsv1.2 --fail --location --show-error https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$ELAN_INIT"
           python3 -I -B -c 'import hashlib,pathlib,sys; assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2]' "$ELAN_INIT" "$ELAN_INIT_SHA256"
           sh "$ELAN_INIT" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"

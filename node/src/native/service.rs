@@ -1,7 +1,13 @@
 //! Native service entry point, P2P startup, and sync loop.
 
 use super::*;
+#[cfg(test)]
+mod shallow_sync_tests;
 mod sync_body_backpressure;
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static SYNC_REPLAY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 #[cfg(test)]
 mod sync_queue_qualification_tests {
     include!("sync_queue_qualification_tests.rs");
@@ -3848,10 +3854,18 @@ impl NativeSyncImportWork {
     }
 }
 
+// Bind the complete encoded body, not just the header hash claimed by a
+// peer. Never let an unverified locator stand in for an actual body.
+#[derive(PartialEq, Eq)]
+enum QueuedNativeAnnouncement {
+    Inline(NativeBlockBodyLocator),
+    KnownLocator(NativeBlockBodyLocator),
+}
+
 #[derive(Default)]
 pub(crate) struct NativeSyncImportQueue {
     waiting: VecDeque<(usize, NativeSyncImportWork)>,
-    peers: BTreeSet<PeerId>,
+    peers: BTreeMap<PeerId, Option<QueuedNativeAnnouncement>>,
     active: Option<(PeerId, usize, Option<NativeSyncImportRetryIdentity>)>,
     reserved_bytes: usize,
 }
@@ -3859,10 +3873,28 @@ pub(crate) struct NativeSyncImportQueue {
 impl NativeSyncImportQueue {
     pub(crate) fn enqueue(&mut self, work: NativeSyncImportWork) -> Result<()> {
         let peer_id = work.peer_id();
-        if self.peers.contains(&peer_id) {
+        if self.peers.contains_key(&peer_id) {
             return Err(anyhow!(
                 "native peer already has an import queued or active"
             ));
+        }
+        let announcement = match &work {
+            NativeSyncImportWork::Announce { meta, .. } => Some(QueuedNativeAnnouncement::Inline(
+                native_block_body_bytes_and_locator(meta)?.1,
+            )),
+            NativeSyncImportWork::KnownLocator { locator, .. } => {
+                Some(QueuedNativeAnnouncement::KnownLocator(locator.clone()))
+            }
+            // Requested responses each own a request token. A reassembled
+            // body's locator is still untrusted until the blocking decoder
+            // has checked its chunks. Neither can be coalesced by locator.
+            NativeSyncImportWork::Response { .. }
+            | NativeSyncImportWork::ChunkRange { .. }
+            | NativeSyncImportWork::CompletedAnnounce { .. } => None,
+        };
+        if announcement.is_some() && self.peers.values().any(|key| key == &announcement) {
+            debug!(peer = %hex32(&peer_id), "coalesced redundant native block announcement");
+            return Ok(());
         }
         if self.waiting.len() + usize::from(self.active.is_some())
             >= MAX_NATIVE_SYNC_IMPORT_QUEUE_ITEMS
@@ -3878,13 +3910,13 @@ impl NativeSyncImportQueue {
             return Err(anyhow!("native sync import queue byte limit reached"));
         }
         self.waiting.push_back((bytes, work));
-        self.peers.insert(peer_id);
+        self.peers.insert(peer_id, announcement);
         self.reserved_bytes = next_reserved;
         Ok(())
     }
 
     fn has_peer_work(&self, peer_id: PeerId) -> bool {
-        self.peers.contains(&peer_id)
+        self.peers.contains_key(&peer_id)
     }
 
     fn requeue_deferred(&mut self, work: NativeSyncImportWork) -> Result<()> {
@@ -5027,8 +5059,8 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
         match sync_msg {
             NativeSyncMessage::Announce(meta) => {
                 let meta = *meta;
-                let inline_len = match bincode::serialize(&meta) {
-                    Ok(bytes) => bytes.len(),
+                let inline_len = match bincode::serialized_size(&meta) {
+                    Ok(len) => len,
                     Err(err) => {
                         warn!(
                             peer = %hex32(&peer_id),
@@ -5038,7 +5070,7 @@ pub(crate) async fn native_sync_loop(node: Arc<NativeNode>, mut handle: Protocol
                         continue;
                     }
                 };
-                if inline_len > MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES {
+                if inline_len > MAX_NATIVE_INLINE_BLOCK_ANNOUNCE_BYTES as u64 {
                     warn!(
                         peer = %hex32(&peer_id),
                         inline_len,
@@ -6170,31 +6202,65 @@ pub(crate) fn import_native_sync_response_blocks(
         }
         let height = meta.height;
         let hash = meta.hash;
-        match node.import_announced_block_with_outcome(meta) {
-            Ok(NativeAnnouncedBlockImportOutcome::CanonicalAdvanced) => {
-                progress.record(NativeSyncResponseImportOutcome::Imported);
-                if progress.imported_blocks == 1 {
-                    node.observe_verified_sync_peer_height(height);
-                }
-            }
-            Ok(NativeAnnouncedBlockImportOutcome::StoredNoncanonical) => {
-                progress.record(NativeSyncResponseImportOutcome::StoredNoncanonical);
-            }
-            Ok(NativeAnnouncedBlockImportOutcome::AlreadyKnown) => {
-                progress.record(NativeSyncResponseImportOutcome::AlreadyKnown);
-            }
-            Ok(NativeAnnouncedBlockImportOutcome::MissingParent) => {
-                progress.record(NativeSyncResponseImportOutcome::MissingParent);
-                break;
-            }
-            Err(err) => {
-                progress.record_terminal_error();
-                failure = Some(NativeSyncImportFailure::new(height, hash, err));
-                break;
-            }
+        let result = node.import_announced_block_with_outcome(meta);
+        let previous_imported = progress.imported_blocks;
+        failure = record_sync_row_result(&mut progress, height, hash, result);
+        if previous_imported == 0 && progress.imported_blocks == 1 {
+            node.observe_verified_sync_peer_height(height);
+        }
+        if failure.is_some() || progress.stopped_on_missing_parent {
+            break;
         }
     }
     NativeSyncImportReport { progress, failure }
+}
+
+fn record_sync_row_result(
+    progress: &mut NativeSyncResponseImportProgress,
+    height: u64,
+    hash: [u8; 32],
+    result: Result<NativeAnnouncedBlockImportOutcome>,
+) -> Option<NativeSyncImportFailure> {
+    match result {
+        Ok(NativeAnnouncedBlockImportOutcome::CanonicalAdvanced) => {
+            progress.record(NativeSyncResponseImportOutcome::Imported);
+        }
+        Ok(NativeAnnouncedBlockImportOutcome::StoredNoncanonical) => {
+            progress.record(NativeSyncResponseImportOutcome::StoredNoncanonical);
+        }
+        Ok(NativeAnnouncedBlockImportOutcome::AlreadyKnown) => {
+            progress.record(NativeSyncResponseImportOutcome::AlreadyKnown);
+        }
+        Ok(NativeAnnouncedBlockImportOutcome::MissingParent) => {
+            progress.record(NativeSyncResponseImportOutcome::MissingParent);
+        }
+        Err(err) => {
+            progress.record_terminal_error();
+            return Some(NativeSyncImportFailure::new(height, hash, err));
+        }
+    }
+    None
+}
+
+/// This is only a dispatch hint. The announcement importer takes its own
+/// canonical snapshot, validates the exact parent checkpoint and child, and
+/// rechecks the snapshot generation at publication. Never retry a failed
+/// validation through a different importer.
+fn has_verified_sync_sibling_parent(node: &NativeNode, candidate: &NativeBlockMeta) -> bool {
+    let sibling = {
+        let state = node.state.read();
+        candidate.height > 0
+            && candidate.height == state.best.height
+            && candidate.parent_hash == state.best.parent_hash
+            && native_meta_better_than(candidate, &state.best)
+    };
+    sibling
+        && (candidate.height == 1
+            || node
+                .in_process_canonical_checkpoints
+                .lock()
+                .entries
+                .contains_key(&candidate.parent_hash))
 }
 
 pub(crate) fn import_native_sync_response_winning_branch(
@@ -6264,6 +6330,42 @@ pub(crate) fn import_native_sync_response_winning_branch(
         .unwrap_or(blocks.len());
     let known_after_first_unknown =
         record_statuses[first_unknown..].contains(&NativeSuppliedBlockRecordStatus::KnownExact);
+
+    // The entire admitted response is a single missing sibling. Preserve
+    // classification, request binding and fork choice, but avoid reconstructing
+    // the common prefix twice. Known rows, multi-row responses, deeper forks
+    // and missing in-process checkpoints use the normal branch paths below.
+    if blocks.len() == 1
+        && first_unknown == 0
+        && has_verified_sync_sibling_parent(node, response_tip)
+    {
+        let started = Instant::now();
+        let result = node.import_announced_block_with_outcome_ref(response_tip);
+        // A concurrent replay can evict the checkpoint between the hint and
+        // the first lookup. Only that absence may fall through to full replay.
+        let cache_miss = result.as_ref().is_err_and(|error| {
+            error.is::<node_impl::NativeCanonicalCheckpointMissing>()
+                && node.ensure_native_storage_healthy().is_ok()
+        });
+        if !cache_miss {
+            // Winning branches leave peer evidence to response completion,
+            // which checks the hash before resolving an anchored target.
+            let failure =
+                record_sync_row_result(progress, response_tip.height, response_tip.hash, result);
+            info!(
+                height = response_tip.height,
+                hash = %hex32(&response_tip.hash),
+                import_elapsed_ms = started.elapsed().as_millis(),
+                imported = progress.imported_blocks,
+                failed = failure.is_some(),
+                "processed single native sync sibling through announcement importer"
+            );
+            return Some(NativeSyncImportReport {
+                progress: *progress,
+                failure,
+            });
+        }
+    }
 
     // The fast tip-extension path is safe only for a known prefix followed by
     // a wholly missing suffix. A known row after a missing connector requires

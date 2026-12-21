@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HashRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type {
   Contact,
@@ -7,13 +7,17 @@ import type {
   NodeConnectionMode,
   NodeManagedStatus,
   NodeParticipationRole,
-  NodeSummary,
   WalletDisclosureCreateResult,
   WalletDisclosureRecord,
   WalletDisclosureVerifyResult,
   WalletStatus,
+  WalletSyncResult,
   WalletUnlockSession
 } from './types';
+import { NativeWallet } from './components/NativeWallet';
+import { WalletActionButton } from './components/WalletActionButton';
+import { WalletRpcTarget, type WalletRpcObservation, type ProfileSummary } from './lib/walletRpc';
+import { canResetLegacyScan, nativeWalletView, requireWalletTarget } from './lib/nativeWallet';
 import blockMinedAudio from './assets/sounds/block-mined.wav';
 import blockReceivedAudio from './assets/sounds/block-received.wav';
 import { addressDraftError, currentAddress, requireAddress } from './lib/address';
@@ -143,7 +147,7 @@ export default function App() {
   const [connections, setConnections] = useState<NodeConnection[]>([]);
   const [activeConnectionId, setActiveConnectionId] = useState('');
   const [walletConnectionId, setWalletConnectionId] = useState('');
-  const [nodeSummaries, setNodeSummaries] = useState<Record<string, NodeSummary>>({});
+  const [nodeSummaries, setNodeSummaries] = useState<Record<string, ProfileSummary>>({});
   const [nodeLogs, setNodeLogs] = useState<string[]>([]);
   const [nodeManagedStatus, setNodeManagedStatus] = useState<NodeManagedStatus | null>(null);
   const [nodeBusy, setNodeBusy] = useState(false);
@@ -157,10 +161,12 @@ export default function App() {
   const [logNewestFirst, setLogNewestFirst] = useState(true);
 
   const [walletStatus, setWalletStatus] = useState<WalletStatus | null>(null);
+  const [lastWalletSync, setLastWalletSync] = useState<WalletSyncResult | null>(null);
   const [walletDisclosureOutput, setWalletDisclosureOutput] = useState<string>('');
   const [walletDisclosureVerifyOutput, setWalletDisclosureVerifyOutput] = useState<string>('');
   const [walletBusy, setWalletBusy] = useState(false);
-  const [walletSyncQueued, setWalletSyncQueued] = useState(false);
+  const [queuedRpc, setQueuedRpc] = useState<WalletRpcTarget | null>(null);
+  const [observedRpc, setObservedRpc] = useState<WalletRpcObservation | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [addressCopied, setAddressCopied] = useState(false);
   const [addressCopyError, setAddressCopyError] = useState<string | null>(null);
@@ -178,8 +184,8 @@ export default function App() {
   const [createPassphraseConfirm, setCreatePassphraseConfirm] = useState('');
   const [openPassphrase, setOpenPassphrase] = useState('');
   const [activeUnlockToken, setActiveUnlockToken] = useState<string | null>(null);
-  const [wsUrl, setWsUrl] = useState(defaultRpcUrl);
-  const [forceRescan, setForceRescan] = useState(false);
+  useEffect(() => setLastWalletSync(null), [activeUnlockToken]);
+  const [walletDraft, setWalletDraft] = useState<string | null>(null);
   const [autoLockEnabled, setAutoLockEnabled] = useState(true);
   const [autoLockMinutes, setAutoLockMinutes] = useState(15);
   const lastActivityRef = useRef(Date.now());
@@ -388,11 +394,19 @@ export default function App() {
     [connections, walletConnectionId]
   );
 
-  useEffect(() => {
-    if (walletConnection) {
-      setWsUrl(walletConnection.wsUrl);
-    }
-  }, [walletConnection]);
+  const wsUrl = walletDraft ?? walletConnection?.wsUrl ?? defaultRpcUrl;
+  const walletRpc = useMemo(
+    () => new WalletRpcTarget(walletConnection, wsUrl),
+    [walletConnectionId, walletConnection?.wsUrl, walletConnection?.httpUrl, wsUrl, activeUnlockToken]
+  );
+  const currentRpc = useRef<WalletRpcTarget | null>(walletRpc);
+  useLayoutEffect(() => {
+    currentRpc.current = walletRpc;
+    return () => { currentRpc.current = null; };
+  }, [walletRpc]);
+  const walletAccess = walletRpc.access(walletStatus, nodeSummaries[walletConnectionId], observedRpc);
+  const { summary: walletSummary, mismatch: genesisMismatch } = walletAccess;
+  const walletSyncQueued = queuedRpc === walletRpc;
 
   const updateActiveConnection = (update: Partial<NodeConnection> | ((conn: NodeConnection) => Partial<NodeConnection>)) => {
     if (!activeConnection) {
@@ -530,11 +544,12 @@ export default function App() {
       return;
     }
 
-    const summaries: Record<string, NodeSummary> = {};
+    const summaries: Record<string, ProfileSummary> = {};
 
     await Promise.all(
       connections.map(async (connection) => {
         const httpUrl = deriveHttpUrl(connection.wsUrl, connection.httpUrl);
+        const rpcUrl = new WalletRpcTarget(connection, connection.wsUrl).httpUrl;
         try {
           const summary = await window.hegemon.node.summary({
             connectionId: connection.id,
@@ -542,9 +557,10 @@ export default function App() {
             isLocal: connection.mode === 'local',
             httpUrl
           });
-          summaries[connection.id] = summary;
+          summaries[connection.id] = { ...summary, rpcUrl };
         } catch (error) {
           summaries[connection.id] = {
+            rpcUrl,
             connectionId: connection.id,
             label: connection.label,
             reachable: false,
@@ -876,7 +892,7 @@ export default function App() {
       setWalletStatus(null);
       setWalletError(null);
       setActiveUnlockToken(null);
-      setWalletSyncQueued(false);
+      setQueuedRpc(null);
       setDisclosureRecords([]);
     },
     []
@@ -1113,50 +1129,56 @@ export default function App() {
     );
   };
 
-  const handleWalletSync = async (forceOverride?: boolean) => {
+  const checkWalletRpc = async (action: 'ordinary' | 'legacy-reset' = 'ordinary') => {
+    if (!walletStatus) throw new Error('Open the wallet first.');
+    return walletRpc.check(walletStatus, window.hegemon.node.summary, () => currentRpc.current, setObservedRpc, action);
+  };
+
+  const handleCheckWalletRpc = async () => {
     setWalletError(null);
-    const targetWs = wsUrl.trim();
-    if (!targetWs) {
-      setWalletError('Wallet RPC URL is required.');
-      return;
-    }
-    const walletRpcUrl = deriveHttpUrl(targetWs, walletConnection?.httpUrl ?? activeConnection?.httpUrl);
-    try {
-      const summary = await window.hegemon.node.summary({
-        connectionId: 'wallet-sync',
-        label: 'Wallet sync target',
-        isLocal: false,
-        httpUrl: walletRpcUrl
-      });
-      if (!summary.reachable) {
-        setWalletError('Wallet connection is offline. Check the wallet RPC URL.');
-        return;
-      }
-    } catch {
-      setWalletError('Wallet connection is offline. Check the wallet RPC URL.');
-      return;
-    }
     setWalletBusy(true);
     try {
-      const rescan = forceOverride ?? forceRescan;
-      if (forceOverride) {
-        setForceRescan(true);
+      await checkWalletRpc();
+    } catch (error) {
+      if (currentRpc.current === walletRpc) {
+        setWalletError(error instanceof Error ? error.message : 'Wallet RPC check failed.');
       }
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleWalletSync = async (action: 'ordinary' | 'legacy-reset' = 'ordinary') => {
+    setWalletError(null);
+    setWalletBusy(true);
+    try {
+      const { httpUrl: walletRpcUrl, summary } = await checkWalletRpc(action);
       const unlockToken = requireActiveUnlockToken();
       const resolvedStorePath = resolveStorePath();
+      const rescan = action === 'legacy-reset';
+      if (rescan) {
+        // Never carry a reset request into a queued sync, new session or newly pinned wallet.
+        const latest = await window.hegemon.wallet.status(resolvedStorePath, unlockToken, true);
+        requireWalletTarget(latest, summary, action);
+        if (!window.confirm(
+          `Reset the legacy scan and rescan on a different chain?\n\nWallet genesis: ${latest.genesisHash}\nRPC genesis: ${summary.genesisHash}`
+        )) return;
+      }
+      walletRpc.assertCurrent(currentRpc.current);
       const syncPromise = window.hegemon.wallet.sync(
         resolvedStorePath,
         unlockToken,
         walletRpcUrl,
         rescan
       );
-      await withNativeWalletSyncTimeout(syncPromise, async () => {
+      const result = await withNativeWalletSyncTimeout(syncPromise, async () => {
         setActiveUnlockToken(null);
         setWalletStatus(null);
         await window.hegemon.wallet.lock();
       });
       const refreshed = await refreshWalletStatus();
       if (refreshed) {
+        setLastWalletSync(result);
         await refreshDisclosureRecords();
       }
     } catch (error) {
@@ -1180,17 +1202,16 @@ export default function App() {
       setActiveUnlockToken(null);
       setWalletStatus(null);
       setWalletBusy(false);
-      setWalletSyncQueued(false);
+      setQueuedRpc(null);
       setWalletError('Wallet sync canceled.');
     }
   };
 
   useEffect(() => {
-    if (!walletBusy && walletSyncQueued) {
-      setWalletSyncQueued(false);
-      void handleWalletSync();
-    }
-  }, [walletBusy, walletSyncQueued]);
+    if (!queuedRpc || walletBusy) return;
+    setQueuedRpc(null);
+    if (walletSyncQueued && !walletAccess.blocked) void handleWalletSync();
+  }, [walletBusy, queuedRpc, walletSyncQueued, walletAccess.blocked]);
 
   const handleWalletSend = async () => {
     let attemptId: string | null = null;
@@ -1213,25 +1234,8 @@ export default function App() {
       if (fee < 0) {
         throw new Error('Miner tip cannot be negative.');
       }
-      if (genesisMismatch) {
-        throw new Error('Genesis mismatch between wallet and node. Switch nodes or reset the wallet scan for this chain before sending.');
-      }
-      const liveHttpUrl = deriveHttpUrl(wsUrl, activeConnection?.httpUrl);
-      if (liveHttpUrl) {
-        const liveSummary = await window.hegemon.node.summary({
-          connectionId: 'wallet-send',
-          label: 'Wallet send target',
-          isLocal: false,
-          httpUrl: liveHttpUrl
-        });
-        if (!liveSummary.reachable) {
-          throw new Error('Wallet connection is offline. Select a reachable node or fix the RPC endpoint.');
-        }
-      } else if (walletSummary?.reachable === false) {
-        throw new Error('Wallet connection is offline. Select a reachable node or fix the RPC endpoint.');
-      }
-
       setWalletBusy(true);
+      if (walletAccess.blocked) throw new Error(walletAccess.blocked);
       const unlockToken = requireActiveUnlockToken();
       const resolvedStorePath = resolveStorePath();
       const recipients = [
@@ -1297,6 +1301,7 @@ export default function App() {
         }
       }
 
+      const { httpUrl: walletRpcUrl } = await checkWalletRpc();
       const consolidationExpected = autoConsolidateForSend ? consolidationEstimate : undefined;
       attemptId = makeId();
       const createdAt = new Date().toISOString();
@@ -1320,7 +1325,7 @@ export default function App() {
       const request = {
         storePath: resolvedStorePath,
         unlockToken,
-        wsUrl: deriveHttpUrl(wsUrl, activeConnection?.httpUrl),
+        wsUrl: walletRpcUrl,
         recipients,
         fee,
         autoConsolidate: autoConsolidateForSend
@@ -1432,7 +1437,7 @@ export default function App() {
       const result: WalletDisclosureCreateResult = await window.hegemon.wallet.disclosureCreate(
         resolveStorePath(),
         unlockToken,
-        deriveHttpUrl(wsUrl, activeConnection?.httpUrl),
+        (await checkWalletRpc()).httpUrl,
         disclosureTxId,
         outputIndex
       );
@@ -1457,7 +1462,7 @@ export default function App() {
       const result: WalletDisclosureVerifyResult = await window.hegemon.wallet.disclosureVerify(
         resolveStorePath(),
         unlockToken,
-        deriveHttpUrl(wsUrl, activeConnection?.httpUrl),
+        (await checkWalletRpc()).httpUrl,
         parsed
       );
       requireAddress(result.recipient_address, 'Disclosure recipient');
@@ -1508,10 +1513,9 @@ export default function App() {
     !createPassphraseMismatch;
   const canOpenWallet = !walletBusy && Boolean(openPassphrase.trim());
 
-  const walletSummary = walletConnection ? nodeSummaries[walletConnection.id] : null;
   const walletReady = Boolean(walletStatus && activeUnlockToken);
   const walletUnlocked = Boolean(activeUnlockToken);
-  const walletGenesis = walletStatus?.genesisHash ?? null;
+  const walletGenesis = walletStatus?.native?.genesisHash ?? walletStatus?.genesisHash ?? null;
   const walletNodeGenesis = walletSummary?.genesisHash ?? null;
   const activeNodeGenesis = activeSummary?.genesisHash ?? null;
   const nodeIsLocal = activeConnection?.mode === 'local';
@@ -1569,7 +1573,7 @@ export default function App() {
             : activeHeightRelation === 'network_ahead'
               ? `Network ahead ${activeHeightDeltaAbsLabel}`
               : 'No live height';
-  const genesisMismatch = Boolean(walletGenesis && walletNodeGenesis && walletGenesis !== walletNodeGenesis);
+  const walletActionDisabled = walletBusy || !walletReady;
   const nodeIsRunning = nodeIsLocal && Boolean(activeSummary?.reachable);
   const nodeIsManaged =
     Boolean(nodeManagedStatus?.managed) &&
@@ -1621,8 +1625,10 @@ export default function App() {
     walletSummary?.reachable === true ? 'ok' : walletSummary?.reachable === false ? 'error' : 'neutral';
   const walletConnectionLabel =
     walletSummary?.reachable === true ? 'Online' : walletSummary?.reachable === false ? 'Offline' : 'Unknown';
-  const walletTone = walletError ? 'error' : walletReady ? 'ok' : 'warn';
-  const walletStateLabel = walletError ? 'Error' : walletReady ? 'Ready' : walletUnlocked ? 'Unlocked' : 'Locked';
+  const walletTone = walletError || genesisMismatch ? 'error' : walletReady && !walletAccess.blocked ? 'ok' : 'warn';
+  const walletStateLabel = genesisMismatch ? 'Mismatch' : walletError ? 'Error'
+    : walletReady ? walletAccess.blocked ? 'Check RPC' : 'Ready'
+    : walletUnlocked ? 'Unlocked' : 'Locked';
   const chainTone = genesisMismatch
     ? 'error'
     : activeNodeLive
@@ -1642,16 +1648,10 @@ export default function App() {
   const displayedHealthTone = nodeStartupPending ? 'warn' : healthTone;
   const displayedHealthLabel = nodeStartupPending ? 'Starting' : healthLabel;
   const displayedWalletConnectionLabel = nodeStartupPending ? 'Starting' : walletConnectionLabel;
-  const hgmBalance = walletStatus?.balances?.find((balance) => balance.assetId === 0) ?? null;
-  const hgmBalanceLabel = hgmBalance ? formatHgm(hgmBalance.total) : 'N/A';
-  const walletSyncLag =
-    typeof walletSummary?.bestNumber === 'number' && typeof walletStatus?.lastSyncedHeight === 'number'
-      ? Math.max(0, walletSummary.bestNumber - walletStatus.lastSyncedHeight)
-      : null;
-  const walletBalanceDisplay = walletReady ? hgmBalanceLabel : 'Locked';
-  const walletSyncDisplay = walletReady ? formatNumber(walletStatus?.lastSyncedHeight) : 'Locked';
-  const walletLagDisplay = walletReady ? (walletSyncLag === null ? 'N/A' : formatNumber(walletSyncLag)) : 'Open wallet';
-  const walletSyncActionLabel = walletBusy ? 'Syncing...' : walletSyncLag && walletSyncLag > 0 ? 'Sync wallet' : 'Sync now';
+  const nativeView = nativeWalletView(walletStatus, walletSummary);
+  const walletBalanceDisplay = walletReady ? nativeView.headline : 'Locked';
+  const walletSyncDisplay = walletReady ? formatNumber(nativeView.balance?.synced_height) : 'Locked';
+  const walletSyncActionLabel = walletBusy ? 'Syncing...' : (nativeView.lag ?? 0) > 0 ? 'Sync wallet' : 'Sync now';
   const spendableNotesDisplay = walletReady ? formatNumber(walletStatus?.notes?.spendableCount) : 'Locked';
   const walletGenesisDisplay = walletGenesis ? formatHash(walletGenesis) : walletReady ? 'N/A' : 'Locked';
   const maxInputsLine = walletReady
@@ -1780,11 +1780,7 @@ export default function App() {
     ? 'Open or init a wallet to send funds.'
     : walletStatus?.walletMode !== 'full' || !primaryAddress
       ? 'Sending requires a full wallet with a current receiving address.'
-      : walletSummary?.reachable === false
-        ? 'Wallet connection is offline. Select a reachable node or fix the RPC endpoint.'
-        : genesisMismatch
-          ? 'Genesis mismatch between the wallet store and the selected node.'
-          : recipientAddressError;
+      : walletAccess.blocked ?? recipientAddressError;
   const canSend = !walletBusy && !sendBlockedReason && Boolean(recipientAddress);
 
   const normalizedStorePath = storePath.trim();
@@ -1797,6 +1793,8 @@ export default function App() {
   const walletNoteDetailsRaw = walletStatus?.noteDetails;
   const walletNoteDetailsAvailable = Array.isArray(walletNoteDetailsRaw);
   const walletNoteDetails = walletNoteDetailsAvailable ? walletNoteDetailsRaw : [];
+  // These two historical arrays describe the legacy store only.
+  const hgmBalance = walletStatus?.balances?.find((balance) => balance.assetId === 0) ?? null;
   const nativeNoteAccounting = walletStatus?.noteAccounting?.find((entry) => entry.assetId === 0) ?? null;
   const walletHistory = useMemo(() => {
     const notes = walletNoteDetails
@@ -2041,8 +2039,9 @@ export default function App() {
   ).length;
   const sendNavTone: UiTone = pendingActivityCount > 0 ? 'warn' : 'neutral';
   const sendNavLabel = pendingActivityCount > 0 ? `${pendingActivityCount} pending` : 'Idle';
-  const sendNavDescription =
-    pendingActivityCount > 0
+  const sendNavDescription = genesisMismatch ? 'Genesis mismatch'
+    : walletReady && walletAccess.blocked ? 'Check wallet RPC'
+    : pendingActivityCount > 0
       ? 'Outgoing pending'
       : walletReady
         ? 'Ready to send'
@@ -2064,7 +2063,7 @@ export default function App() {
   const walletNavDescription = miningPayoutMismatch
     ? 'Mining payout mismatch'
     : walletReady
-      ? hgmBalanceLabel
+      ? nativeView.current ? walletBalanceDisplay : nativeView.detail
       : `${displayedWalletConnectionLabel} · loopback`;
   const walletNavLabel = miningPayoutMismatch ? 'Payout' : walletStateLabel;
   const walletNavTone = miningPayoutMismatch ? 'error' : walletTone;
@@ -2128,17 +2127,38 @@ export default function App() {
     }
   ];
 
-  const GenesisMismatchBanner = genesisMismatch ? (
-    <div className="rounded-lg border border-amber/40 bg-amber/10 p-4 space-y-2">
+  const legacyResetButton = canResetLegacyScan(walletStatus) ? (
+    <button type="button" className="secondary" disabled={walletBusy || !walletReady}
+      onClick={() => handleWalletSync('legacy-reset')}>
+      Reset legacy scan for this chain
+    </button>
+  ) : null;
+
+  const WalletRpcBanner = walletReady && walletRpc.edited ? (
+    <div role={genesisMismatch ? 'alert' : 'status'} className="rounded-lg border border-amber/40 bg-amber/10 p-4 space-y-2">
+      <p className="text-sm text-surface">Edited wallet RPC · {walletAccess.blocked ?? 'Last check passed'}</p>
+      {walletRpc.httpUrl && <p className="text-sm text-surfaceMuted mono break-all">{walletRpc.httpUrl.split('?')[0]}</p>}
+      {genesisMismatch && (
+        <p className="text-sm text-surfaceMuted mono">
+          Wallet: {formatHash(walletGenesis)} | RPC: {formatHash(walletNodeGenesis)}
+        </p>
+      )}
+      <button type="button" className="secondary" disabled={walletBusy || Boolean(walletRpc.issue)}
+        onClick={handleCheckWalletRpc}>Check wallet RPC</button>
+      <button type="button" className="secondary" disabled={walletBusy}
+        onClick={() => setWalletDraft(null)}>Use selected node</button>
+      {genesisMismatch && legacyResetButton}
+    </div>
+  ) : genesisMismatch ? (
+    <div role="alert" className="rounded-lg border border-amber/40 bg-amber/10 p-4 space-y-2">
       <p className="text-sm text-surface">
-        Genesis mismatch between the wallet store and the selected node. Choose the correct node or reset the wallet scan for the selected chain.
+        <strong>Genesis mismatch.</strong> Ordinary sync, sending and disclosures require a node on the wallet network.
       </p>
       <p className="text-sm text-surfaceMuted mono">
         Wallet: {formatHash(walletGenesis)} | Node: {formatHash(walletNodeGenesis)}
+        {walletStatus?.native?.genesisHash && walletStatus.genesisHash && ` | Legacy: ${formatHash(walletStatus.genesisHash)}`}
       </p>
-      <button className="secondary" onClick={() => handleWalletSync(true)} disabled={walletBusy}>
-        Reset scan for this chain
-      </button>
+      {legacyResetButton}
     </div>
   ) : null;
 
@@ -2147,7 +2167,7 @@ export default function App() {
 
   const OverviewWorkspace = (
     <div className="overview-shell">
-      {GenesisMismatchBanner}
+      {WalletRpcBanner}
 
       <section className="control-panel">
         <div className="control-rail" aria-label="Live status">
@@ -2177,7 +2197,7 @@ export default function App() {
           <div className="command-focus">
             <span className={`status-dot ${displayedChainTone}`} />
             <div className="min-w-0">
-              <h1>{activeNodeLive ? (overviewWarningCount ? 'Review needed' : 'Ready') : 'Offline'}</h1>
+              <h1>{activeNodeLive ? (genesisMismatch || overviewWarningCount ? 'Review needed' : 'Ready') : 'Offline'}</h1>
               <p>
                 Height {activeHeightLabel}
                 {activeDisplaySyncTargetHeight ? ` / ${formatNumber(activeDisplaySyncTargetHeight)}` : ''} · {peerEvidenceLabel}
@@ -2187,10 +2207,10 @@ export default function App() {
 
           <div className="command-actions">
             {walletReady ? (
-              <button className="primary" onClick={() => handleWalletSync()} disabled={walletBusy}>
+              <WalletActionButton access={walletAccess} className="primary" onClick={() => handleWalletSync()} disabled={walletActionDisabled}>
                 <AppIcon name="sync" />
                 {walletSyncActionLabel}
-              </button>
+              </WalletActionButton>
             ) : (
               <Link className="action-link primary" to="/wallet">
                 <AppIcon name="wallet" />
@@ -2217,9 +2237,9 @@ export default function App() {
           </div>
           <div className="control-row">
             <AppIcon name="wallet" />
-            <span>Wallet</span>
+            <span>{nativeView.current ? 'Available HGN' : nativeView.balance ? 'Saved HGN' : 'Wallet'}</span>
             <strong>{walletBalanceDisplay}</strong>
-            <em>{walletReady ? `${walletLagDisplay} behind` : walletConnectionLabel}</em>
+            <em>{walletReady ? nativeView.detail : walletConnectionLabel}</em>
           </div>
           <div className="control-row">
             <AppIcon name="key" />
@@ -3140,7 +3160,10 @@ export default function App() {
           <div className="grid gap-4 md:grid-cols-2">
           <label className="space-y-2">
             <span className="label">Wallet connection</span>
-            <select value={walletConnectionId} onChange={(event) => setWalletConnectionId(event.target.value)}>
+            <select value={walletConnectionId} onChange={(event) => {
+              setWalletDraft(null);
+              setWalletConnectionId(event.target.value);
+            }}>
               {connections.map((connection) => (
                 <option key={connection.id} value={connection.id}>
                   {connection.label}
@@ -3150,27 +3173,11 @@ export default function App() {
           </label>
           <label className="space-y-2">
             <span className="label">Wallet RPC URL</span>
-            <input value={wsUrl} onChange={(event) => setWsUrl(event.target.value)} />
+            <input value={wsUrl} onChange={(event) => setWalletDraft(event.target.value)} />
           </label>
         </div>
-        {walletConnection?.wsUrl && wsUrl.trim() && wsUrl.trim() !== walletConnection.wsUrl.trim() ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-amber">
-            <span>Wallet sync URL does not match the selected connection.</span>
-            <button
-              className="action-link secondary"
-              type="button"
-              onClick={() => setWsUrl(walletConnection.wsUrl)}
-            >
-              Use selected node
-            </button>
-          </div>
-        ) : null}
-        <label className="flex items-center gap-2 text-sm text-surfaceMuted">
-          <input type="checkbox" checked={forceRescan} onChange={(event) => setForceRescan(event.target.checked)} />
-          Allow reset if the chain changed
-        </label>
         <p className="text-xs text-surfaceMuted">
-          First sync can take over an hour. Keep the app open; Cancel stops the scan and locks the wallet. Reset is only applied if the selected chain has a different genesis.
+          First sync can take over an hour. Keep the app open. Cancel stops the scan and locks the wallet.
         </p>
 
         <div className="panel space-y-3">
@@ -3182,9 +3189,9 @@ export default function App() {
             <span className={`status-pill ${walletTone}`}>{walletStateLabel}</span>
           </div>
           <div className="flex flex-wrap gap-3">
-            <button className="secondary" onClick={() => handleWalletSync()} disabled={walletBusy || !walletReady}>
+            <WalletActionButton access={walletAccess} className="secondary" onClick={() => handleWalletSync()} disabled={walletActionDisabled}>
               Sync
-            </button>
+            </WalletActionButton>
             <button className="secondary" onClick={handleWalletLock} disabled={walletBusy || !activeUnlockToken}>
               Lock wallet
             </button>
@@ -3225,30 +3232,29 @@ export default function App() {
         </details>
         </div>
       </details>
-      {GenesisMismatchBanner}
+      {WalletRpcBanner}
 
       {walletReady ? (
       <div className="wallet-surface">
         <div className="wallet-identity">
           <div className="wallet-identity-header">
             <div className="min-w-0">
-              <p className="label">Balance</p>
+              <p className="label">{nativeView.current ? 'Available HGN' : nativeView.balance ? 'Saved PrivateSpend balance' : 'PrivateSpend'}</p>
               <h2>{walletBalanceDisplay}</h2>
               <p>
-                {walletReady
-                  ? `Synced to ${walletSyncDisplay}; lag ${walletLagDisplay} blocks`
-                  : 'Open wallet to load funds and notes'}
+                {nativeView.detail}
+                {nativeView.balance && ` · block ${walletSyncDisplay}`}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <button
+              <WalletActionButton access={walletAccess}
                 className="secondary px-3 py-1 text-xs"
                 type="button"
                 onClick={() => handleWalletSync()}
-                disabled={walletBusy || !walletReady}
+                disabled={walletActionDisabled}
               >
                 {walletSyncActionLabel}
-              </button>
+              </WalletActionButton>
               <button
                 className="secondary px-3 py-1 text-xs"
                 onClick={handleCopyAddress}
@@ -3283,11 +3289,22 @@ export default function App() {
           {addressCopyError ? <p className="wallet-inline-error">{addressCopyError}</p> : null}
         </div>
 
+        {nativeView.balance && walletStatus?.native && (
+          <NativeWallet
+            balance={nativeView.balance}
+            current={nativeView.current}
+            notes={walletStatus.native.notes}
+            attempts={walletStatus.native.attempts}
+            sync={lastWalletSync}
+          />
+        )}
+
+        {walletNoteDetails.length || walletActivity.length || hgmBalance ? (
         <div className="wallet-history-panel">
           <div className="wallet-history-header">
             <div>
-              <p className="label">Transactions</p>
-              <h3>Wallet history</h3>
+              <p className="label">Legacy transactions</p>
+              <h3>Legacy history</h3>
             </div>
             <span>
               {walletHistory.noteDetailsAvailable
@@ -3298,7 +3315,7 @@ export default function App() {
           {walletHistory.noteDetailsAvailable ? (
             <div className={`wallet-history-accounting ${walletHistory.accountingMatchesBalance ? 'ok' : 'warn'}`}>
               <strong>
-                {walletHistory.accountingMatchesBalance ? 'Recovered notes match balance' : 'History does not reconcile'}
+                {walletHistory.accountingMatchesBalance ? 'Legacy notes match legacy balance' : 'Check legacy history'}
               </strong>
               <span>
                 Inbound {formatHgm(walletHistory.nativeInboundTotal)} · rewards {formatHgm(walletHistory.nativeRewardTotal)} ·
@@ -3437,6 +3454,8 @@ export default function App() {
           </div>
         </div>
 
+        ) : null}
+
         <div className={`mining-payout-panel ${miningPayoutTone}`}>
           <div className="mining-payout-header">
             <div>
@@ -3518,7 +3537,7 @@ export default function App() {
         <div className="wallet-notes-panel">
           <details className="wallet-notes-details rounded-lg border border-surfaceMuted/10 bg-midnight/30 p-3">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm text-surfaceMuted">
-              <span className="label">Assets and notes</span>
+              <span className="label">Legacy assets and notes</span>
               <span className="text-xs text-surfaceMuted/80">
                 {walletStatus?.balances?.length ?? 0} assets · {spendableNotesDisplay} spendable
               </span>
@@ -3622,26 +3641,29 @@ export default function App() {
   const SendSection = (
     <section className="card space-y-6">
       <div>
-        <h2 className="text-title font-semibold">Send</h2>
+        <h2 className="text-title font-semibold">Legacy send</h2>
+        <p className="mt-2 text-sm text-surfaceMuted">
+          This form spends legacy HGM only. Use private-spend to send HGN from the PrivateSpend balance.
+        </p>
       </div>
       <div className="send-sync-strip">
         <div>
-          <p className="label">Wallet sync</p>
-          <strong>{walletReady ? walletSyncDisplay : walletStateLabel}</strong>
+          <p className="label">Legacy sync</p>
+          <strong>{walletReady ? formatNumber(walletStatus?.lastSyncedHeight) : walletStateLabel}</strong>
           <span>
             {walletReady
-              ? `Lag ${walletLagDisplay} blocks · ${walletConnectionLabel}`
+              ? `Legacy send · ${walletConnectionLabel}`
               : `${walletConnectionLabel} · open wallet first`}
           </span>
         </div>
-        <button
+        <WalletActionButton access={walletAccess}
           className="secondary px-3 py-1 text-xs"
           type="button"
           onClick={() => handleWalletSync()}
-          disabled={walletBusy || !walletReady}
+          disabled={walletActionDisabled}
         >
           {walletSyncActionLabel}
-        </button>
+        </WalletActionButton>
       </div>
       <div className="grid gap-4">
         <label className="space-y-2">
@@ -3715,20 +3737,20 @@ export default function App() {
           Auto-consolidate notes if needed (can take many txs)
         </label>
       </div>
-      <button className="primary" onClick={handleWalletSend} disabled={!canSend}>
+      <WalletActionButton access={walletAccess} className="primary" onClick={handleWalletSend} disabled={!canSend}>
         {sendInFlight ? 'Sending...' : 'Send shielded transaction'}
-      </button>
+      </WalletActionButton>
       {sendBlockedReason ? <p className="text-sm text-guard">{sendBlockedReason}</p> : null}
       {WalletErrorBanner}
     </section>
   );
 
   const handleActivitySync = () => {
-    if (!walletReady) {
+    if (!walletReady || walletAccess.blocked) {
       return;
     }
     if (walletBusy) {
-      setWalletSyncQueued(true);
+      setQueuedRpc(walletRpc);
       return;
     }
     void handleWalletSync();
@@ -3747,7 +3769,7 @@ export default function App() {
     <section className="card space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-title font-semibold">Activity</h2>
+          <h2 className="text-title font-semibold">Legacy send activity</h2>
           {sendInFlight ? (
             <p className="text-xs text-surfaceMuted/70 mt-1">
               Sending is in progress. Sync requests run after submission finishes.
@@ -3756,13 +3778,13 @@ export default function App() {
             <p className="text-xs text-surfaceMuted/70 mt-1">Sync is queued and will start when the wallet is ready.</p>
           ) : null}
         </div>
-        <button
+        <WalletActionButton access={walletAccess}
           className="secondary px-3 py-1 text-xs"
           onClick={handleActivitySync}
           disabled={activitySyncDisabled}
         >
           {activitySyncLabel}
-        </button>
+        </WalletActionButton>
       </div>
       {activityEntries.length === 0 ? (
         <div className="empty-state py-8">
@@ -4086,9 +4108,9 @@ export default function App() {
           />
         </label>
       </div>
-      <button className="secondary" onClick={handleDisclosureCreate} disabled={walletBusy || !walletReady}>
+      <WalletActionButton access={walletAccess} className="secondary" onClick={handleDisclosureCreate} disabled={walletActionDisabled}>
         Create disclosure package
-      </button>
+      </WalletActionButton>
       <div className="flex items-center justify-between">
         <span className="label">Disclosure package</span>
         <button
@@ -4132,9 +4154,9 @@ export default function App() {
           }}
         />
       </label>
-      <button className="secondary" onClick={handleDisclosureVerify} disabled={walletBusy || !walletReady}>
+      <WalletActionButton access={walletAccess} className="secondary" onClick={handleDisclosureVerify} disabled={walletActionDisabled}>
         Verify disclosure package
-      </button>
+      </WalletActionButton>
       <pre className="mono whitespace-pre-wrap bg-midnight/40 border border-surfaceMuted/10 rounded-lg p-4">
         {walletDisclosureVerifyOutput || 'N/A'}
       </pre>
@@ -4159,6 +4181,7 @@ export default function App() {
 
   const SendWorkspace = (
     <div className="workspace-view max-w-7xl">
+      {WalletRpcBanner}
       <div className={showActivityPanel ? 'grid gap-5 xl:grid-cols-[minmax(0,1.08fr)_minmax(24rem,0.92fr)]' : 'grid gap-5 max-w-3xl'}>
         {SendSection}
         {showActivityPanel ? TransactionActivitySection : null}
@@ -4169,6 +4192,7 @@ export default function App() {
 
   const DisclosureWorkspace = (
     <div className="workspace-view max-w-7xl">
+      {WalletRpcBanner}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.08fr)_minmax(24rem,0.92fr)] items-start">
         {DisclosureRecordsSection}
         <div className="space-y-5">

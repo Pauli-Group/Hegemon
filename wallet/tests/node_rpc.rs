@@ -405,3 +405,104 @@ fn test_blocking_client_config() {
     let config = NodeRpcConfig::with_endpoint("ws://localhost:9944");
     assert_eq!(config.endpoint, "ws://localhost:9944");
 }
+
+#[test]
+fn payment_to_safe_rpc_stops_before_unlock_or_any_wallet_write() {
+    use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.wallet");
+    let recipient = wallet::WalletStore::create_full_if_missing(&path, "fixture")
+        .unwrap()
+        .primary_address()
+        .unwrap()
+        .encode()
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/mainnet/0.12");
+    let manifest = config.join("smzl.json");
+    let data: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    let pins: Value =
+        serde_json::from_slice(&std::fs::read(config.join("smzl.pins.json")).unwrap()).unwrap();
+    let genesis = pins["genesis_hash"].as_str().unwrap().to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        // Simulate discovery on a pinned, read-only node. Fail on any
+        // unexpected call, especially a mutating RPC.
+        for _ in 0..10 {
+            let mut stream = accept_stub(&listener);
+            let headers = read_http_headers(&mut stream);
+            let len: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().unwrap())
+                })
+                .unwrap();
+            assert!(len <= 4096);
+            let mut body = vec![0; len];
+            stream.read_exact(&mut body).unwrap();
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            let method = request["method"].as_str().unwrap();
+            let result = match method {
+                "hegemon_nodeConfig" => json!({
+                    "networkProfile":"mainnet", "networkManifest":data,
+                    "chainId":format!("0x{}", pins["chain_id"].as_str().unwrap()),
+                    "networkManifestDigest":format!("0x{}", pins["manifest_digest"].as_str().unwrap())
+                }),
+                "hegemon_privateSpendParameters" => json!({
+                    "relation_digest":pins["relation_digest"], "action_id":15,
+                    "public_words":86, "ciphertext_bytes":2608
+                }),
+                "chain_getBlockHash" => {
+                    json!(format!("0x{}", pins["genesis_hash"].as_str().unwrap()))
+                }
+                "hegemon_latestBlock" => json!({"height":134, "hash":hex::encode([7;32]),
+                    "state_root":hex::encode([0;32]), "nullifier_root":hex::encode([0;32]),
+                    "supply_digest":0,"timestamp":0}),
+                "rpc_methods" => json!({"methods":["chain_getBlockHash","rpc_methods"]}),
+                _ => panic!("unexpected method {method}"),
+            };
+            let response = json!({"jsonrpc":"2.0","id":request["id"],"result":result}).to_string();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",response.len(),response).unwrap();
+            if method == "rpc_methods" {
+                return;
+            }
+        }
+        panic!("did not check the method catalog");
+    });
+    // Empty stdin would fail framing if the CLI attempted to read it.
+    let output = assert_cmd::cargo::cargo_bin_cmd!("private-spend")
+        .arg("--wallet")
+        .arg(&path)
+        .arg("--manifest")
+        .arg(&manifest)
+        .args([
+            "--json",
+            "--passphrase-stdin",
+            "--rpc",
+            &endpoint,
+            "--genesis",
+            &genesis,
+            "send",
+            "--amount-hgn",
+            "2",
+            "--fee",
+            "2000",
+            "--recipient",
+            &recipient,
+        ])
+        .write_stdin("")
+        .timeout(Duration::from_secs(15))
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(!output.status.success());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        response["error"],
+        json!({"code":"submission_unavailable","attempt_id":null})
+    );
+    assert_eq!(std::fs::read(path).unwrap(), original);
+}

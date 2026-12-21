@@ -82,7 +82,7 @@ impl SpendInput {
         keys: &DerivedKeys,
         siblings: [relation::Digest; 32],
     ) -> Result<Self, WalletError> {
-        note.validate(keys)?;
+        let owner = note.spending_keys(keys)?;
         if note.spent {
             return Err(invalid("private input already spent"));
         }
@@ -106,7 +106,7 @@ impl SpendInput {
                     .try_into()
                     .map_err(|_| invalid("native note position overflow"))?,
                 siblings,
-                spend_key: keys.spend.poseidon2_v8_words()?,
+                spend_key: owner.spend.poseidon2_v8_words()?,
                 dummy_secret: [0; 5],
             },
         })

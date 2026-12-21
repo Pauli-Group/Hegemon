@@ -18,11 +18,20 @@ class Controls(unittest.TestCase):
     def test_source_contract(self):
         data = check.contract()
         self.assertEqual(data["identity"]["proof"], "SMZL")
-        self.assertEqual(data["identity"]["version"], "0.12.2")
+        self.assertEqual(data["identity"]["version"], "0.12.3")
         self.assertEqual(data["identity"]["mode"], "release")
         self.assertEqual(data["final_identity"], data["identity"])
         self.assertIsNone(data["approval"])
         self.assertFalse(data["production_authorized"])
+
+    def test_only_the_software_label_changes_in_v0122_pins(self):
+        pins = (check.ROOT / check.PINS).read_bytes()
+        self.assertEqual(pins.count(b'"version": "0.12.3"'), 1)
+        previous = pins.replace(b'"version": "0.12.3"', b'"version": "0.12.2"')
+        self.assertEqual(check.sha(previous),
+                         "08bd652e9f6411a28744510ff5946d6df9e335a1e06b456719153bf1e4252b25")
+        self.assertEqual(check.digest(check.ROOT / check.MANIFEST),
+                         json.loads(pins)["manifest_sha256"])
 
     def test_current_relation_and_fixed_proof_set(self):
         data = check.contract()

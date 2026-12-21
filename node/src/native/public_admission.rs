@@ -18,8 +18,17 @@ const CLIENT_WINDOW: Duration = Duration::from_secs(60);
 /// These limits apply only to the explicitly selected public-submit listener.
 #[derive(Clone, Debug, clap::Args)]
 pub struct PublicRpcLimits {
+    /// Allow wallet sync and PrivateSpend submission on 127.0.0.1 only, without CORS.
+    /// Uses public-submit with 6000 requests/minute by default, at most 6 submissions/minute
+    /// and one submission worker. Omit --rpc-methods, --rpc-external and --rpc-cors.
+    #[arg(long, conflicts_with_all = ["rpc_methods", "rpc_external", "rpc_cors"])]
+    pub wallet_rpc: bool,
     /// JSON-RPC method calls per transport IP in a fixed 60-second window.
-    #[arg(long = "rpc-public-requests-per-minute", default_value_t = 60)]
+    #[arg(
+        long = "rpc-public-requests-per-minute",
+        default_value_t = 60,
+        default_value_if("wallet_rpc", "true", "6000")
+    )]
     pub requests_per_minute: u32,
     /// Submission attempts per transport IP in a fixed 60-second window.
     #[arg(long = "rpc-public-submissions-per-minute", default_value_t = 6)]
@@ -41,6 +50,7 @@ pub struct PublicRpcLimits {
 impl Default for PublicRpcLimits {
     fn default() -> Self {
         Self {
+            wallet_rpc: false,
             requests_per_minute: 60,
             submissions_per_minute: 6,
             client_capacity: 1024,
@@ -53,6 +63,18 @@ impl Default for PublicRpcLimits {
 
 impl PublicRpcLimits {
     pub fn validate(&self) -> Result<()> {
+        if self.wallet_rpc {
+            let defaults = Self::default();
+            if self.submissions_per_minute > defaults.submissions_per_minute
+                || self.submission_concurrency > defaults.submission_concurrency
+            {
+                return Err(anyhow!(
+                    "--wallet-rpc allows at most {} submissions per minute and {} submission worker",
+                    defaults.submissions_per_minute,
+                    defaults.submission_concurrency
+                ));
+            }
+        }
         if !(1..=6000).contains(&self.requests_per_minute)
             || !(1..=60).contains(&self.submissions_per_minute)
             || !(1..=65536).contains(&self.client_capacity)
@@ -373,6 +395,7 @@ mod tests {
 
     fn admission() -> PublicRpcAdmission {
         PublicRpcAdmission::new(PublicRpcLimits {
+            wallet_rpc: false,
             requests_per_minute: 60,
             submissions_per_minute: 2,
             client_capacity: 2,

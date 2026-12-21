@@ -397,12 +397,16 @@ pub struct NativeCli {
     #[arg(long)]
     pub rpc_external: bool,
     /// RPC policy: auto (safe), safe, public-submit, pool (loopback only), or unsafe (loopback only).
-    #[arg(long, default_value = "auto")]
+    #[arg(
+        long,
+        default_value = "auto",
+        default_value_if("wallet_rpc", "true", "public-submit")
+    )]
     pub rpc_methods: String,
     /// CORS policy. Default is no browser cross-origin access; set explicitly for trusted UIs.
     #[arg(long)]
     pub rpc_cors: Option<String>,
-    /// Public listener admission budgets; apply only with --rpc-methods=public-submit.
+    /// Admission budgets for --rpc-methods=public-submit or --wallet-rpc.
     #[command(flatten)]
     pub public_rpc_limits: PublicRpcLimits,
     /// P2P listen port.
@@ -557,6 +561,16 @@ impl NativeConfig {
         let rpc_methods =
             effective_rpc_methods_label(&cli.rpc_methods, cli.rpc_external)?.to_string();
         cli.public_rpc_limits.validate()?;
+        // NativeCli can also be constructed directly, bypassing clap conflicts.
+        if cli.public_rpc_limits.wallet_rpc
+            && (cli.rpc_external
+                || cli.rpc_cors.is_some()
+                || rpc_methods != RpcMethodPolicy::PublicSubmit.label())
+        {
+            return Err(anyhow!(
+                "--wallet-rpc requires loopback public-submit without CORS"
+            ));
+        }
         validate_public_rpc_cors(&rpc_methods, cli.rpc_cors.as_deref())?;
         let rpc_ip = if cli.rpc_external {
             IpAddr::from(Ipv4Addr::UNSPECIFIED)

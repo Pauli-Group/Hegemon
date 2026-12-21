@@ -53,10 +53,19 @@ use poseidon2_v8_reservations::StoredPoseidon2V8Reservation;
 pub use poseidon2_v8_reservations::{
     Poseidon2V8ReservationStatus, Poseidon2V8ReservationView, Poseidon2V8SpendReservation,
 };
-pub use private_spend_journal::{PrivateSpendAttemptStatus, PrivateSpendAttemptView};
+pub use private_spend_journal::{
+    DisabledSubmitEvidence, PrivateSpendAttemptStatus, PrivateSpendAttemptView,
+};
 #[path = "private_spend_balance.rs"]
 mod private_spend_balance;
+#[path = "private_spend_history.rs"]
+mod private_spend_history;
 pub use private_spend_balance::{BalanceAmount, PrivateSpendBalance};
+mod private_spend_birthday;
+pub use private_spend_birthday::FreshBirthScan;
+mod private_spend_recovery;
+mod solo_recovery;
+pub use solo_recovery::SoloRecovery;
 
 /// V13 added treasury state, V14 added RP06 candidates, and V15 stores private
 /// per-output encryption witnesses. Earlier positional bincode schemas remain frozen.
@@ -66,6 +75,11 @@ pub use private_spend_balance::{BalanceAmount, PrivateSpendBalance};
 const FILE_VERSION: u32 = 20;
 // Only wallets that explicitly use the new journal state need a newer reader.
 const ABANDONED_CANDIDATE_FILE_VERSION: u32 = 21;
+// V22 keeps display times, birthdays and restore bounds inside the encrypted
+// payload. These fields do not change keys, actions or reservation policy.
+const METADATA_FILE_VERSION: u32 = 22;
+// Only copies explicitly opting in to scheduled transfer recovery need V23.
+const SOLO_FILE_VERSION: u32 = 23;
 const LEGACY_FILE_VERSION_V19: u32 = 19;
 const LEGACY_FILE_VERSION_V18: u32 = 18;
 const LEGACY_FILE_VERSION_V17: u32 = 17;
@@ -120,10 +134,17 @@ pub struct WalletStore {
     _file_lock: Option<fs::File>,
     read_only: bool,
     source_file_version: u32,
+    // Bind a read-only preview to the exact encrypted snapshot at publication.
+    snapshot_digest: Option<[u8; 32]>,
     key: [u8; KEY_LEN],
     salt: [u8; SALT_LEN],
     state: Mutex<WalletState>,
     commitment_tree_cache: Mutex<Option<CommitmentTree>>,
+    // True only on the fresh handle created after observing a chain tip.
+    initial_birth_scan: std::sync::atomic::AtomicBool,
+    // Only set inside an owned FreshBirthScan. A skipped prefix must never
+    // become a durable sync cursor until it reaches the exact observed block.
+    staging_birth: bool,
 }
 
 /// Zeroize the encryption key when the WalletStore is dropped
@@ -311,7 +332,7 @@ impl WalletStore {
     ) -> Result<Self, WalletError> {
         let mut rng = OsRng;
         let root = RootSecret::from_rng(&mut rng);
-        Self::create_from_root_inner(path, passphrase, root, true)
+        Self::create_from_root_inner(path, passphrase, root, true, None)
     }
 
     pub fn create_from_root<P: AsRef<Path>>(
@@ -319,7 +340,7 @@ impl WalletStore {
         passphrase: &str,
         root: RootSecret,
     ) -> Result<Self, WalletError> {
-        Self::create_from_root_inner(path, passphrase, root, false)
+        Self::create_from_root_inner(path, passphrase, root, false, None)
     }
 
     fn create_from_root_inner<P: AsRef<Path>>(
@@ -327,6 +348,7 @@ impl WalletStore {
         passphrase: &str,
         root: RootSecret,
         fail_if_exists: bool,
+        birth: Option<PrivateSpendBirth>,
     ) -> Result<Self, WalletError> {
         let derived = root.derive();
         let ivk = IncomingViewingKey::from_keys(&derived);
@@ -367,6 +389,7 @@ impl WalletStore {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: birth,
         };
         Self::create_with_state(path, passphrase, state, fail_if_exists)
     }
@@ -411,6 +434,7 @@ impl WalletStore {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         };
         Self::create_with_state(path, passphrase, state, false)
     }
@@ -432,13 +456,20 @@ impl WalletStore {
             path,
             _file_lock: Some(file_lock),
             read_only: false,
-            source_file_version: FILE_VERSION,
+            source_file_version: state.file_version(),
+            snapshot_digest: None,
             key,
             salt,
             state: Mutex::new(state),
             commitment_tree_cache: Mutex::new(None),
+            initial_birth_scan: false.into(),
+            staging_birth: false,
         };
-        store.write_locked()?;
+        if fail_if_exists && store.source_file_version == SOLO_FILE_VERSION {
+            store.with_state(|state| store.publish_state(state, false))?;
+        } else {
+            store.write_locked()?;
+        }
         Ok(store)
     }
 
@@ -474,6 +505,8 @@ impl WalletStore {
             .map_err(|_| WalletError::DecryptionFailure)?;
         let plaintext = zeroize::Zeroizing::new(plaintext);
         let mut state: WalletState = match file.version {
+            SOLO_FILE_VERSION => solo_recovery::deserialize_v23(&plaintext)?,
+            METADATA_FILE_VERSION => deserialize_wallet_state_v22(&plaintext)?,
             FILE_VERSION | ABANDONED_CANDIDATE_FILE_VERSION => {
                 deserialize_wallet_state(&plaintext)?
             }
@@ -493,12 +526,13 @@ impl WalletStore {
             LEGACY_FILE_VERSION_V6 => deserialize_wallet_state_v6(&plaintext)?,
             other => {
                 return Err(WalletError::Serialization(format!(
-                    "unsupported wallet file version {other} (maximum {ABANDONED_CANDIDATE_FILE_VERSION})"
+                    "unsupported wallet file version {other} (maximum {SOLO_FILE_VERSION})"
                 )));
             }
         };
-        if state.has_abandoned_private_spend() != (file.version == ABANDONED_CANDIDATE_FILE_VERSION)
-        {
+        // Legacy snapshots may never contain a V21 abandonment. A V22
+        // envelope can carry both old abandonments and new metadata.
+        if state.file_version() != file.version.max(FILE_VERSION) {
             return Err(WalletError::InvalidState(
                 "wallet version differs from private abandonment journal",
             ));
@@ -530,10 +564,13 @@ impl WalletStore {
             _file_lock: file_lock,
             read_only,
             source_file_version: file.version,
+            snapshot_digest: read_only.then(|| solo_recovery::snapshot_digest(&bytes)),
             key,
             salt: file.salt,
             state: Mutex::new(state),
             commitment_tree_cache: Mutex::new(None),
+            initial_birth_scan: false.into(),
+            staging_birth: false,
         };
         if !read_only
             && (abandoned_proving || recovered_htlc || recovered_asset || recovered_recovery)
@@ -559,6 +596,29 @@ impl WalletStore {
         destination: Q,
         destination_passphrase: &str,
     ) -> Result<Self, WalletError> {
+        Self::recover_private_spend_with_lookahead(
+            source,
+            source_passphrase,
+            destination,
+            destination_passphrase,
+            0,
+        )
+    }
+
+    /// Reserve no addresses for this search. Only authenticated discoveries
+    /// advance the fresh destination's cursor, in the same write as the block.
+    pub fn recover_private_spend_with_lookahead<P: AsRef<Path>, Q: AsRef<Path>>(
+        source: P,
+        source_passphrase: &str,
+        destination: Q,
+        destination_passphrase: &str,
+        lookahead: u32,
+    ) -> Result<Self, WalletError> {
+        if lookahead > Self::MAX_PRIVATE_SPEND_RECOVERY_INDICES {
+            return Err(WalletError::InvalidArgument(
+                "restore lookahead exceeds 1024",
+            ));
+        }
         if destination_passphrase.is_empty() {
             return Err(WalletError::InvalidArgument(
                 "new encrypted wallet passphrase must not be empty",
@@ -590,6 +650,24 @@ impl WalletStore {
         recovered.private_spend_notes.clear();
         recovered.private_spend_templates.clear();
         recovered.private_spend_attempts.clear();
+        recovered.private_spend_birth = None;
+        let first = recovered.next_address_index.max(1);
+        // A partial scan can discover index 3 before a later payment to
+        // index 2. Once the cursor moves past a trial index, keep that
+        // coverage in the historical registry, without moving the cursor
+        // or filling an unrelated sparse gap. Keep any remaining suffix
+        // even if the new lookahead is smaller than the previous window.
+        let registry = &mut recovered.private_spend_issued;
+        let previous = registry.restore_search.take();
+        if let Some((start, end)) = previous {
+            for index in start..=end.min(first - 1) {
+                registry.record_issued(index);
+            }
+        }
+        let requested = (lookahead > 0 && first < u32::MAX)
+            .then(|| first.saturating_add(lookahead - 1).min(u32::MAX - 1));
+        let retained = previous.map(|(_, end)| end).filter(|end| *end >= first);
+        registry.restore_search = requested.max(retained).map(|end| (first, end));
         recovered.private_spend_relation_digest = None;
         recovered.asset_spend = Default::default();
         recovered.recovery = Default::default();
@@ -602,10 +680,12 @@ impl WalletStore {
     }
 
     pub fn incoming_key(&self) -> Result<IncomingViewingKey, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| Ok(state.incoming.clone()))
     }
 
     pub fn full_viewing_key(&self) -> Result<Option<FullViewingKey>, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| {
             let Some(stored) = state.full_viewing_key.as_ref() else {
                 return Ok(None);
@@ -621,6 +701,7 @@ impl WalletStore {
     }
 
     pub fn derived_keys(&self) -> Result<Option<DerivedKeys>, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| Ok(state.derived.clone()))
     }
 
@@ -631,6 +712,7 @@ impl WalletStore {
         first_height: u64,
         count: usize,
     ) -> Result<crate::solo_payout::SoloPayoutSchedule, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| {
             if let Some(context) = &state.native_launch_context {
                 let expected = context.current_context()?.chain_id();
@@ -654,6 +736,7 @@ impl WalletStore {
         first_height: u64,
         count: usize,
     ) -> Result<crate::solo_payout::SoloPayoutSchedule, WalletError> {
+        self.finish_birth_scan();
         use crate::solo_payout::{SoloPayoutSchedule, MAX_SOLO_PAYOUT_SCHEDULE_BYTES};
         use std::io::{ErrorKind, Read};
 
@@ -688,10 +771,12 @@ impl WalletStore {
     /// Full wallets derive this from the stored root secret. Watch-only wallets
     /// cannot provide a signing seed.
     pub fn signing_seed(&self) -> Result<[u8; 32], WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| state.root_secret.ok_or(WalletError::WatchOnly))
     }
 
     pub fn outgoing_key(&self) -> Result<Option<OutgoingViewingKey>, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| Ok(state.outgoing.clone()))
     }
 
@@ -734,17 +819,32 @@ impl WalletStore {
             .ok_or(WalletError::WatchOnly)?
             .poseidon2_v8_address(index)?
             .shielded_address();
+        self.finish_birth_scan();
+        self.persist_private_spend_indices(&mut state, index..next)?;
+        Ok(address)
+    }
+
+    // Issuance and pre-scan recovery must advance the same allocation cursor
+    // and publish the entire updated registry in one encrypted write.
+    fn persist_private_spend_indices(
+        &self,
+        state: &mut WalletState,
+        indices: std::ops::Range<u32>,
+    ) -> Result<(), WalletError> {
         let previous = state.private_spend_issued.clone();
         let previous_next = state.next_address_index;
-        state.private_spend_issued.record_issued(index);
-        state.next_address_index = state.next_address_index.max(next);
-        if let Err(error) = self.write_state(&state) {
+        state.next_address_index = state.next_address_index.max(indices.end);
+        for index in indices {
+            state.private_spend_issued.record_issued(index);
+        }
+        if let Err(error) = self.write_state(state) {
             state.private_spend_issued = previous;
             state.next_address_index = previous_next;
             return Err(error);
         }
-        Ok(address)
+        Ok(())
     }
+
     pub fn private_spend_notes(
         &self,
     ) -> Result<Vec<crate::private_spend::StoredPrivateSpendNote>, WalletError> {
@@ -753,6 +853,7 @@ impl WalletStore {
 
     /// Index zero is always registered, including in restored and read-only stores.
     pub fn primary_address(&self) -> Result<ShieldedAddress, WalletError> {
+        self.finish_birth_scan();
         self.with_state(|state| {
             let keys = state.derived.as_ref().ok_or(WalletError::WatchOnly)?;
             Ok(keys.poseidon2_v8_address(0)?.shielded_address())
@@ -1040,6 +1141,7 @@ impl WalletStore {
         height: u64,
         block_hash: [u8; 32],
     ) -> Result<(), WalletError> {
+        self.finish_birth_scan();
         self.with_poseidon2_v8_mut(|mirror, _| mirror.rollback_to(height, block_hash))
     }
 
@@ -2248,9 +2350,24 @@ impl WalletStore {
             .state
             .lock()
             .map_err(|_| WalletError::InvalidState("wallet poisoned"))?;
+        let scan_owned = match (launch_context, block) {
+            (Some((context, _)), Some(block)) => {
+                self.scan_block_ownership(&state, context.genesis_hash(), block)?
+            }
+            _ => true,
+        };
         let previous_context = state.native_launch_context.clone();
         let previous_private_pin = state.private_spend_relation_digest.clone();
         if let Some((context, require_authority)) = launch_context {
+            if state
+                .private_spend_issued
+                .solo_chain
+                .is_some_and(|chain| chain != context.chain_id())
+            {
+                return Err(WalletError::InvalidState(
+                    "solo recovery schedule chain mismatch",
+                ));
+            }
             if require_authority {
                 context.require_source_authority()?;
             }
@@ -2290,7 +2407,10 @@ impl WalletStore {
                 derived,
                 ..
             } = &mut *state;
-            match func(poseidon2_v8, derived.as_ref(), previous_context.is_none()) {
+            // Supply no recipient keys for the pre-creation prefix. The
+            // decoder, proof verification and state transitions still run.
+            let scan_keys = derived.as_ref().filter(|_| scan_owned);
+            match func(poseidon2_v8, scan_keys, previous_context.is_none()) {
                 Ok(result) => result,
                 Err(error) => {
                     state.poseidon2_v8 = previous;
@@ -2302,19 +2422,38 @@ impl WalletStore {
                 }
             }
         };
+        let mut discovered_before = None;
         let mut private = PrivateSpendNoteDelta::default();
         let reconcile_and_write = (|| {
             let mut observed_actions = Vec::new();
             if let Some(block) = block {
                 let (actions, htlc, rewards) =
                     crate::poseidon2_v8_sync::launch_sync::canonical_launch_observations(block)?;
-                if let (Some(keys), Some((context, _))) = (state.derived.as_ref(), launch_context) {
+                if let (Some(keys), Some((context, _))) = (
+                    state.derived.as_ref().filter(|_| scan_owned),
+                    launch_context,
+                ) {
                     let recovered = state.poseidon2_v8.recover_private_spend_block(
                         block,
                         keys,
                         &state.private_spend_issued,
                         context,
                     )?;
+                    if state.private_spend_issued.restore_search.is_some() {
+                        for note in recovered.iter().filter(|note| note.solo_height.is_none()) {
+                            let index = note.opening()?.recipient_index;
+                            if !state.private_spend_issued.contains(index) {
+                                discovered_before.get_or_insert_with(|| {
+                                    (state.private_spend_issued.clone(), state.next_address_index)
+                                });
+                                state.private_spend_issued.record_issued(index);
+                                state.next_address_index =
+                                    state.next_address_index.max(index.checked_add(1).ok_or(
+                                        WalletError::InvalidState("recovered index overflow"),
+                                    )?);
+                            }
+                        }
+                    }
                     private.recovered = recovered.len();
                     state.private_spend_notes.extend(recovered);
                     state.recover_asset_spend_block(context, block)?;
@@ -2372,9 +2511,18 @@ impl WalletStore {
                     ));
                 }
             }
+            if self.staging_birth {
+                // This store cannot be accessed outside the one-shot scan.
+                // The on-disk snapshot remains at genesis through cancellation.
+                return Ok(());
+            }
             self.write_state(&state)
         })();
         if let Err(error) = reconcile_and_write {
+            if let Some((issued, next)) = discovered_before {
+                state.private_spend_issued = issued;
+                state.next_address_index = next;
+            }
             state.poseidon2_v8 = previous;
             state.private_spend_notes = previous_private_notes;
             state.asset_spend = previous_asset;
@@ -2398,8 +2546,34 @@ impl WalletStore {
     }
 
     fn write_state(&self, state: &WalletState) -> Result<(), WalletError> {
+        self.publish_state(state, true)
+    }
+
+    fn publish_state(&self, state: &WalletState, replace: bool) -> Result<(), WalletError> {
+        state.validate_private_spend_birthday()?;
+        state.validate_solo_binding()?;
         self.ensure_writable()?;
-        let plaintext = zeroize::Zeroizing::new(bincode::serialize(state)?);
+        let version = state.file_version();
+        let plaintext = zeroize::Zeroizing::new(if version >= METADATA_FILE_VERSION {
+            let metadata = WalletPayloadV22 {
+                version,
+                state,
+                birth: state.private_spend_birth,
+                restore_search: state.private_spend_issued.restore_search,
+                attempt_times: state
+                    .private_spend_attempts
+                    .iter()
+                    .map(|row| (row.id, row.created_at_ms))
+                    .collect(),
+            };
+            if version == SOLO_FILE_VERSION {
+                solo_recovery::serialize_v23(metadata)?
+            } else {
+                bincode::serialize(&metadata)?
+            }
+        } else {
+            bincode::serialize(state)?
+        });
         let cipher = ChaCha20Poly1305::new(&self.key.into());
         let mut nonce = [0u8; NONCE_LEN];
         OsRng.fill_bytes(&mut nonce);
@@ -2413,17 +2587,13 @@ impl WalletStore {
             )
             .map_err(|_| WalletError::EncryptionFailure)?;
         let file = WalletFile {
-            version: if state.has_abandoned_private_spend() {
-                ABANDONED_CANDIDATE_FILE_VERSION
-            } else {
-                FILE_VERSION
-            },
+            version,
             salt: self.salt,
             nonce,
             ciphertext,
         };
         let bytes = bincode::serialize(&file)?;
-        write_private_file(&self.path, &bytes)?;
+        publish_private_file(&self.path, &bytes, replace)?;
         Ok(())
     }
 
@@ -2720,6 +2890,74 @@ fn set_private_file_permissions(path: &Path) -> Result<(), WalletError> {
     Ok(())
 }
 
+type PrivateSpendBirth = ([u8; 32], u64, [u8; 32]);
+
+// The authenticated prefix cannot decode as the WalletMode discriminant of
+// an older file. S borrows the state when writing and owns it on read.
+#[derive(Serialize, Deserialize)]
+struct WalletPayloadV22<S> {
+    version: u32,
+    state: S,
+    birth: Option<PrivateSpendBirth>,
+    restore_search: Option<(u32, u32)>,
+    attempt_times: Vec<([u8; 32], Option<u64>)>,
+}
+
+impl WalletState {
+    fn file_version(&self) -> u32 {
+        if self.private_spend_issued.solo_height.is_some() {
+            SOLO_FILE_VERSION
+        } else if self.has_private_spend_provenance()
+            || self.private_spend_birth.is_some()
+            || self.private_spend_issued.restore_search.is_some()
+            || self
+                .private_spend_attempts
+                .iter()
+                .any(|r| r.created_at_ms.is_some())
+        {
+            METADATA_FILE_VERSION
+        } else if self.has_abandoned_private_spend() {
+            ABANDONED_CANDIDATE_FILE_VERSION
+        } else {
+            FILE_VERSION
+        }
+    }
+}
+
+fn deserialize_wallet_state_v22(bytes: &[u8]) -> Result<WalletState, WalletError> {
+    // Reject relabeled historical payloads before parsing at a shifted offset.
+    if !bytes.starts_with(&METADATA_FILE_VERSION.to_le_bytes()) {
+        return Err(WalletError::InvalidState(
+            "wallet metadata version mismatch",
+        ));
+    }
+    let payload = deserialize_exact::<WalletPayloadV22<WalletState>>(bytes)?;
+    restore_metadata(payload)
+}
+
+fn restore_metadata(payload: WalletPayloadV22<WalletState>) -> Result<WalletState, WalletError> {
+    let mut state = payload.state;
+    if payload.attempt_times.len() != state.private_spend_attempts.len() {
+        return Err(WalletError::InvalidState(
+            "wallet attempt time count mismatch",
+        ));
+    }
+    for (row, (id, time)) in state
+        .private_spend_attempts
+        .iter_mut()
+        .zip(payload.attempt_times)
+    {
+        if row.id != id {
+            return Err(WalletError::InvalidState("wallet attempt time ID mismatch"));
+        }
+        row.created_at_ms = time;
+    }
+    state.private_spend_birth = payload.birth;
+    state.private_spend_issued.restore_search = payload.restore_search;
+    validate_wallet_state(&state)?;
+    Ok(state)
+}
+
 fn deserialize_wallet_state(bytes: &[u8]) -> Result<WalletState, WalletError> {
     let state = deserialize_exact::<WalletState>(bytes).map_err(|err| match err {
         WalletError::Serialization(message) => {
@@ -2732,6 +2970,21 @@ fn deserialize_wallet_state(bytes: &[u8]) -> Result<WalletState, WalletError> {
 }
 
 fn validate_wallet_state(state: &WalletState) -> Result<(), WalletError> {
+    state.validate_solo_binding()?;
+    if let Some((start, end)) = state.private_spend_issued.restore_search {
+        if state.mode != WalletMode::Full
+            || state.private_spend_birth.is_some()
+            || start == 0
+            || end < start
+            || end == u32::MAX
+            || end - start >= WalletStore::MAX_PRIVATE_SPEND_RECOVERY_INDICES
+        {
+            return Err(WalletError::InvalidState(
+                "invalid private recovery search interval",
+            ));
+        }
+    }
+    state.validate_private_spend_birthday()?;
     state.validate_private_spend_source_pin()?;
     state.validate_private_spend_journal()?;
     state.validate_asset_spend_state()?;
@@ -2745,7 +2998,8 @@ fn validate_wallet_state(state: &WalletState) -> Result<(), WalletError> {
     let mut private_positions = std::collections::BTreeSet::new();
     for note in &state.private_spend_notes {
         let payload = note.opening()?;
-        if !state.private_spend_issued.contains(payload.recipient_index)
+        if (note.solo_height.is_none()
+            && !state.private_spend_issued.contains(payload.recipient_index))
             || state
                 .native_launch_context
                 .as_ref()
@@ -3025,6 +3279,9 @@ struct WalletState {
     private_spend_relation_digest: Option<Vec<u8>>,
     asset_spend: asset_spend_store::AssetWalletState,
     recovery: asset_recovery_store::RecoveryWalletState,
+    /// Genesis hash, creation height and canonical block hash. V22 only.
+    #[serde(skip)]
+    pub(crate) private_spend_birth: Option<PrivateSpendBirth>,
 }
 
 // Exact frozen V19 positional codec. No field reordering or automatic writable upgrade.
@@ -3115,6 +3372,7 @@ impl From<WalletStateV19> for WalletState {
             private_spend_relation_digest: value.private_spend_relation_digest,
             asset_spend: value.asset_spend,
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3210,6 +3468,7 @@ impl From<WalletStateV18> for WalletState {
             private_spend_relation_digest: value.private_spend_relation_digest,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3307,6 +3566,7 @@ impl From<WalletStateV17> for WalletState {
             private_spend_relation_digest: value.private_spend_relation_digest,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3448,6 +3708,7 @@ impl From<WalletStateV13> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3536,6 +3797,7 @@ impl From<WalletStateV14> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3617,6 +3879,7 @@ impl From<WalletStateV12> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3690,6 +3953,7 @@ impl From<WalletStateV11> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -3984,6 +4248,7 @@ impl From<WalletStateV10> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -4033,6 +4298,7 @@ impl TryFrom<WalletStateV9> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         })
     }
 }
@@ -4082,6 +4348,7 @@ impl TryFrom<WalletStateV9BeforeNoteSources> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         })
     }
 }
@@ -4131,6 +4398,7 @@ impl TryFrom<WalletStateV6> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         })
     }
 }
@@ -4192,6 +4460,7 @@ impl TryFrom<WalletStateV8> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         })
     }
 }
@@ -4241,6 +4510,7 @@ impl TryFrom<WalletStateV7> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         })
     }
 }
@@ -6146,6 +6416,7 @@ mod tests {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         };
         let mut bytes = bincode::serialize(&state).unwrap();
         bytes.push(0xff);
@@ -6714,6 +6985,7 @@ impl From<WalletStateV15> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }
@@ -6914,6 +7186,7 @@ impl From<WalletStateV16> for WalletState {
             private_spend_relation_digest: None,
             asset_spend: Default::default(),
             recovery: Default::default(),
+            private_spend_birth: None,
         }
     }
 }

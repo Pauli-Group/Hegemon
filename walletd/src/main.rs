@@ -240,6 +240,9 @@ struct WalletStatusResponse {
     store_path: String,
     primary_address: String,
     last_synced_height: u64,
+    // Preserve all legacy fields and units. The native mirror can be newer
+    // than the legacy cursor, e.g. after a standalone private-spend sync.
+    native: NativeStatus,
     balances: Vec<BalanceEntry>,
     pending: Vec<PendingEntry>,
     recent: Vec<PendingEntry>,
@@ -247,6 +250,36 @@ struct WalletStatusResponse {
     note_details: Vec<NoteDetailEntry>,
     note_accounting: Vec<NoteAccountingEntry>,
     genesis_hash: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeStatus {
+    genesis_hash: Option<String>,
+    balance: Value,
+    notes: Option<Value>,
+    attempts: Option<Value>,
+}
+
+impl NativeStatus {
+    fn snapshot(store: &WalletStore) -> Result<Self, WalletError> {
+        // The daemon serially dispatches each wallet's requests. These shared
+        // CLI projections describe the same saved tip, never a network query.
+        let balance = store.private_spend_balance_json()?;
+        let available = balance["available"] == true;
+        Ok(Self {
+            genesis_hash: store
+                .poseidon2_v8_canonical_hash(0)?
+                .map(|hash| format!("0x{}", hex::encode(hash))),
+            balance,
+            notes: available
+                .then(|| store.private_spend_notes_json(true))
+                .transpose()?,
+            attempts: available
+                .then(|| store.private_spend_attempts_json())
+                .transpose()?,
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -351,6 +384,38 @@ struct SyncResponse {
     ciphertexts: usize,
     recovered: usize,
     spent: usize,
+    native: NativeSyncDelta,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeSyncDelta {
+    blocks: usize,
+    detached_blocks: usize,
+    commitments: usize,
+    ciphertexts: usize,
+    recovered: usize,
+    spent: usize,
+}
+
+impl SyncResponse {
+    fn from_outcome(new_height: u64, outcome: wallet::SyncOutcome) -> Self {
+        Self {
+            new_height,
+            commitments: outcome.commitments,
+            ciphertexts: outcome.ciphertexts,
+            recovered: outcome.recovered,
+            spent: outcome.spent,
+            native: NativeSyncDelta {
+                blocks: outcome.poseidon2_v8_blocks,
+                detached_blocks: outcome.poseidon2_v8_detached_blocks,
+                commitments: outcome.poseidon2_v8_commitments,
+                ciphertexts: outcome.poseidon2_v8_ciphertexts,
+                recovered: outcome.poseidon2_v8_recovered,
+                spent: outcome.poseidon2_v8_spent,
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -1109,6 +1174,7 @@ fn status_get(store: &Arc<WalletStore>, store_path: &str) -> WalletdResult<Walle
         store_path: store_path.to_string(),
         primary_address,
         last_synced_height: latest,
+        native: NativeStatus::snapshot(store).map_err(WalletdError::internal)?,
         balances: balance_entries,
         pending: pending_entries,
         recent: recent_entries,
@@ -1889,13 +1955,7 @@ fn sync_once(
             .await
             .map_err(|e| WalletdError::new(WalletdErrorCode::SyncFailed, e.to_string()))?;
         let new_height = store.last_synced_height().map_err(WalletdError::internal)?;
-        Ok(SyncResponse {
-            new_height,
-            commitments: outcome.commitments,
-            ciphertexts: outcome.ciphertexts,
-            recovered: outcome.recovered,
-            spent: outcome.spent,
-        })
+        Ok(SyncResponse::from_outcome(new_height, outcome))
     })
 }
 
@@ -3147,6 +3207,78 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn native_sync_counts_never_replace_legacy_deltas_or_balances() {
+        let changes = wallet::SyncOutcome {
+            recovered: 7,
+            poseidon2_v8_blocks: 4,
+            poseidon2_v8_detached_blocks: 1,
+            poseidon2_v8_commitments: 17,
+            poseidon2_v8_ciphertexts: 18,
+            poseidon2_v8_recovered: 3,
+            poseidon2_v8_spent: 2,
+            ..Default::default()
+        };
+        let sync = to_json(SyncResponse::from_outcome(44, changes)).unwrap();
+        assert_eq!(sync["newHeight"], 44);
+        assert_eq!(sync["recovered"], 7);
+        assert_eq!(sync["spent"], 0);
+        assert_eq!(
+            sync["native"],
+            json!({
+                "blocks": 4, "detachedBlocks": 1, "commitments": 17,
+                "ciphertexts": 18, "recovered": 3, "spent": 2
+            })
+        );
+    }
+
+    #[test]
+    fn native_status_matches_cli_snapshot_independent_of_legacy_cursor() {
+        fn pin<const N: usize>(pins: &Value, key: &str) -> [u8; N] {
+            hex::decode(pins[key].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        }
+        let pins: Value =
+            serde_json::from_str(include_str!("../../config/mainnet/0.12/smzl.pins.json")).unwrap();
+        let context = wallet::poseidon2_v8_sync::LaunchWalletContext::new(
+            pin(&pins, "chain_id"),
+            pin(&pins, "genesis_hash"),
+            pin(&pins, "manifest_digest"),
+            1,
+            None,
+        )
+        .unwrap();
+        let path = temp_store_path("native-wallet-status");
+        let store = Arc::new(
+            WalletStore::create_from_root(
+                &path,
+                "test-only",
+                wallet::RootSecret::from_bytes([13; 32]),
+            )
+            .unwrap(),
+        );
+        store.ensure_poseidon2_v8_launch_genesis(context).unwrap();
+        store.set_last_synced_height(42).unwrap();
+        let expected = store.private_spend_balance_json().unwrap();
+        let status = to_json(status_get(&store, "fixture").unwrap()).unwrap();
+        assert_eq!(status["lastSyncedHeight"], 42);
+        assert_eq!(status["native"]["balance"], expected);
+        assert_eq!(expected["available"], true);
+        assert_eq!(expected["synced_height"], 0);
+        assert_eq!(expected["synced_hash"], pins["genesis_hash"]);
+        assert_eq!(expected["ordinary_available"]["atoms"], "0");
+        assert_eq!(status["native"]["notes"], json!([]));
+        assert_eq!(status["native"]["attempts"], json!([]));
+        drop(store);
+        let reopened = Arc::new(WalletStore::open(&path, "test-only").unwrap());
+        let restored = to_json(status_get(&reopened, "fixture").unwrap()).unwrap();
+        assert_eq!(restored["native"], status["native"]);
+        drop(reopened);
+        remove_store_files(&path);
+    }
+
+    #[test]
     fn walletd_status_v5_full_and_watch_only_are_read_only() {
         let dir = temp_store_path("v5-status");
         std::fs::create_dir(&dir).unwrap();
@@ -3165,6 +3297,11 @@ mod tests {
         let status = status_get(&full, &full_path.to_string_lossy()).unwrap();
         let json = to_json(status).unwrap();
         assert_eq!(json["walletMode"], "full");
+        assert_eq!(json["native"]["balance"]["available"], false);
+        assert!(json["native"]["balance"]
+            .get("ordinary_available")
+            .is_none());
+        assert!(json["native"]["notes"].is_null());
         let encoded = json["primaryAddress"].as_str().unwrap();
         let decoded = wallet::ShieldedAddress::decode(encoded).unwrap();
         assert_eq!(decoded.version, 5);
@@ -3195,6 +3332,11 @@ mod tests {
         let status = status_get(&watch, &watch_path.to_string_lossy()).unwrap();
         let json = to_json(status).unwrap();
         assert_eq!(json["walletMode"], "watch_only");
+        assert_eq!(json["native"]["balance"]["available"], false);
+        assert!(json["native"]["balance"]
+            .get("ordinary_available")
+            .is_none());
+        assert!(json["native"]["attempts"].is_null());
         assert_eq!(json["primaryAddress"], "—");
         assert_eq!(json["noteDetails"][0]["address"], "—");
         assert_eq!(json["noteDetails"][0]["value"], 17);

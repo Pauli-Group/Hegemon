@@ -244,6 +244,65 @@ export type WalletNoteAccounting = {
   balanceTotal: number;
 };
 
+export type NativeAmount = { atoms: string; notes: number };
+
+// These snake_case fields are the same JSON projections as private-spend.
+export type NativeBalance = {
+  available: true;
+  watch_only: false;
+  synced_height: number;
+  synced_hash: string;
+  birthday_height: number | null;
+  restore_search?: { start: number; end: number } | null;
+  ordinary_available: NativeAmount;
+  ordinary_reserved: NativeAmount;
+  immature_coinbase: NativeAmount;
+  next_maturity_height: number | null;
+  blocks_until_next_maturity: number | null;
+  htlc: NativeAmount;
+  policy: NativeAmount;
+  treasury_value: NativeAmount;
+  accumulator_notes: number;
+  non_native: Record<string, NativeAmount>;
+};
+
+export type NativeNote = {
+  position: number;
+  kind: 'ordinary' | 'htlc' | 'policy' | 'treasury-value' | 'accumulator';
+  atoms: string;
+  asset_id: string;
+  commitment: string;
+  created_height: number;
+  created_block_hash: string;
+  spent: boolean;
+  reserved: boolean;
+};
+
+export type NativeAttempt = {
+  attempt_id: string;
+  tx_id: string | null;
+  created_at_ms: number | null;
+  status: 'Prepared' | 'Candidate' | 'SubmissionUncertain' | 'Submitted' | 'Abandoned';
+  reservation_active: boolean;
+  inputs_consumed: boolean;
+  reference_parent_height: number;
+  last_possible_inclusion: number;
+  mined_in: { height: number; block_hash: string } | null;
+};
+
+export type NativeStatus = {
+  genesisHash: string | null;
+  balance: NativeBalance | {
+    available: false;
+    watch_only: boolean;
+    synced_height: number | null;
+    synced_hash: string | null;
+    birthday_height: number | null;
+  };
+  notes: NativeNote[] | null;
+  attempts: NativeAttempt[] | null;
+};
+
 export type WalletStatus = {
   protocolVersion?: number;
   capabilities?: {
@@ -258,6 +317,7 @@ export type WalletStatus = {
   storePath?: string;
   primaryAddress: string;
   lastSyncedHeight: number;
+  native?: NativeStatus;
   balances: WalletBalance[];
   pending: WalletPending[];
   recent?: WalletPending[];
@@ -275,6 +335,14 @@ export type WalletUnlockSession = {
 
 export type WalletSyncResult = {
   newHeight: number;
+  native?: {
+    blocks: number;
+    detachedBlocks: number;
+    commitments: number;
+    ciphertexts: number;
+    recovered: number;
+    spent: number;
+  };
   commitments: number;
   ciphertexts: number;
   recovered: number;

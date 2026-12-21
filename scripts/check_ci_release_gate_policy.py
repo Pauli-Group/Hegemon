@@ -47,8 +47,8 @@ PINNED_UPLOAD_ARTIFACT_ACTION = (
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 )
 PINNED_RELEASE_WORKFLOW_SHA512 = (
-    "09e58a8053dedcbb31067d080a8a87376f9ba3fe1f47060804c7a43e81e62713"
-    "1d6b01d634ffac974a0eb90c00092711320ddebcadb9596fa8722a8a18bfa44d"
+    "025d700567ca20b99e9eee4a908a500951b8a229459983ace78d4cc9641b2ca7"
+    "e6e7d5de030ef34abb1a082aff6ba696905303e939b5d30080a6610d596c3a60"
 )
 SUCCESSOR_CHECKER_RELATIVE_PATH = Path(
     "scripts/check_transaction_proof_successor_authorization.py"

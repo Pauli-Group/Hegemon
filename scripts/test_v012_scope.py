@@ -56,7 +56,7 @@ class CurrentScope(unittest.TestCase):
     def test_clean_source_has_no_authority(self):
         r = self.receipt
         self.assertEqual(r["proof_source_input_count"], 41)
-        self.assertEqual(r["software_version"], "0.12.2")
+        self.assertEqual(r["software_version"], "0.12.3")
         self.assertEqual(r["source_count"], 7057 + r["additions"])
         self.assertEqual(r["removals"], 0)
         self.assertNotIn("history", r["inherited"])
@@ -70,7 +70,7 @@ class CurrentScope(unittest.TestCase):
     def test_historical_config_mutations(self):
         changes = [
             ("combined_activation_height", 18720), ("ntime_activation_height", 28920),
-            ("software_version", "0.12.2"), ("network", "mainnet"),
+            ("software_version", "0.12.3"), ("network", "mainnet"),
             ("chain_id", "00" * 32), ("genesis_hash", "00" * 32),
             ("ntime_rules_hash", "01" * 32), ("max_future_skew_ms", 91000),
         ]
@@ -92,7 +92,7 @@ class CurrentScope(unittest.TestCase):
 
     def test_source_rules_and_version(self):
         for name, old, new in (
-            (scope.VERSION, b'"0.12.2"', b'"0.11.5"'),
+            (scope.VERSION, b'"0.12.3"', b'"0.11.5"'),
             (scope.RULES, b"Some(28_860)", b"Some(28_920)"),
             (scope.RULES, b"Some(18_660)", b"Some(18_720)"),
             (scope.RULES, b"return Some(1);", b"return Some(2);"),

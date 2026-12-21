@@ -37,11 +37,11 @@ CONFIG = "config/mainnet/0.12/"
 PINS = CONFIG + "smzl.pins.json"
 NETWORK = CONFIG + "smzl.json"
 NOTES = "docs/releases/V0.12.md"
-PINS_SHA = "08bd652e9f6411a28744510ff5946d6df9e335a1e06b456719153bf1e4252b25"
+PINS_SHA = "2f317e1b9a0c0b0b67654868ca395ef9688ce09ab067f94ee96b222f7589c8b5"
 MARKER = (b"UNPUBLISHED SMZL candidate awaiting approval. Do not distribute or deploy.\n"
           b"Use only the explicit isolated selection in docs/releases/V0.12.md.\n"
           b"Production and publication are not authorized.\n")
-VERSION = "0.12.2"
+VERSION = "0.12.3"
 
 
 def inputs(host):

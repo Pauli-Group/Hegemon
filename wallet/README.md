@@ -61,6 +61,122 @@ The sync engine (`wallet node-sync`/`wallet node-daemon`) performs the following
 
 The daemon repeats that loop continuously (subscriptions or polling), while `wallet node-sync` runs it once. Address issuance and spending are unavailable in watch-only mode.
 
+### Restoring private change in v0.12.3
+
+Keep the newest encrypted wallet and every older backup. If a payment was in flight, reconcile it with the original wallet before spending. Recovering keys into a fresh file clears the local attempt history, reservations and handoffs. Never replace the source with the recovered file just because the scan finished.
+
+For an ordinary full wallet, choose a new destination path. The following commands prompt privately. Use the approved mainnet manifest, genesis and trusted local RPC when synchronizing.
+
+    private-spend --wallet "$NEW" bootstrap-recover --source "$BACKUP"
+    private-spend --wallet "$NEW" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" status
+
+The first command preserves the known address registry and adds a search of the next 20 address indices by default. The inclusive bounds are returned as `restore_search`. Trial decryption happens locally. Only a verified discovery advances the allocation cursor. The interval stays in the recovered encrypted wallet so restart and reorg replay cover it. A zero balance only covers indices actually checked. Skipped indices, failed payment builds and explicit address jumps can create larger gaps.
+
+To adjust the search size, pass `--lookahead N` to `bootstrap-recover` with 0 through 1,024. Zero adds no new trial indices. Recovering a backup of a previous restore preserves its saved coverage, even if discovery advanced the cursor past a gap. For example, finding change at index 3 first must still allow a later payment at index 2. The window stays fixed during each scan. A payment beyond its end requires a wider search. For known sparse gaps, use the following optional command on the new destination **before its first network scan**.
+
+    private-spend --wallet "$NEW" recovery-range --start 50 --end 80
+
+Unlike lookahead, this explicitly registers and reserves every index from 50 through 80. Repeat for additional ranges of up to 1,024 indices each. Additional indices increase decryption work. To widen a finished scan, start again from the backup into another fresh destination. The saved chain journal does not retain every historical ciphertext.
+
+A new timestamped attempt, a nonempty restore search or a connected wallet birthday writes encrypted format V22. Upgrade all readers of the same file first. Older readers cannot open V22. Existing V20 and V21 files remain readable and old attempts have an unknown creation time.
+
+### Ordinary transfers to a solo payout schedule
+
+Use the [French Linux instructions](RECUPERATION_SOLO_FR.txt) or the commands below. Close other writers. Use a disposable copy of the latest encrypted full wallet and its original schedule file. Keep both the original and backups private. The local node must be trusted, synchronized, and on the verified chain. Run `status` on the copy first. Use a numeric loopback HTTP endpoint with a port. The schedule height is the absolute address selector. The inclusive scan start is the earliest possible payment block and defaults to 1. A scan starting later cannot find earlier payments.
+
+    private-spend --wallet "$COPY" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" --json status
+    private-spend --wallet "$COPY" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" --json solo-recover --schedule "$SCHEDULE" --height 4096 --from-height 676
+    private-spend --wallet "$COPY" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" --json solo-recover --schedule "$SCHEDULE" --height 4096 --from-height 676 --save-to "$NEW"
+    private-spend --wallet "$NEW" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" --json status
+
+Stop after preview to check `destination_verified`, the tip and each match locally. Inspect the creation height, position, commitment, asset, atoms, spent and reserved fields. Matching spent or reserved notes are not available funds. A save repeats verification and requires a match, an unchanged source and a fresh path. If the node advanced between commands, sync the copy and preview again. The resulting V23 copy continues to recognize the one selected child on later blocks and reorgs. Existing root funds, issuance and pending reservations are preserved. Older readers cannot open V23. Never use two copies for spending. An older backup cannot restore pending activity recorded only in a more recent store. Reconcile first.
+
+### Send HGN with one unlock
+
+Use the native v0.12.3 `hegemon-node` on a trusted wallet host. Configure
+its normal startup command once. Replace `--rpc-methods safe` with
+`--wallet-rpc` and keep the existing mainnet data, manifest, peer and port
+settings. Apply this at the upgrade restart, before building a payment.
+Leave the node running for subsequent payments. Keep read-only relays in
+Safe mode. The isolated `launch-smzl` command stays read-only.
+
+The new flag enables the existing public-submit policy on 127.0.0.1 only.
+It allows local processes to submit signed actions. Keep the host trusted
+and do not forward this port. No CORS, external RPC or administration is
+enabled. Omit `--rpc-external`, `--rpc-cors` and `--rpc-methods`. The local
+budget defaults to 6,000 requests and six submission attempts per minute
+per client IP, with one submission worker. Explicit lower limits still
+apply. An existing compatible loopback public-submit node can also serve
+the wallet. The wallet never changes a running node's policy.
+
+Use one current full wallet and back up its encrypted file. Set `WALLET`
+to that file, `MANIFEST` and `GENESIS` to the verified release values, and
+`RPC` to your local HTTP endpoint. Verify the entire canonical v5 recipient
+address independently before using it. The abbreviated terminal preview is
+only a reminder. This example authorizes a real payment of 2 HGN with a
+2,000-atom fee, a total debit of 2.00002000 HGN.
+
+    private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" send --recipient "$RECIPIENT" --amount-hgn 2 --fee 2000 --wait-seconds 180
+
+The command checks the chain, submission method and connected tip before
+asking for a passphrase. **Unlocking authorizes submission.** The wallet
+syncs, chooses the smallest sufficient ordinary HGN note or a pair with
+the least change, proves locally, syncs again and submits once. To choose
+the notes yourself use `--inputs POSITION [POSITION]`. The fee is always
+in atoms. Use either `--amount-hgn` with up to eight decimal places or
+`--amount` in atoms. If more than two notes would be needed, stop and
+review the available notes. No automatic consolidation occurs.
+
+Omit `--wait-seconds` to return after acknowledgement. A wait of 1 through
+600 seconds keeps the wallet unlocked and exclusively open to check for a
+matching inclusion. A timeout, interrupted wait or check failure can still
+mean the payment succeeded. A reorg may remove an inclusion. Acknowledge
+and store the transaction ID locally. Back up the updated encrypted wallet
+to preserve change and payment history.
+
+**Do not repeat a send after an error or lost output.** Use the same wallet
+and `status` to reconcile the local attempt. A payment already pending
+before sync also stops this invocation, even if sync finds its receipt.
+Read the resulting status before deciding to make a new payment. These
+checks cannot deduplicate an intentional second command after reconciliation
+or detect sends made on a different copy. A failed local proof or a change
+of branch or method before retention can leave a `Prepared` reservation.
+Check the ID and sole active copy before using `cancel ID` for that state
+only. Follow the separate procedures below for expired local candidates
+or historical Safe refusals. Keep uncertain or submitted attempts reserved.
+
+### Driving private-spend from an app
+
+For immediate offline creation, use `bootstrap-new`. Connected `new` observes the trusted node's tip before generating keys. Only the fresh creation handle can skip recipient decryption through that block. All paths still reconstruct and check canonical history. The initial scan keeps its progress in memory until the exact creation block is verified. A replacement branch triggers a full ownership scan. If setup is interrupted, keep the new file and run `status` to resume from the last durable block. Restarts and rollbacks scan ownership normally. The desktop and daemon display native inventory separately from the legacy send path.
+
+Use a private child-process pipe for the optional `--passphrase-stdin` flag, with one nonempty UTF-8 line per prompt. End each line with LF or CRLF, close the pipe, and use at most 4,096 bytes per line. The CLI rejects terminal input, embedded CR or NUL, truncation and extra lines in pipe mode. Keep secrets out of arguments, environment, shell history and logs.
+
+| Commands supporting the app flags | Input lines in order |
+| --- | --- |
+| `bootstrap-new` | New passphrase, confirmation |
+| `bootstrap-recover` | Source passphrase, new passphrase, confirmation |
+| `solo-recover` | Source only for preview, source then new and confirmation for `--save-to` |
+| `bootstrap-address`, `recovery-range`, `new`, `sync`, `status`, `notes`, `attempts`, `address`, `send`, `ordinary`, `submit` | Wallet passphrase |
+
+Opt into `--json` independently. A child process can invoke the following command and write its passphrase through the private pipe.
+
+    private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" --passphrase-stdin --json status
+
+Parse one stdout object with `schema` equal to `hegemon.private-spend.v1`. Success has `ok=true` and `result`. Failure exits nonzero with `ok=false` and `error.code` plus a nullable `error.attempt_id`. Progress and warnings go to stderr. Treat any interrupted or unreadable response as incomplete. Existing human commands and offline bootstrap output without these flags remain supported.
+
+The status result includes `synced_height`, `synced_hash`, `balance`, unspent `notes` and `attempts`. Check `balance.available` before using `balance.ordinary_available.atoms`, a decimal string with 100,000,000 atoms per HGN. Compare the reported height and hash to the intended node. Other balances include reservations, immature rewards, conditional and treasury funds. Commitments are 112 hex digits in wire order. Local `attempt_id` values have 64 hex digits and must stay private. The public `tx_id` has 96 hex digits when known. `created_at_ms` uses local Unix milliseconds or null. `mined_in` records inclusion height and hash separately.
+
+For `send`, obtain explicit user approval for the full destination, amount
+and fee before invoking the CLI. The app supplies one passphrase. Success
+returns `status=Submitted`, `attempt_id` and `tx_id`. With a wait, also check
+`wait_status` (`included`, `timeout` or `check_failed`) and nullable `mined_in`.
+`submission_unavailable` can occur before unlock or during a later recheck.
+`pending_attempt` identifies a previous reservation. Keep local IDs private.
+On every failure inspect the original wallet. Never automatically replay
+a send, even when the process wrote no output.
+
+`ordinary` prepares the candidate locally. Obtain user approval of the intended payment before `submit`. Submission acceptance alone cannot establish inclusion. After a timeout or `submission_uncertain`, keep the existing reservation, inspect the same attempt and synchronize again. Never automatically prepare another payment. A reorganization may remove an inclusion.
+
 ### PrivateSpend balance and incoming payments
 
 `wallet status` shows the synced block, available and reserved HGN, immature
@@ -118,6 +234,108 @@ If a write reports an I/O error, reopen the same wallet and inspect `status`
 before doing anything else. A chain rollback can reactivate a hold. The
 wallet keeps the original action in its encrypted history and permanently
 blocks its export and submission. `cancel` remains limited to `Prepared`.
+
+### One old payment refused by Safe RPC
+
+Use this procedure only for an expired ordinary HGN payment from before
+the new submission guard. A v0.12.2 wallet can record `SubmissionUncertain`
+before its first request. A genuine native Safe-policy refusal stops that
+request before validation, staging or relay. The same journal status can
+also mean an export, an interrupted request, a retry or a detached receipt.
+
+**Stop unless you can establish every point below from original records.**
+The file you provide is your own local attestation. The wallet cannot
+authenticate your history, infer the hidden operation or discover other
+copies. A matching error string alone proves none of these facts.
+
+1. You control the current full wallet and have accounted for every copy,
+   including devices, backups and automated clients. Close other writers,
+   keep backups offline and back up this encrypted file before starting.
+   Never use a stale backup to clear a hold.
+2. This exact local attempt was an ordinary payment in `Candidate` state.
+   It made exactly one direct request to your trusted native Safe node.
+   You correlated that call and the complete original refusal to this ID.
+   Confirm code `-32602`, method `hegemon_submitAction` and the exact
+   message below, without extra error data. Never infer the old policy from
+   today's settings or send another request to reconstruct evidence.
+3. No copy ever exported, retried, acknowledged, relayed or mined that
+   payment. Exclude timeouts, proxies, alternate endpoints, incomplete
+   logs, mixed replies, policy/HTLC actions and handoffs. If any part
+   is unclear, keep the hold and reconcile the original payment. Do
+   not build a replacement.
+
+**If only the formatted CLI error survives**, v0.12.2 uses jsonrpsee
+0.24.11. Its `ErrorObject` displays code `-32602` as `InvalidParams`.
+A complete, authentic diagnostic showing that code, the exact message
+below and `data: None` can support the record if you can also verify
+all three points above. Record the code as the integer `-32602` and
+transcribe the exact message. The file is a summary you attest to.
+It does not take a raw JSON-RPC envelope, CLI text, request ID or
+`data` field. Do not invent them. The display cannot establish what the
+raw envelope looked like. A paraphrase, cropped error, generic
+`InvalidParams` or unverifiable endpoint is insufficient. If you cannot
+establish the prior facts, stop before running even the check.
+
+Use a trusted connected node on the intended chain. Run `status` as
+above. Check `SubmissionUncertain mined=None`, the local 64-hex ID and
+reference parent height R. Wait for the wallet to process R+13 on the
+same canonical branch. That block can still include the payment. The
+next block cannot. Expiry alone never releases it.
+
+Prepare a private JSON file outside the repository, readable only by you.
+Replace the placeholders, use the actual integer R in place of 120 and
+change each `false` to `true` only after independently verifying it.
+Exclude keys, passphrases, raw requests, action bytes and full logs.
+The original error describes the node's policy. Do not change RPC
+permissions for this procedure.
+
+```json
+{
+  "attempt_id": "<lowercase 64-hex local ID without 0x>",
+  "genesis_hash": "<verified 64-hex genesis hash>",
+  "reference_parent_height": 120,
+  "method": "hegemon_submitAction",
+  "error": {
+    "code": -32602,
+    "message": "unsafe RPC method hegemon_submitAction is disabled; use --rpc-methods=unsafe only on a trusted local control plane"
+  },
+  "verified_single_direct_safe_refusal_from_candidate": false,
+  "verified_ordinary_payment": false,
+  "verified_sole_active_wallet_and_no_other_exposure": false
+}
+```
+
+Set `ID` to the local ID and `RECORD` to the file path. Use the release
+manifest and verified genesis. The command is interactive and accepts
+one ID. **Preview opens a writable wallet.** It may create the lock file
+and persist normal startup cleanup. Both modes initialize the pinned
+chain state and rewrite the encrypted wallet even if already at the tip.
+Sync can roll back or apply blocks and update notes, receipts and holds.
+These writes can survive a failed eligibility check. Only the proposed
+retirement is discarded in preview. Expect `check_only=true` and check
+the resulting status. Stop on any discrepancy.
+
+    private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" recover-disabled-submit "$ID" --evidence "$RECORD"
+
+Only after a successful check and another review of the original records,
+apply the same decision and verify the resulting status.
+
+    private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" recover-disabled-submit "$ID" --evidence "$RECORD" --apply
+    private-spend --wallet "$WALLET" --manifest "$MANIFEST" --genesis "$GENESIS" --rpc "$RPC" status
+
+Expect `Abandoned`, no receipt, `reservation_active=false` and the correct
+available balance. Back up the upgraded encrypted wallet. Older readers
+may refuse it. Reopen the same file after an interrupted write or I/O
+error and inspect status before any retry. The original action remains
+in history and cannot be exported or submitted. A rollback can revive
+its hold and block a replacement. If a receipt appears, stop and
+reconcile. A detached receipt keeps the hold even after another expiry.
+
+For new payments, `submit` checks the advertised methods and tip before
+retrieving bytes. Failure there leaves a local candidate available for
+the existing candidate procedure. A failure after handoff, including
+another Safe refusal, stays uncertain and cannot use this legacy route.
+Neither recovery command sends a payment.
 
 ### Initiating payments
 
