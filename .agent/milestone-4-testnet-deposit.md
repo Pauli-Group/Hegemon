@@ -68,3 +68,21 @@ Do not publish witness secrets. Public fixtures can include message bytes, hashe
 Use the existing BLAKE3 message framing, the existing Smallwood proof engine, the kernel BridgeMessageV1 and the node's native shielded pool. No additional cryptographic dependencies are required.
 
 Recorded and updated on 2026-12-23. The running development manifest replaced the initial disposable identity so the tests detect a wrong network before activation. See docs/BRIDGE_DEPOSIT_TESTNET.md for the public pins and activation boundaries.
+
+## Local mining and settlement follow-up
+
+
+The next run uses the real NativeNode in an isolated Rust integration test with temporary databases, zero peers and no networking tasks. No test may connect to a deployed node, read an operator wallet, send a live transaction or alter the shared development manifest. The Hegemon build under test is a local fork of the pinned development genesis. The new authoring and import paths are compiled only in the explicitly selected test harness. No deployed service needs to be stopped.
+
+### Progress
+
+
+- [x] 2026-12-23. Located the existing native proof of work, maturity, wallet and fresh import tests. Selected them as the foundation for an isolated experiment.
+- [ ] Mine a spendable reward, authorize one test HGN, verify fee accounting, membership, wallet recovery, rejection and replay in the full node.
+- [ ] Authenticate the mined history in a local Ethereum relay and verify both ancestry proofs before mint. Exercise failure and retry cases on Anvil.
+- [ ] Publish reproducible commands, actual results, remaining limitations and the rollout boundary.
+
+### Decisions and validation
+
+
+For full blocks the canonical encoded action is the durable lock record. Reconstruct its public message and lock ID using the included proof's public inputs. Verify the V8 transition in the canonical database transaction and require the header to commit to the same message root. This avoids an additional write outside the native import transaction. Run the release node tests with bridge-deposit-fixtures enabled. The previous isolated V8 tests remain a separate, lower-level check. Use public headers and deposit data only for Ethereum. Keep any generated state outside the repository and use a new disposable Anvil instance for each run.
