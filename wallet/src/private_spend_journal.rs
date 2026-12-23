@@ -8,6 +8,10 @@ use protocol_versioning::launch_candidate::{self, LaunchProofKind};
 use protocol_versioning::launch_reference_policy::LAUNCH_REFERENCE_WINDOW;
 use transaction_circuit::private_spend as relation;
 use zeroize::Zeroize;
+#[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+#[path = "bridge_deposit_journal.rs"]
+mod bridge_deposit;
+
 type Digest = [u64; 7];
 fn err(s: &'static str) -> WalletError {
     WalletError::InvalidState(s)
@@ -267,6 +271,13 @@ fn expected(chain: [u8; 32]) -> Result<transport::ExpectedContext, WalletError> 
         .map_err(|_| err("private journal transport context"))
 }
 impl StoredPrivateAttempt {
+    fn valid_source(&self, _context: LaunchWalletContext) -> bool {
+        #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+        if self.local_deposit(_context) {
+            return true;
+        }
+        self.source == relation::relation_digest()
+    }
     fn expired_at(&self, tip: u64) -> bool {
         tip.checked_sub(self.parent_height)
             .is_some_and(|age| age > LAUNCH_REFERENCE_WINDOW)
@@ -415,7 +426,7 @@ impl WalletState {
                 || !ids.insert(r.id)
                 || r.chain == [0; 32]
                 || r.genesis == [0; 32]
-                || r.source != relation::relation_digest()
+                || !r.valid_source(context)
                 || r.inputs.is_empty()
                 || r.inputs.len() > 2
                 || r.public_binding.len() != relation::PUBLIC_WORDS * 8
@@ -440,6 +451,10 @@ impl WalletState {
                     return Err(err("prepared private attempt contains exported action"))
                 }
                 StoredStatus::Prepared => (),
+                #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+                _ if r.local_deposit(context) => {
+                    r.check_deposit_action(context, &r.action, false)?;
+                }
                 _ => {
                     let (id, args) =
                         crate::poseidon2_v8_sync::launch_sync::private_spend_journal_projection(
@@ -997,6 +1012,15 @@ impl WalletStore {
         context: LaunchWalletContext,
         prepared: &PreparedPrivateSpend,
     ) -> Result<[u8; 32], WalletError> {
+        self.reserve_with_source(context, prepared, relation::relation_digest().to_vec())
+    }
+
+    fn reserve_with_source(
+        &self,
+        context: LaunchWalletContext,
+        prepared: &PreparedPrivateSpend,
+        source: Vec<u8>,
+    ) -> Result<[u8; 32], WalletError> {
         let p = prepared.public_statement();
         let inputs = prepared.journal_inputs()?;
         let mut id = [0; 32];
@@ -1034,7 +1058,7 @@ impl WalletStore {
                     .and_then(|elapsed| elapsed.as_millis().try_into().ok()),
                 chain: context.chain_id(),
                 genesis: context.genesis_hash(),
-                source: relation::relation_digest().to_vec(),
+                source,
                 parent_height: p.reference_parent_height,
                 parent_hash: p.reference_parent_hash,
                 root: p.merkle_root,
@@ -1257,7 +1281,8 @@ impl WalletStore {
                 .iter()
                 .find(|r| r.id == id)
                 .ok_or(err("private reservation absent"))?;
-            if r.status != StoredStatus::Prepared
+            if r.source != relation::relation_digest()
+                || r.status != StoredStatus::Prepared
                 || r.public_binding != public.binding_bytes()
                 || r.inputs
                     .iter()
@@ -1299,7 +1324,10 @@ impl WalletStore {
                 .iter_mut()
                 .find(|r| r.id == id)
                 .ok_or(err("private reservation absent"))?;
-            if r.status != StoredStatus::Prepared || r.public_binding != public.binding_bytes() {
+            if r.source != relation::relation_digest()
+                || r.status != StoredStatus::Prepared
+                || r.public_binding != public.binding_bytes()
+            {
                 return Err(err("private candidate differs from reserved statement"));
             }
             r.action = action.to_vec();

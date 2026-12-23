@@ -1264,6 +1264,75 @@ fn deposit_carrier(
     ))
 }
 
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
+pub(crate) fn encode_local_deposit(
+    context: LaunchWalletContext,
+    payment: protocol_kernel::bridge::bridge_deposit::Payment,
+    carrier: &[u8],
+) -> Result<Vec<u8>, WalletError> {
+    use protocol_shielded_pool::private_spend_transport as t;
+    let expected = t::ExpectedContext::new(
+        context.chain_id(),
+        transaction_circuit::proof::bridge_deposit::relation_id(),
+    )
+    .map_err(surface)?;
+    let decoded = t::decode_exact(expected, carrier).map_err(surface)?;
+    let mut args = b"HGBDAX01".to_vec();
+    args.extend(payment.recipient);
+    args.extend(payment.atoms.to_le_bytes());
+    args.extend(carrier);
+    let mut wire = PendingActionWire {
+        tx_hash: [0; 48],
+        binding: PendingVersionBinding {
+            circuit: DEPOSIT,
+            crypto: t::CRYPTO_SUITE,
+        },
+        family_id: FAMILY_SHIELDED_POOL,
+        action_id: DEPOSIT,
+        anchor: [0; 48],
+        nullifiers: Vec::new(),
+        commitments: Vec::new(),
+        ciphertext_hashes: decoded.public.ciphertext_commitments.to_vec(),
+        ciphertext_sizes: vec![t::CIPHERTEXT_BYTES as u32; 2],
+        public_args: args,
+        fee: decoded.public.fee,
+        candidate_artifact: None,
+    };
+    wire.tx_hash = pending_action_hash(&wire);
+    deposit_carrier(&wire, context)?;
+    Ok(wire.encode())
+}
+
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
+pub(crate) fn deposit_projection(
+    encoded: &[u8],
+    context: LaunchWalletContext,
+) -> Result<
+    (
+        [u8; 48],
+        protocol_kernel::bridge::bridge_deposit::Payment,
+        Vec<u8>,
+    ),
+    WalletError,
+> {
+    use protocol_shielded_pool::private_spend_transport as t;
+    let wire = decode_canonical_action_exact(encoded)?;
+    let (payment, decoded) = deposit_carrier(&wire, context)?;
+    if wire.fee != decoded.public.fee
+        || wire.ciphertext_hashes != decoded.public.ciphertext_commitments
+        || wire.ciphertext_sizes != [t::CIPHERTEXT_BYTES as u32; 2]
+    {
+        return Err(invalid("local deposit outer projection mismatch"));
+    }
+    Ok((wire.tx_hash, payment, decoded.raw.to_vec()))
+}
+
 fn decode_private_spend_launch(
     wire: PendingActionWire,
     context: LaunchWalletContext,

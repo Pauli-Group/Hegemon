@@ -1,4 +1,4 @@
-//! Isolated wallet builder. No broadcasting, coin selection or public RPC.
+//! Local development wallet builder. Delivery uses the encrypted attempt journal.
 use super::*;
 use protocol_kernel::bridge::bridge_deposit::{
     Deposit, LocalRoute, Payment, MAX_ATOMS, TESTNET_ROUTE,
@@ -72,8 +72,26 @@ impl PreparedDeposit {
         if context.genesis_hash() != self.route.genesis || context.chain_id() != self.route.source {
             return Err(invalid("deposit reservation for a different network"));
         }
-        store.reserve_private_spend(context, &self.spend)
+        store.reserve_development_deposit(context, &self.spend, &self.deposit)
     }
+
+    /// Prove once. Atomically store the canonical action before any delivery.
+    #[cfg(feature = "private-spend-dev-artifacts")]
+    pub fn retain(
+        &self,
+        store: &crate::WalletStore,
+        token: &crate::private_spend_rpc::DevelopmentPrivateSpendAuthority,
+        id: [u8; 32],
+    ) -> Result<(), WalletError> {
+        let carrier = self.prove()?;
+        let action = crate::poseidon2_v8_sync::launch_sync::encode_local_deposit(
+            token.context(),
+            self.payment,
+            &carrier,
+        )?;
+        store.retain_development_deposit(token, id, action)
+    }
+
     pub fn prove(&self) -> Result<Vec<u8>, WalletError> {
         let p = &self.spend.public;
         let bytes = proof::prove(p, &self.spend.witness, self.route, self.payment)
