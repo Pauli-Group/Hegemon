@@ -85,3 +85,26 @@ The full-node run uses the real NativeNode in an isolated Rust integration test 
 For full blocks the canonical encoded action is the durable lock record. Reconstruct its public message and lock ID using the included proof's public inputs. Verify the V8 transition in the canonical database transaction and require the header to commit to the same message root. This avoids an additional write outside the native import transaction. Run the release node tests with bridge-deposit-fixtures enabled. The previous isolated V8 tests remain a separate, lower-level check. Use public headers and deposit data only for Ethereum. Keep wallet and node state outside the repository and use a new disposable Anvil instance for each run.
 
 The native test on 2026-12-23 produced 100,000,000 locked atoms, 2,000 in fees and 299,998,000 in private change. Peer replay rejected mined headers with a missing debit or false root. An announcement alone could not attach a branch below a restarted node's verified checkpoint cache. Processing ordinary sync responses allowed full replay without trusting the stored checkpoint. The shorter branch at 131 beat 132 by work on the restarted node and on Anvil. A replacement deposit at 129 retained its ID. Anvil paid once and rejected reuse. See docs/BRIDGE_DEPOSIT_TESTNET.md for the exact commands and the boundary between this local reference relay and the later recursive proof relay.
+
+## Local wallet delivery and recursive relay
+
+
+This continuation follows .agent/PLANS.md. A sender must be able to restart after submitting a deposit and try again without spending twice. The local Ethereum recipient should be paid from verified recursive proofs of the same privately mined history. Keep the shared node, release registry and every live wallet or contract untouched. Do not push the local commits.
+
+### Progress
+
+
+- [x] 2026-12-23. Inspected the working local spend, relay programs and proof toolchain.
+- [ ] Build a development-only header checker and recursive joiner that bind the local genesis, rules, work and ordered headers. Prove the two settlement tips and verify real Groth16 seals on Anvil.
+- [ ] Persist the exact authorized carrier before exposing it, replay it on retry and reconcile inclusion, rollback and expiry after restart.
+- [ ] Check failure behavior, document local reproduction and record the results and scope.
+
+### Context and plan of work
+
+
+The native Rust test in node/src/native/local_deposit_lifecycle.rs drives wallet/src/private_spend_build/bridge_deposit.rs and the same native pending-action and sync paths as the isolated deposit experiment. Use wallet-owned persistence and explicit network and spend checks. Reuse the receipt verifier in the sibling hegemon-ethereum-bridge repository. A STARK is a proof of guest execution. Its journal is the public output. A fold verifies two proofs and binds adjacent restart states. The Groth16 wrapper compresses a verified STARK for the local EVM verifier. Never accept a development receipt or unverified caller-supplied checkpoint.
+
+### Validation and recovery
+
+
+Run the mined_bridge_round_trip command in docs/BRIDGE_DEPOSIT_TESTNET.md from this checkout. Reopen the encrypted wallet between delivery attempts. Expect the same payment, one fee and one canonical debit. Test a lost acknowledgement and re-inclusion after a fork. Use only a temporary in-process node and a disposable Anvil instance. Cache public proof artifacts separately, validate them before resuming and rerun any incomplete step. A wrong network, receipt or restart state must fail before mint.
