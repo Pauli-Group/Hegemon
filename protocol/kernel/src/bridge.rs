@@ -1,3 +1,6 @@
+#[cfg(feature = "bridge-deposit-testnet")]
+pub mod bridge_deposit;
+
 use alloc::{vec, vec::Vec};
 use codec::{Decode, DecodeWithMemTracking, Encode, Input, MaxEncodedLen, Output};
 use hegemon_hash384::{

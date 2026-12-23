@@ -12,6 +12,8 @@ hegemon-hash384 = { path = "../../crypto/hash384", features = ["codec", "type-in
 blake3 = { version = "1", default-features = false }
 
 [features]
+# Experimental shielded deposits. No release or production route authority.
+bridge-deposit-testnet = []
 default = ["std"]
 std = [
     "codec/std",
