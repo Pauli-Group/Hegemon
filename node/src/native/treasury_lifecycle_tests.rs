@@ -393,3 +393,7 @@ fn native_treasury_cadence_boundary_reorg_restart_and_fresh_sync() {
         },
     );
 }
+
+#[cfg(feature = "bridge-deposit-fixtures")]
+#[path = "local_deposit_lifecycle.rs"]
+mod local_deposit_lifecycle;
