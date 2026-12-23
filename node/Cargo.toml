@@ -53,6 +53,9 @@ base64 = "0.22"
 codec = { workspace = true }
 
 [features]
+# Experimental shielded deposits. No release or production route authority.
+bridge-deposit-testnet = ["development-candidate", "wallet/bridge-deposit-testnet", "transaction_circuit/bridge-deposit-testnet", "protocol-kernel/bridge-deposit-testnet"]
+bridge-deposit-fixtures = ["bridge-deposit-testnet", "wallet/rpc-client", "wallet/private-spend-dev-artifacts", "transaction_circuit/private-spend-dev-artifacts"]
 default = []
 # Isolated legacy development-chain activation at height 20; never pre-mainnet.
 asert-rehearsal = ["consensus-light-client/asert-rehearsal"]

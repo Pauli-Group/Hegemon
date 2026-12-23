@@ -2780,6 +2780,11 @@ fn validate_leaf_batch_for_profile(
             } else {
                 None
             };
+        // Framing only. Ordinary launch verifiers still reject this carrier.
+        #[cfg(feature = "bridge-deposit-testnet")]
+        let launch_cap = launch_cap.or_else(|| {
+            super::launch_v8_verifier::bridge_deposit::framing_cap(leaf)
+        });
         let framing_profile = if launch_cap.is_some() {
             Poseidon2V8NativeLeafProfile::LaunchMixed
         } else if preflight_poseidon2_production_smza_native_leaf_exact(leaf).is_ok() {

@@ -4,6 +4,9 @@
 //! StateStore jointly own proof validity, anchor history, roots and nullifiers.
 #![allow(dead_code)]
 
+#[cfg(feature = "bridge-deposit-testnet")]
+pub(crate) mod bridge_deposit;
+
 use super::launch_reference::{
     CanonicalLaunchReferences, CheckedLaunchReference, LaunchReferenceContext,
 };
