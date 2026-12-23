@@ -476,6 +476,17 @@ fn encrypted_outputs_with_policy(
     htlc: &relation::PrivateHtlcOpening,
     policy: &relation::PrivatePolicyOpening,
 ) -> Result<Outputs, WalletError> {
+    encrypt_for_relation(source_digest(), reference, requests, mode, treasury, htlc, policy)
+}
+fn encrypt_for_relation(
+    digest: [u8; 48],
+    reference: SpendReference,
+    requests: [OutputRequest; 2],
+    mode: usize,
+    treasury: &relation::TreasuryOpening,
+    htlc: &relation::PrivateHtlcOpening,
+    policy: &relation::PrivatePolicyOpening,
+) -> Result<Outputs, WalletError> {
     let mut rng = OsEntropy(rand::rngs::OsRng);
     let mut notes = [relation::Note::ZERO; 2];
     let mut authorities = [[0; 7]; 2];
@@ -542,7 +553,7 @@ fn encrypted_outputs_with_policy(
         for (b, w) in cb.chunks_exact_mut(8).zip(commitments[slot]) {
             b.copy_from_slice(&w.to_le_bytes());
         }
-        let context = PrivateNoteContext::new(source_digest(), reference.chain_id, slot as u8, cb)
+        let context = PrivateNoteContext::new(digest, reference.chain_id, slot as u8, cb)
             .map_err(|_| invalid("invalid output encryption context"))?;
         let plaintext = p
             .encode(reference.chain_id)
@@ -864,6 +875,9 @@ fn assemble_with_policy(
     drop(adapter);
     Ok(prepared)
 }
+#[cfg(feature = "bridge-deposit-testnet")]
+pub mod bridge_deposit;
+
 /// No secret-bearing field can be read or serialized from this prepared object.
 pub struct PreparedPrivateSpend {
     public: relation::PrivateSpendPublic,
@@ -901,10 +915,13 @@ impl PreparedPrivateSpend {
         Ok(proof)
     }
     fn carrier(&self, proof: &[u8]) -> Result<Vec<u8>, WalletError> {
+        self.carrier_for(source_digest(), proof)
+    }
+    fn carrier_for(&self, digest: [u8; 48], proof: &[u8]) -> Result<Vec<u8>, WalletError> {
         let p = &self.public;
         transport::encode(
             &transport::PublicStatement {
-                relation_digest: source_digest(),
+                relation_digest: digest,
                 chain_id: p.chain_id,
                 reference_parent_hash: p.reference_parent_hash,
                 reference_parent_height: p.reference_parent_height,

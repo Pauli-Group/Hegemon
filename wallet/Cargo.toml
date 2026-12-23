@@ -52,6 +52,7 @@ tempfile = "3"
 proptest = "1"
 
 [features]
+bridge-deposit-testnet = ["transaction-circuit/bridge-deposit-testnet", "protocol-kernel/bridge-deposit-testnet"]
 default = ["rpc-client"]
 rpc-client = ["dep:jsonrpsee-core", "dep:jsonrpsee-http-client", "dep:jsonrpsee-ws-client"]
 # Exposes only the pure retained-lifecycle JSON request projection used by the

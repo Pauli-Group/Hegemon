@@ -1,0 +1,74 @@
+//! Isolated wallet builder. No broadcasting, coin selection or public RPC.
+use super::*;
+use protocol_kernel::bridge::bridge_deposit::{Deposit, LocalRoute, Payment, MAX_ATOMS};
+use transaction_circuit::proof::bridge_deposit as proof;
+
+/// Keeping the prepared spend alive preserves both nullifiers across retries.
+/// Persist the exact public carrier before handing it to a relayer.
+pub struct PreparedDeposit {
+    spend: PreparedPrivateSpend,
+    route: LocalRoute,
+    payment: Payment,
+    deposit: Deposit,
+}
+
+pub fn prepare_deposit(
+    route: LocalRoute,
+    reference: SpendReference,
+    inputs: [SpendInput; 2],
+    change: [OutputRequest; 2],
+    fee: u64,
+    payment: Payment,
+) -> Result<PreparedDeposit, WalletError> {
+    if route.source != reference.chain_id
+        || route.genesis == [0; 32]
+        || route.settlement == [0; 20]
+        || payment.atoms == 0
+        || payment.recipient == [0; 20]
+    {
+        return Err(invalid("invalid local deposit route or payment"));
+    }
+    let debit = fee
+        .checked_add(payment.atoms)
+        .filter(|&v| v <= MAX_ATOMS)
+        .ok_or_else(|| invalid("deposit plus fee exceeds 56 bits"))?;
+    let treasury = empty_treasury();
+    let htlc = Default::default();
+    let outputs = encrypt_for_relation(
+        proof::relation_id(),
+        reference,
+        change,
+        0,
+        &treasury,
+        &htlc,
+        &Default::default(),
+    )?;
+    // First check the private equation with the total debit. The carrier and
+    // public transcript expose only the actual miner fee in the fee field.
+    let mut spend = assemble(reference, debit, inputs, outputs, 0, treasury, htlc)?;
+    spend.public.fee = fee;
+    let deposit = Deposit::derive(route, spend.public.nullifiers, payment).map_err(invalid)?;
+    Ok(PreparedDeposit {
+        spend,
+        route,
+        payment,
+        deposit,
+    })
+}
+
+impl PreparedDeposit {
+    pub fn deposit(&self) -> &Deposit {
+        &self.deposit
+    }
+    pub fn prove(&self) -> Result<Vec<u8>, WalletError> {
+        let p = &self.spend.public;
+        let bytes = proof::prove(p, &self.spend.witness, self.route, self.payment)
+            .map_err(|_| invalid("deposit proof failed"))?;
+        let checked = proof::verify(p, self.route, self.payment, &bytes)
+            .map_err(|_| invalid("deposit proof self-check failed"))?;
+        if checked != self.deposit {
+            return Err(invalid("deposit changed after preparation"));
+        }
+        self.spend.carrier_for(proof::relation_id(), &bytes)
+    }
+}
