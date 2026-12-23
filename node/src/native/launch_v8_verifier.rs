@@ -1583,6 +1583,11 @@ mod tests {
         use super::super::network_profile::{
             DevelopmentCandidateManifest, NativeNetworkManifest, NativeNetworkProfile,
         };
+        // The historical HTLC carrier cap exceeds the development manifest
+        // limit. Exercise the lower of the two limits for each action.
+        let manifest_cap = private_spend_transport::MAX_CARRIER_BYTES;
+        let htlc_cap = manifest_cap.min(smallwood_htlc_transport::MAX_CANDIDATE_CARRIER_BYTES);
+        let rp06_cap = manifest_cap.min(rp06_transport::RP06_CANDIDATE_MAX_PROOF_BYTES);
         let recipient = wallet::RootSecret::from_bytes([0x41; 32])
             .derive()
             .poseidon2_v8_address(0)
@@ -1618,7 +1623,7 @@ mod tests {
                 deactivation_height_exclusive: 100,
                 max_proof_actions_per_block: 8,
                 max_total_proofs: 1_000,
-                max_proof_bytes: smallwood_htlc_transport::MAX_CANDIDATE_CARRIER_BYTES,
+                max_proof_bytes: manifest_cap,
                 stablecoin_genesis_root: [0; 7],
                 note_genesis_root: note_root,
             }),
@@ -1633,7 +1638,7 @@ mod tests {
                 2,
                 launch_candidate::RP06_ACTION_ID,
                 ProofAuthorityClass::Transaction,
-                rp06_transport::RP06_CANDIDATE_MAX_PROOF_BYTES,
+                rp06_cap,
             )
             .is_ok());
         assert!(startup
@@ -1641,7 +1646,7 @@ mod tests {
                 2,
                 launch_candidate::RP06_ACTION_ID,
                 ProofAuthorityClass::Transaction,
-                rp06_transport::RP06_CANDIDATE_MAX_PROOF_BYTES + 1,
+                rp06_cap + 1,
             )
             .is_err());
         assert!(startup
@@ -1649,7 +1654,7 @@ mod tests {
                 2,
                 launch_candidate::HTLC_ACTION_ID,
                 ProofAuthorityClass::Transaction,
-                smallwood_htlc_transport::MAX_CANDIDATE_CARRIER_BYTES,
+                htlc_cap,
             )
             .is_ok());
         assert!(startup
@@ -1657,7 +1662,7 @@ mod tests {
                 2,
                 launch_candidate::HTLC_ACTION_ID,
                 ProofAuthorityClass::Transaction,
-                smallwood_htlc_transport::MAX_CANDIDATE_CARRIER_BYTES + 1,
+                htlc_cap + 1,
             )
             .is_err());
         assert!(startup
