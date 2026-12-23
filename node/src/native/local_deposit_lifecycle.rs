@@ -41,6 +41,27 @@ fn block_at(node: &NativeNode, h: u64) -> NativeBlockMeta {
     node.load_canonical_block_at_height_unverified(h).unwrap()
 }
 
+// A bad commitment must fail the action replay even if the header has real work.
+fn reject_false_message(peer: &NativeNode, mut block: NativeBlockMeta) {
+    assert_eq!(block.parent_hash, peer.best_meta().hash);
+    for nonce in 0u32..256 {
+        block.nonce[..4].copy_from_slice(&nonce.to_le_bytes());
+        let hash = pow_header_from_meta(&block).pow_hash();
+        if native_seal_meets_target(&hash, block.pow_bits) {
+            block.hash = hash;
+            block.work_hash = hash;
+            let err = peer.import_announced_block(block).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("message"),
+                "unexpected rejection: {err:#}"
+            );
+            assert_eq!(peer.best_height(), MATURE);
+            return;
+        }
+    }
+    panic!("could not mine negative fixture at development difficulty");
+}
+
 fn chain(node: &NativeNode) -> Vec<String> {
     (1..=node.best_height())
         .map(|h| {
@@ -173,6 +194,8 @@ fn mined_bridge_round_trip() {
     );
     assert!(node.stage_relayed_pending_action(action.clone()).is_err());
     scan(&wallet, &authority, &deposit);
+    drop(wallet);
+    let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
     let received = wallet.private_spend_notes().unwrap();
     assert_eq!(
         received
@@ -208,16 +231,6 @@ fn mined_bridge_round_trip() {
     for h in 1..=MATURE {
         second.import_announced_block(block_at(&node, h)).unwrap();
     }
-    let mut phantom = deposit.clone();
-    phantom.action_bytes.remove(0);
-    assert!(second.import_announced_block(phantom).is_err());
-    let mut altered = deposit.clone();
-    altered.message_root[47] ^= 1;
-    assert!(second.import_announced_block(altered).is_err());
-    assert_eq!(second.best_height(), MATURE);
-    sync(&node, &second, deposit.height);
-    assert_eq!(second.best_meta(), saved);
-    assert!(store(&second).exact_rows_equal(&store(&node)).unwrap());
     let fork = NativeNode::open(config(&dir.path().join("fork"), &network, None)).unwrap();
     for h in 1..=MATURE {
         fork.import_announced_block(block_at(&node, h)).unwrap();
@@ -225,6 +238,17 @@ fn mined_bridge_round_trip() {
     for _ in 0..8 {
         mine_historical_block(&fork);
     }
+    let mut phantom = block_at(&fork, deposit.height);
+    assert_eq!(phantom.message_count, 0);
+    phantom.message_root = deposit.message_root;
+    phantom.message_count = 1;
+    reject_false_message(&second, phantom);
+    let mut altered = deposit.clone();
+    altered.message_root[47] ^= 1;
+    reject_false_message(&second, altered);
+    sync(&node, &second, deposit.height);
+    assert_eq!(second.best_meta(), saved);
+    assert!(store(&second).exact_rows_equal(&store(&node)).unwrap());
     sync(&fork, &second, deposit.height);
     assert_eq!(second.best_meta(), fork.best_meta());
     assert_eq!(block_at(&second, deposit.height).message_count, 0);

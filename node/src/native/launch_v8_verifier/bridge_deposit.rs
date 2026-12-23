@@ -1,7 +1,7 @@
 //! Testnet-only deposit action and validation against the real V8 state store.
 //! This module is deliberately absent from the public RPC and launch registry.
-//! The local harness handles deposit-only blocks. Live block import must include
-//! the verified plan in its wider native block transaction before activation.
+//! The lower-level harness handles deposit-only blocks. Only the isolated native
+//! node test can include a deposit alongside rewards in a canonical block.
 use super::*;
 use crate::native::{
     genesis_meta_for_network,

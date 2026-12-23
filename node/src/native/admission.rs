@@ -3129,12 +3129,13 @@ pub(crate) fn evaluate_native_mineable_action_admission(
 
 // Recognition alone confers no authority. The launch verifier pins the exact
 // network and rechecks the binding, proof and canonical spend reference.
+#[cfg(all(test, feature = "bridge-deposit-fixtures"))]
 fn is_local_deposit(action_id: u16) -> bool {
-    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
-    if action_id == launch_v8_verifier::bridge_deposit::ACTION {
-        return true;
-    }
-    let _ = action_id;
+    action_id == launch_v8_verifier::bridge_deposit::ACTION
+}
+
+#[cfg(not(all(test, feature = "bridge-deposit-fixtures")))]
+fn is_local_deposit(_: u16) -> bool {
     false
 }
 
