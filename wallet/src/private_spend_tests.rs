@@ -629,6 +629,66 @@ fn private_spend_recovery_restores_change_from_an_older_encrypted_backup() {
 }
 
 #[test]
+fn private_spend_replay_restores_encrypted_change_after_interrupted_suffix() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = stale_change(directory.path());
+    let destination = directory.path().join("checkpointed.wallet");
+    let fresh = WalletStore::recover_private_spend_with_lookahead(
+        &fixture.backup,
+        "test",
+        &destination,
+        "fresh",
+        20,
+    )
+    .unwrap();
+    fresh
+        .ensure_poseidon2_v8_launch_genesis_for_retained_test(context(), [1; 7])
+        .unwrap();
+    let before = std::fs::read(&destination).unwrap();
+    let mut replay = fresh.start_private_spend_replay().unwrap();
+    replay
+        .apply_retained_test(&fixture.received, context())
+        .unwrap();
+    replay
+        .apply_retained_test(&fixture.spent, context())
+        .unwrap();
+    // No complete checkpoint yet. Dropping must not persist the scanned
+    // notes, discovered change index, or an advanced chain tip separately.
+    assert_eq!(std::fs::read(&destination).unwrap(), before);
+    drop(replay);
+    let reopened = WalletStore::open(&destination, "fresh").unwrap();
+    assert_eq!(reopened.poseidon2_v8_tip().unwrap().height, 0);
+    assert_eq!(available(&reopened).atoms, 0);
+    assert_eq!(
+        reopened.private_spend_restore_search().unwrap(),
+        Some((1, 20))
+    );
+    let mut replay = reopened.start_private_spend_replay().unwrap();
+    replay
+        .apply_retained_test(&fixture.received, context())
+        .unwrap();
+    replay
+        .apply_retained_test(&fixture.spent, context())
+        .unwrap();
+    let finished = replay.finish().unwrap();
+    assert_eq!(available(&finished), available(&fixture.live));
+    assert_eq!(
+        finished.private_spend_notes_json(true).unwrap(),
+        fixture.live.private_spend_notes_json(true).unwrap()
+    );
+    drop(finished);
+    let reopened = WalletStore::open(&destination, "fresh").unwrap();
+    assert_eq!(available(&reopened).atoms, 49_999_000);
+    assert_eq!(
+        reopened
+            .next_private_spend_address()
+            .unwrap()
+            .diversifier_index,
+        fixture.change + 1
+    );
+}
+
+#[test]
 fn private_spend_recovery_from_partial_backup_keeps_earlier_gaps_across_reorg() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = stale_change(dir.path());

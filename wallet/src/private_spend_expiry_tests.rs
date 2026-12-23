@@ -113,6 +113,61 @@ fn version(path: &Path) -> u32 {
 }
 
 #[test]
+fn private_spend_replay_preserves_durable_pending_reservation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wallet");
+    let store = wallet(&path, 1);
+    let notes = store.poseidon2_v8_owned_notes().unwrap();
+    let row = candidate(&store, 42, &notes);
+    store
+        .with_private_journal_mut(|state| {
+            state.private_spend_attempts = vec![row.clone()];
+            Ok(())
+        })
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let initial_tip = store.poseidon2_v8_tip().unwrap();
+    let mut replay = store.start_private_spend_replay().unwrap();
+    let next = Poseidon2V8CanonicalBlock {
+        height: initial_tip.height + 1,
+        hash: [77; 32],
+        parent_hash: initial_tip.block_hash,
+        action_bytes: vec![],
+    };
+    replay.apply_retained_test(&next, context()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    drop(replay);
+    let store = WalletStore::open(&path, "test").unwrap();
+    assert_eq!(store.private_spend_attempts().unwrap()[0].id, row.id);
+    assert!(store.private_spend_attempts().unwrap()[0].reservation_active);
+    assert_eq!(
+        store
+            .private_spend_balance()
+            .unwrap()
+            .ordinary_reserved
+            .notes,
+        1
+    );
+    assert_eq!(store.poseidon2_v8_tip().unwrap(), initial_tip);
+    let mut replay = store.start_private_spend_replay().unwrap();
+    replay.apply_retained_test(&next, context()).unwrap();
+    let store = replay.finish().unwrap();
+    drop(store);
+    let store = WalletStore::open(&path, "test").unwrap();
+    assert_eq!(store.poseidon2_v8_tip().unwrap().block_hash, next.hash);
+    assert_eq!(store.private_spend_attempts().unwrap()[0].id, row.id);
+    assert!(store.private_spend_attempts().unwrap()[0].reservation_active);
+    assert_eq!(
+        store
+            .private_spend_balance()
+            .unwrap()
+            .ordinary_reserved
+            .notes,
+        1
+    );
+}
+
+#[test]
 fn expired_batch_releases_twenty_notes_and_revives_holds_on_reorg() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wallet");
