@@ -19,8 +19,8 @@ use protocol_kernel::bridge::{
 use sled::transaction::{ConflictableTransactionError, Transactional};
 use transaction_circuit::proof::bridge_deposit as proof;
 
-const ACTION: u16 = u16::from_le_bytes(*b"BD");
-const MAGIC: &[u8; 8] = b"HGBDAX01";
+pub(crate) const ACTION: u16 = u16::from_le_bytes(*b"BD");
+pub(super) const MAGIC: &[u8; 8] = b"HGBDAX01";
 const PREFIX: usize = 8 + 20 + 8;
 const BINDING: KernelVersionBinding = KernelVersionBinding {
     circuit: ACTION,
@@ -142,20 +142,7 @@ impl Poseidon2V8ExactLeafVerifier for Verifier {
         {
             return Err("deposit outside testnet limits".into());
         }
-        let (payment, carrier) = decode(bytes, self.route.source)?;
-        let p = private_spend_statement(&carrier.public);
-        let refs = self
-            .native
-            .references
-            .as_ref()
-            .ok_or("missing canonical deposit references")?;
-        let checked = refs.validate_private_spend(&p, block)?;
-        for c in carrier.ciphertexts {
-            canonical_private_ciphertext(c)?;
-        }
-        let d = proof::verify(&p, self.route, payment, carrier.proof).map_err(|e| e.to_string())?;
-        let transition =
-            attach_checked_reference(private_spend_transition(startup, &p)?, checked, block)?;
+        let (transition, d, payment) = checked_debit(&self.native, block, bytes, self.route)?;
         self.locks.push(Lock {
             id: d.id(),
             atoms: payment.atoms,
@@ -317,3 +304,124 @@ impl TestnetDeposits {
 
 #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
 mod tests;
+
+fn checked_debit(
+    native: &NativeLaunchVerifier,
+    block: Poseidon2V8BlockContext,
+    bytes: &[u8],
+    route: LocalRoute,
+) -> Result<
+    (
+        Poseidon2V8PublicTransition,
+        protocol_kernel::bridge::bridge_deposit::Deposit,
+        Payment,
+    ),
+    String,
+> {
+    let (payment, carrier) = decode(bytes, route.source)?;
+    let statement = private_spend_statement(&carrier.public);
+    let refs = native
+        .references
+        .as_ref()
+        .ok_or("missing canonical deposit references")?;
+    let checked = refs.validate_private_spend(&statement, block)?;
+    for ciphertext in carrier.ciphertexts {
+        canonical_private_ciphertext(ciphertext)?;
+    }
+    let deposit =
+        proof::verify(&statement, route, payment, carrier.proof).map_err(|e| e.to_string())?;
+    let transition = attach_checked_reference(
+        private_spend_transition(native.startup, &statement)?,
+        checked,
+        block,
+    )?;
+    Ok((transition, deposit, payment))
+}
+
+// Only the isolated node test can select this route. A binary built with
+// --all-features still cannot authorize it on the shared testnet.
+#[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+mod local {
+    use super::*;
+    use protocol_kernel::bridge::bridge_deposit::Deposit;
+
+    pub(crate) fn authorized(
+        startup: LaunchStartup,
+        height: u64,
+        binding: KernelVersionBinding,
+    ) -> bool {
+        startup.is_development_candidate()
+            && startup.is_private_spend_only()
+            && startup.assets.is_none()
+            && startup.recovery.is_none()
+            && startup.chain_id == TESTNET_ROUTE.source
+            && startup.genesis_hash == TESTNET_ROUTE.genesis
+            && hex::encode(startup.manifest_digest) == MANIFEST
+            && startup.active_at(height)
+            && binding == BINDING
+    }
+
+    pub(crate) fn preflight(a: &PendingAction) -> Result<(), String> {
+        let (payment, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
+        let expected = pending(TESTNET_ROUTE.source, payment, carrier.raw)?;
+        if expected.encode() != a.encode() {
+            return Err("noncanonical shielded deposit".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn view(
+        startup: LaunchStartup,
+        height: u64,
+        a: &PendingAction,
+    ) -> Result<NativeLaunchActionView<'_>, String> {
+        if !authorized(startup, height, a.binding)
+            || a.public_args.len() > startup.max_proof_bytes()
+        {
+            return Err("deposit outside local authority".into());
+        }
+        preflight(a)?;
+        let (_, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
+        let statement = private_spend_statement(&carrier.public);
+        require_unchecked_reference_age(startup, height, statement.reference_parent_height, false)?;
+        let transition =
+            private_spend_transition(startup, &statement)?.with_launch_application_hint(height - 1);
+        Ok(NativeLaunchActionView {
+            exact_leaf: &a.public_args,
+            transition,
+            fee: statement.fee,
+        })
+    }
+
+    pub(crate) fn verify_local_leaf(
+        native: &NativeLaunchVerifier,
+        block: Poseidon2V8BlockContext,
+        bytes: &[u8],
+    ) -> Result<Poseidon2V8PublicTransition, String> {
+        if !authorized(native.startup, block.height(), BINDING)
+            || bytes.len() > native.startup.max_proof_bytes()
+        {
+            return Err("deposit outside local authority".into());
+        }
+        checked_debit(native, block, bytes, TESTNET_ROUTE).map(|(t, _, _)| t)
+    }
+
+    // Projection is deterministic and grants no spend authority. The canonical
+    // block contains the lock record. Removing that block removes the lock.
+    pub(crate) fn lock_from_action(
+        a: &PendingAction,
+        height: u64,
+        index: usize,
+    ) -> Result<Lock, String> {
+        preflight(a)?;
+        let (payment, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
+        let d = Deposit::derive(TESTNET_ROUTE, carrier.public.nullifiers, payment)?;
+        Ok(Lock {
+            id: d.id(),
+            atoms: payment.atoms,
+            message: d.message(height, index)?,
+        })
+    }
+}
+#[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+pub(crate) use local::*;

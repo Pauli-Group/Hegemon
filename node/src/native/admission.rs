@@ -3127,7 +3127,21 @@ pub(crate) fn evaluate_native_mineable_action_admission(
     }
 }
 
+// Recognition alone confers no authority. The launch verifier pins the exact
+// network and rechecks the binding, proof and canonical spend reference.
+fn is_local_deposit(action_id: u16) -> bool {
+    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+    if action_id == launch_v8_verifier::bridge_deposit::ACTION {
+        return true;
+    }
+    let _ = action_id;
+    false
+}
+
 pub(crate) fn is_transfer_action(action_id: u16) -> bool {
+    if is_local_deposit(action_id) {
+        return true;
+    }
     matches!(
         action_id,
         ACTION_SHIELDED_TRANSFER_INLINE
@@ -3170,6 +3184,9 @@ pub(crate) fn owns_legacy_ciphertext_da_rows(action: &PendingAction) -> bool {
 }
 
 pub(crate) fn is_poseidon2_v8_action(action: &PendingAction) -> bool {
+    if action.family_id == FAMILY_SHIELDED_POOL && is_local_deposit(action.action_id) {
+        return true;
+    }
     action.family_id == FAMILY_SHIELDED_POOL
         && matches!(
             action.action_id,
@@ -3361,6 +3378,9 @@ pub(crate) fn ensure_native_v3_active_action_route_ids(
         return Err(anyhow!(
             "candidate artifact route is decode-compatible but inactive under native V3"
         ));
+    }
+    if family_id == FAMILY_SHIELDED_POOL && is_local_deposit(action_id) {
+        return Ok(());
     }
     if family_id == FAMILY_SHIELDED_POOL && action_id == SMALLWOOD_V5_TRANSPORT_ACTION_ID {
         return Err(anyhow!(
@@ -4535,6 +4555,14 @@ pub(crate) fn bridge_messages_from_actions(
 ) -> Result<Vec<BridgeMessageV1>> {
     let mut messages = Vec::new();
     for action in actions {
+        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        if action.family_id == FAMILY_SHIELDED_POOL && is_local_deposit(action.action_id) {
+            let lock = launch_v8_verifier::bridge_deposit::lock_from_action(
+                action, source_height, messages.len(),
+            ).map_err(|e| anyhow!("deposit projection: {e}"))?;
+            messages.push(lock.message);
+            continue;
+        }
         if action.family_id != FAMILY_BRIDGE || action.action_id != ACTION_BRIDGE_OUTBOUND {
             continue;
         }
@@ -4749,7 +4777,9 @@ pub(crate) fn transfer_action_scope_valid(action: &PendingAction) -> bool {
     if is_native_recovery_action(action) {
         return native_recovery_action_scope_valid(action);
     }
-    if action.family_id == FAMILY_SHIELDED_POOL && action.action_id == PRIVATE_SPEND_ACTION_ID {
+    if action.family_id == FAMILY_SHIELDED_POOL
+        && (action.action_id == PRIVATE_SPEND_ACTION_ID || is_local_deposit(action.action_id))
+    {
         return action.anchor == [0u8; 48]
             && action.nullifiers.is_empty()
             && action.commitments.is_empty()

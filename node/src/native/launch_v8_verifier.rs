@@ -682,6 +682,11 @@ impl LaunchStartup {
         family_id: u16,
         action_id: u16,
     ) -> bool {
+        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        if action_id == bridge_deposit::ACTION {
+            return family_id == FAMILY_SHIELDED_POOL
+                && bridge_deposit::authorized(self, height, binding);
+        }
         if family_id != FAMILY_SHIELDED_POOL {
             return false;
         }
@@ -816,6 +821,10 @@ impl<'a> NativeLaunchActionView<'a> {
             || action.candidate_artifact.is_some()
         {
             return Err("launch outer route/lifetime or forbidden legacy fields".into());
+        }
+        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        if action.action_id == bridge_deposit::ACTION {
+            return bridge_deposit::view(startup, height, action);
         }
         startup.require_profile_action(action.action_id)?;
         let (view, hashes, sizes) = match action.action_id {
@@ -1479,6 +1488,10 @@ impl NativeLaunchVerifier {
             .references
             .as_ref()
             .ok_or("launch exact verification requires canonical reference checkpoints")?;
+        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        if exact.starts_with(bridge_deposit::MAGIC) {
+            return bridge_deposit::verify_local_leaf(self, block, exact);
+        }
         if exact.get(..8) == Some(private_spend_transport::MAGIC.as_slice()) {
             let carrier =
                 private_spend_transport::decode_exact(self.startup.private_spend_context()?, exact)
