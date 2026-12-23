@@ -127,6 +127,16 @@ Say each transaction supports up to:
 
 per proof. Use fixed `M, N` for the base circuit, recursion if you need more.
 
+### Local testnet deposit relation
+
+The [development experiment](docs/BRIDGE_DEPOSIT_TESTNET.md) uses a separate
+proof of `inputs = change + fee + locked atoms`. The balance input is a checked
+56-bit total debit. The transcript commits separately to the real fee, lock
+amount and complete destination intent. The verifier constrains the ordinary
+mode and excludes bounded policies and secret disclosure. It derives the
+message only after checking the proof. The native plan then checks both
+nullifiers and the ordered message root before commit.
+
 ### 1.1 Data model
 
 A **note** is conceptually:

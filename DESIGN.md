@@ -147,6 +147,14 @@ cannot widen that interval or install authority. Production capability registrie
 remain empty; the approved source integration still needs its affected compiler,
 policy and genuine unchanged-carrier lifecycle checks.
 
+### Testnet-only shielded deposits
+
+The opt-in [local bridge experiment](docs/BRIDGE_DEPOSIT_TESTNET.md) adds an
+ordinary shielded spend with a protocol-controlled lock. The candidate verifies
+a destination-bound debit against the shared V8 note history and stores the lock
+and change atomically. It only targets local EVM chain 31337. Public release
+routes, mainnet authority and the legacy bridge remain unchanged.
+
 ### v0.12.3 maintenance distribution
 
 The maintenance decision is scoped to the unchanged native source and network

@@ -7,13 +7,15 @@ A holder of ordinary shielded HGN should be able to lock 100,000,000 test atoms 
 ## Progress
 
 - [x] 2026-12-23. Selected v0.12.3 (da3923ea), inspected the existing private spend, action routing and message roots.
-- [ ] Implement an opt-in testnet message encoder and a separate spend proof that commits to the payout.
-- [ ] Exercise native action validation with genuine spend data, duplicate and forged inputs, replay and rollback.
-- [ ] Confirm the running testnet identity and prepare a coordinated activation. Leave the public release registry unchanged.
+- [x] 2026-12-23. Implemented the message encoder, separate ordinary spend proof and encrypted wallet change.
+- [x] 2026-12-23. Checked the public development manifest, chain ID, spend relation and genesis of testnet.hegemonprotocol.com over HTTPS. Reconstructed genesis locally.
+- [x] 2026-12-23. Verified a real deposit proof in the native store, including rejection tests, replay, atomic failure and rollback.
+- [x] 2026-12-23. Checked the emitted message with the bridge Solidity library on a disposable Anvil chain.
+- [ ] Future network integration. Confirm the deployed binary revision, finish mixed block import and wallet sync, rehearse replay and coordinate an activation. Keep the release registry unchanged.
 
 ## Surprises & Discoveries
 
-The default branch predates v0.12.0. The published testnet configuration in this checkout describes the old 0.11 chain. Neither identifies a new private testnet. Hegemon also pins the ordinary proof identity to source bytes including the transaction library root and Cargo.lock. Check the digest against config/mainnet/0.12/smzl.pins.json.
+The default branch predates v0.12.0. The published testnet configuration in this checkout describes the old 0.11 chain. Neither identifies a new private testnet. Hegemon also pins the ordinary proof identity to source bytes including the transaction library root and Cargo.lock. The public testnet ordinary proof digest matches config/mainnet/0.12/smzl.pins.json. Its node reports a development candidate with only private spends enabled and up to eight proof actions per block. The HTTPS RPC omits the binary version. A legacy authority test used a larger HTLC byte limit than a valid development manifest allows. The test now checks the lesser of each route limit and the manifest limit. Runtime limits did not change.
 
 ## Decision Log
 
@@ -21,7 +23,7 @@ Use the dedicated bridge-deposit-testnet feature. Keep the launch registry and o
 
 ## Outcomes & Retrospective
 
-The next proof of progress is a successful local round trip and rejection when the debit or payment changes. No release or deployment is implied.
+The wallet authorized a 100,000,000 atom deposit with a 2,000 atom fee and 29,998,000 atoms of encrypted change. The store rejected a redirected payout with a recomputed root and restored both spent markers on rollback. The same payment retained its ID when included at a new height. The Anvil probe matched the ID and rejected both amount and root mutations. The header and rewards were synthetic. Live inclusion, authenticated ancestry and minting are separate work.
 
 ## Context and Orientation
 
@@ -33,7 +35,21 @@ Derive the payout identifier and intent from the fixed source network, two nulli
 
 ## Concrete Steps
 
-From the repository root use Rust 1.91.1. Run cargo test --locked -p protocol-kernel --features bridge-deposit-testnet bridge_deposit, then cargo test --locked -p transaction-circuit --features bridge-deposit-testnet,private-spend-dev-artifacts --lib bridge_deposit. Run the native node tests below after adding the action. Use temporary in-memory fixtures, never an operator wallet.
+From the repository root use Rust 1.91.1. Use temporary databases and disposable keys.
+
+    set -eo pipefail
+    cargo check --locked -p hegemon-node --lib
+    cargo check --locked -p hegemon-node --lib --features bridge-deposit-testnet
+    cargo test --locked -p protocol-kernel --lib --features bridge-deposit-testnet
+    cargo test --release --locked -p transaction-circuit --features bridge-deposit-testnet,private-spend-dev-artifacts --lib bridge_deposit -- --include-ignored
+    cargo test --release --locked -p hegemon-node --features bridge-deposit-fixtures --lib native::launch_v8_verifier::tests::
+    cargo test --release --locked -p hegemon-node --features bridge-deposit-fixtures --lib bridge_deposit -- --include-ignored --nocapture 2>&1 | tee target/deposit-test.log
+
+The last command emits one public M4_RECEIPT. For the Solidity check use a trusted sibling checkout of willpiam/hegemon-ethereum-bridge revision c94e604 with its verifier dependencies installed by scripts/verifier.sh in the implementation directory. Put Anvil, Cast and Solidity 0.8.30 on PATH. From the Hegemon root run
+
+    python3 scripts/test_bridge_deposit_anvil.py ../hegemon-ethereum-bridge/hegemon-to-ethereum-relay-implementation target/deposit-test.log
+
+Expect the probe on 31337 to accept the same deposit ID and reject the changed amount and root.
 
 ## Validation and Acceptance
 
@@ -51,4 +67,4 @@ Do not publish witness secrets. Public fixtures can include message bytes, hashe
 
 Use the existing BLAKE3 message framing, the existing Smallwood proof engine, the kernel BridgeMessageV1 and the node's native shielded pool. No additional cryptographic dependencies are required.
 
-Initial plan recorded on 2026-12-23 to keep candidate validation separate from network activation.
+Recorded and updated on 2026-12-23. The running development manifest replaced the initial disposable identity so the tests detect a wrong network before activation. See docs/BRIDGE_DEPOSIT_TESTNET.md for the public pins and activation boundaries.
