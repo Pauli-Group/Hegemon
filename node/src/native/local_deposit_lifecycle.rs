@@ -220,7 +220,6 @@ fn mined_bridge_round_trip() {
     for _ in 0..6 {
         mine_historical_block(&node);
     }
-    let original = chain(&node);
     let saved = node.best_meta();
     drop(node);
     let node = NativeNode::reopen_after_sled_release_for_test(cfg).unwrap();
@@ -236,7 +235,7 @@ fn mined_bridge_round_trip() {
         fork.import_announced_block(block_at(&node, h)).unwrap();
     }
     for _ in 0..8 {
-        mine_historical_block(&fork);
+        mine_after_interval(&fork, 30_000);
     }
     let mut phantom = block_at(&fork, deposit.height);
     assert_eq!(phantom.message_count, 0);
@@ -281,7 +280,7 @@ fn mined_bridge_round_trip() {
             .unwrap()
             .is_some());
     }
-    let moved = mine_historical_block(&second);
+    let moved = mine_after_interval(&second, 30_000);
     let moved_lock =
         lock_from_action(&decode_block_actions(&moved).unwrap()[0], moved.height, 0).unwrap();
     assert_eq!(moved_lock.id, lock.id);
@@ -297,7 +296,43 @@ fn mined_bridge_round_trip() {
     for _ in 0..6 {
         mine_historical_block(&second);
     }
+    // A second observer is still on the original fork at 132. The competing
+    // window at 120..129 took 270s, so height 130 gets a harder target.
+    // Work through 130 is 262, then 266 at 131, overtaking 132's 264.
+    while node.best_height() < 132 {
+        mine_historical_block(&node);
+    }
+    let original = chain(&node);
     let alternate = chain(&second);
+    let longer = node.best_meta();
+    assert_eq!(longer.height, 132);
+    assert_eq!(block_at(&second, 130).pow_bits, 0x2039_9999);
+    assert!(block_at(&second, 130).cumulative_work < longer.cumulative_work);
+    assert!(block_at(&second, 131).cumulative_work > longer.cumulative_work);
+    // A restarted observer has no process-local checkpoint for height 120.
+    // Normal sync performs full replay on a cache miss. An announcement
+    // alone must never confer trust in the disk checkpoint.
+    let import_page = |first: u64, last: u64| {
+        let page: Vec<_> = (first..=last).map(|h| block_at(&second, h)).collect();
+        let progress = NativeSyncResponseImportProgress::new(page.len());
+        let report =
+            import_native_sync_response_blocks(&node, page, second.best_height(), progress, false);
+        if let Some(failure) = report.failure {
+            panic!("sync failed at {}: {}", failure.height, failure.error);
+        }
+        assert!(!report.progress.stopped_on_missing_parent);
+    };
+    import_page(deposit.height, 130);
+    assert_eq!(node.best_meta(), longer);
+    assert!(node
+        .header_by_hash(&block_at(&second, 130).hash)
+        .unwrap()
+        .is_some());
+    import_page(131, 131);
+    assert_eq!(node.best_meta(), block_at(&second, 131));
+    sync(&second, &node, 132);
+    assert!(store(&node).exact_rows_equal(&store(&second)).unwrap());
+    eprintln!("bridge shorter fork won at 131 against 132");
     eprintln!(
         "bridge replayed and reorganized {} -> {}",
         deposit.height, moved.height

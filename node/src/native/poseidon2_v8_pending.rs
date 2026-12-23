@@ -45,6 +45,14 @@ pub(crate) struct Poseidon2V8PendingAction {
     transition: Poseidon2V8PublicTransition,
 }
 
+fn private_spend_frame(leaf: &[u8]) -> bool {
+    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+    if super::launch_v8_verifier::bridge_deposit::framing_cap(leaf).is_some() {
+        return true;
+    }
+    super::native_proof_binding::preflight_private_spend_args(leaf).is_ok()
+}
+
 impl Poseidon2V8PendingAction {
     pub(crate) fn new(
         action_id: ActionId48,
@@ -52,9 +60,6 @@ impl Poseidon2V8PendingAction {
         exact_native_leaf: &[u8],
         transition: Poseidon2V8PublicTransition,
     ) -> Self {
-        let private_frame = super::native_proof_binding::preflight_private_spend_args(exact_native_leaf).is_ok();
-        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
-        let private_frame = private_frame || super::launch_v8_verifier::bridge_deposit::framing_cap(exact_native_leaf).is_some();
         Self {
             action_id,
             encoded_bytes: canonical_encoded_bytes,
@@ -70,7 +75,7 @@ impl Poseidon2V8PendingAction {
                 transaction_circuit::asset_recovery_wire_v1::MAX_SPEND_ACTION_BYTES + NATIVE_ASSET_SPEND_MAX_PENDING_OUTER_BYTES_V1
             } else if transaction_circuit::asset_recovery_wire_v1::decode_admin_ref(exact_native_leaf).is_ok() {
                 transaction_circuit::asset_recovery_wire_v1::MAX_ADMIN_ACTION_BYTES + NATIVE_ASSET_ADMIN_MAX_PENDING_OUTER_BYTES_V1
-            } else if private_frame {
+            } else if private_spend_frame(exact_native_leaf) {
                 protocol_shielded_pool::private_spend_transport::MAX_CARRIER_BYTES + super::POSEIDON2_V8_MAX_PENDING_ACTION_OUTER_BYTES
             } else if protocol_shielded_pool::rp06_transport::preflight_rp06_native_leaf_exact(exact_native_leaf).is_ok() {
                 protocol_shielded_pool::rp06_transport::RP06_CANDIDATE_MAX_INLINE_BYTES + super::POSEIDON2_V8_MAX_PENDING_ACTION_OUTER_BYTES

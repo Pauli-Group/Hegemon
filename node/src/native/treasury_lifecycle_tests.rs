@@ -103,19 +103,14 @@ fn mine(node: &NativeNode) -> NativeBlockMeta {
 }
 
 fn mine_historical_block(node: &NativeNode) -> NativeBlockMeta {
+    mine_after_interval(node, HISTORICAL_BLOCK_INTERVAL_MS)
+}
+
+fn mine_after_interval(node: &NativeNode, interval_ms: u64) -> NativeBlockMeta {
     let mut work = node.prepare_work().unwrap();
     let parent = node.best_meta();
     assert_eq!(work.parent_hash, parent.hash);
-    work.timestamp_ms = node
-        .config
-        .network
-        .genesis_timestamp_ms()
-        .checked_add(
-            work.height
-                .checked_mul(HISTORICAL_BLOCK_INTERVAL_MS)
-                .unwrap(),
-        )
-        .unwrap();
+    work.timestamp_ms = parent.timestamp_ms.checked_add(interval_ms).unwrap();
     assert!(work.timestamp_ms > parent.timestamp_ms);
     assert!(
         work.timestamp_ms
@@ -148,7 +143,7 @@ fn mine_historical_block(node: &NativeNode) -> NativeBlockMeta {
         consensus_light_client::BITCOIN80_VERSION,
     );
     work.pre_hash = header.pre_hash();
-    let seal = mine_native_rounds(work.clone(), 0, 64)
+    let seal = mine_native_rounds(work.clone(), 0, 256)
         .seal
         .expect("bounded scheduled-target PoW search");
     let block = node
