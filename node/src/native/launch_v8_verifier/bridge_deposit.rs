@@ -27,6 +27,24 @@ const BINDING: KernelVersionBinding = KernelVersionBinding {
     crypto: wire::CRYPTO_SUITE,
 };
 
+// Public development network reported by testnet.hegemonprotocol.com. Check
+// all three against the validated manifest and locally reconstructed genesis.
+// A new testnet or destination requires an explicit review of these pins.
+const MANIFEST: &str = "a84eb334d9a90b36c0bdc9292647371d07bb8c44ae2f8afa16048c055996aaeef45810fc0ae95fbae4d0ffee5e66109510aaccd684bfec0997db3804d4958249";
+fn testnet_route() -> LocalRoute {
+    fn bytes<const N: usize>(s: &str) -> [u8; N] {
+        let mut value = [0; N];
+        hex::decode_to_slice(s, &mut value).expect("fixed deposit pin");
+        value
+    }
+    LocalRoute {
+        source: bytes("c76f13d908fd004f83314f759ac46ac5cb8ecb66a558fdc8d4d2f013e87bfe86"),
+        genesis: bytes("4a815cc3651a6c042e6b088b7aaeba73eb9328792cd8bb242a909e1eab99c279"),
+        // First contract of the default local Anvil deployer, chain 31337.
+        settlement: bytes("5fbdb2315678afecb367f032d93f642f64180aa3"),
+    }
+}
+
 fn decode(
     bytes: &[u8],
     source: [u8; 32],
@@ -177,9 +195,9 @@ impl TestnetDeposits {
         route: LocalRoute,
     ) -> Result<Self, String> {
         if network.profile() != NativeNetworkProfile::Development
+            || network.manifest_digest().map(hex::encode).as_deref() != Some(MANIFEST)
+            || route != testnet_route()
             || network.chain_id() != route.source
-            || route.settlement == [0; 20]
-            || route.genesis == [0; 32]
         {
             return Err("deposit testnet identity required".into());
         }

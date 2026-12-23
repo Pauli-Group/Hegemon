@@ -1,8 +1,5 @@
 use super::*;
-use crate::native::{
-    native_submit_action_route_supported,
-    network_profile::private_spend_only_development_candidate_manifest,
-};
+use crate::native::native_submit_action_route_supported;
 use protocol_kernel::bridge::bridge_deposit::Deposit;
 use transaction_circuit::{
     private_spend::{note_commitment, set_note_owner, Note},
@@ -25,22 +22,13 @@ const PAYMENT: Payment = Payment {
 const FEE: u64 = 2_000;
 const CHANGE: u64 = 29_998_000;
 fn network() -> (NativeNetworkIdentity, LocalRoute) {
-    let address = RootSecret::from_bytes([97; 32])
-        .derive()
-        .poseidon2_v8_address(0)
-        .unwrap()
-        .shielded_address()
-        .encode()
-        .unwrap();
-    let manifest = private_spend_only_development_candidate_manifest(&address).unwrap();
-    let bits = manifest.pow_bits;
+    let manifest = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/testdata/bridge-deposit/development-manifest.json"
+    )))
+    .unwrap();
     let network = NativeNetworkIdentity::from_manifest(manifest).unwrap();
-    let route = LocalRoute {
-        source: network.chain_id(),
-        genesis: genesis_meta_for_network(bits, &network).unwrap().hash,
-        settlement: [0x40; 20],
-    };
-    (network, route)
+    (network, testnet_route())
 }
 
 #[test]
@@ -49,6 +37,18 @@ fn restricted_to_explicit_local_testnet() {
     let (n, r) = network();
     assert!(TestnetDeposits::open(&db, &NativeNetworkIdentity::legacy(), r).is_err());
     assert!(TestnetDeposits::open(&db, &NativeNetworkIdentity::development(), r).is_err());
+    // Even a consistent, private-only development fork with its own valid
+    // genesis and matching route must not inherit the testnet's authority.
+    let mut other = n.manifest().unwrap().clone();
+    other.genesis_timestamp_ms += 1_000;
+    let bits = other.pow_bits;
+    let fork = NativeNetworkIdentity::from_manifest(other).unwrap();
+    let alternate = LocalRoute {
+        source: fork.chain_id(),
+        genesis: genesis_meta_for_network(bits, &fork).unwrap().hash,
+        ..r
+    };
+    assert!(TestnetDeposits::open(&db, &fork, alternate).is_err());
     assert!(TestnetDeposits::open(
         &db,
         &n,
@@ -207,6 +207,24 @@ fn wallet_to_native_lock_replay_and_reorg() {
     inflated.fee += PAYMENT.atoms;
     inflated.tx_hash = pending_action_hash(&inflated);
     assert!(local.apply(block, &[inflated], 1, root).is_err());
+    // A relayer can recompute the carrier ID and the header root. Neither
+    // authorizes a different payment using someone else's valid spend proof.
+    let redirect = Payment {
+        recipient: [0x51; 20],
+        ..PAYMENT
+    };
+    let redirected = pending(r.source, redirect, &raw).unwrap();
+    let forged_msg = Deposit::derive(r, carrier.public.nullifiers, redirect)
+        .unwrap()
+        .message(121, 0)
+        .unwrap();
+    assert!(local
+        .apply(block, &[redirected], 1, bridge_message_root(&[forged_msg]))
+        .is_err());
+    let dup_root = bridge_message_root(&[msg.clone(), deposit.message(121, 1).unwrap()]);
+    assert!(local
+        .apply(block, &[action.clone(), action.clone()], 2, dup_root)
+        .is_err());
     let mut altered = raw.clone();
     altered[wire::FIXED_BYTES + 10] ^= 1;
     let forged = pending(r.source, PAYMENT, &altered).unwrap();
@@ -278,5 +296,19 @@ fn wallet_to_native_lock_replay_and_reorg() {
     let fresh = TestnetDeposits::open(&freshdb, &n, r).unwrap();
     fund(&fresh, note);
     assert!(fresh.apply(block, single, 1, wrong).is_err());
+    // Force a late journal failure after preparing a valid note-state update.
+    fresh.journal.insert(hash(121), b"conflict").unwrap();
+    assert!(fresh
+        .apply(block, single, 1, root)
+        .unwrap_err()
+        .contains("deposit journal conflict"));
+    assert_eq!(fresh.state.note_tip().unwrap(), before);
+    assert!(marks
+        .iter()
+        .all(|m| !fresh.state.is_nullifier_spent(*m).unwrap()));
+    assert_eq!(
+        &*fresh.journal.remove(hash(121)).unwrap().unwrap(),
+        b"conflict"
+    );
     assert_eq!(fresh.apply(block, single, 1, root).unwrap(), locks);
 }

@@ -1,0 +1,58 @@
+{
+  "development_candidate": {
+    "activation_height": 1,
+    "deactivation_height_exclusive": 5000001,
+    "max_proof_actions_per_block": 8,
+    "max_proof_bytes": 177632,
+    "max_total_proofs": 5000000,
+    "note_genesis_root": [
+      3013021922057677145,
+      1646436993411294138,
+      17930985046722462302,
+      4040104963526763525,
+      8044768705513318970,
+      5501470279516072626,
+      9669143789627659081
+    ],
+    "private_spend_only": true,
+    "private_spend_source": {
+      "relation_digest": "8773b7382914c59d3480369b63b9a180f9676735a23560b6b21f546c640b04d6a0386514290e5c08132fbcc28ca2dc3dfcf3ec187f2877bef83434bad95f8411",
+      "transport_identity": [
+        1,
+        0,
+        12,
+        0,
+        7,
+        0,
+        1,
+        0,
+        15,
+        0,
+        8,
+        0,
+        2,
+        12,
+        1,
+        0
+      ]
+    },
+    "stablecoin_genesis_root": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "funding_address": "shca1q5rsqqqqqqqx8n29nmrpu0utfeux49smknj40sp2kzfmezdpdewaujvy0gcz9yd0zdk4kgw6706zg5y93njug42lu3y6y550dfxjejnjsrmrhqw40ynl9lgrjxejd3aptvy3j6qg4tzrrkdzdx0p2g8l0zxpv7vunnwegmj9fp6ce9kv0jr3qm6ke030xmz4e96ka4ywj6rrdukct3n02cpm4z93g3n0lfztfxspxvlhq4yhtve6rvnmj69pz4p802hpzf4j7ktzalyeg9mkc3v94xapeqgvcy9gh3kgjnr4n7mn5ue8yus483vc4ap0vv78ndzvn70vz8e3vq4cz6kdhxtckrr298e0rg8qazeevsqu2v2xsugcw779veqgsypwqy3exay3kzs84kpykpjge3m2dq32k72qhq7qcgaeptwps44k80r94jjq3whf2qfzzr0f3gnxv6kt87s4gyekgwjwppn9szyrucqqwm3ypw2zz8cfpqc0xjq42gp3g7jsgy8tvzn9hy4c2dj5zxcw3kfy8ts3n9jxfvg2vvcp5d988d5sv8uhecvnv76g4f8tns7d2fkyf2ngpsflpnsawpj4qxf0n7k809j4s6z8pjcv8gnqeznuhven4fxjnkugyjdadphvcdnptd4x0gajwfkuk700f2m2tdckx762syvxjfrqcnlk52n68sk2mv7qdnt23pu3ymn4qjsnclxvmsftzdrv9fywpjf47v2u32ae04n5urln4lfzsvfnd3nj069ru9frxz082pt3y093vd2zmwfy0utq5fvr3qm7qfd44q8f66ccpk56fxv53wwhgvfwx3esynyqn5syesrxfu7ftfcx67xplwty3zgjc3rkf09szwk6u4v38pk27swgxz9q4uahkxja2n9rz36jntz58tdq8sl79p37g6jtw9fcg6rvu4rp47qr26v52628pz23atmxmxz43w7ctz2fz44spet7mxwquzqty542zxjqr2cuxfqa94mxs595vnph5kc8g9s764qn7tcqxjjp3ykqzxhkdrydzqq6pwzuazstkrqz8tvtg3vc8jr5elg4uycegqmd5jngx7dys5z8fnaj48hrxla0w7d5efz80suvsujf7afr2757ffl7cxu98sra79tgq7wxj73dy2qsfs4dzlzzhddkfn8p82g4v36mvas8ejqqrn7f247ee7gdcqmdpvs993uvuhc8765gvt7xjtfn2cxmstxtwxm2mnann975tppgzeewnsdx92zgf4lzhqcgqa2fntqmmkvnymn3ryqe88plxqa7xgmslwgacsse3ycp092ryyd9aqapy6r6sk9svulmyxsp8yj9uggghpp4kd66tne45gzj9v4t3gktzfj674jjg5nmvfqnh3rdweentddmfqf3yaszq4u5xn8gf2s664xwvu59g03g48wkxv8pksw6hnyld7nx9ls5j032e95scgu2caz9d2kgz6tzg8ysj9q7x9yr595a93vs0ke2fy9t8z6gwe9yey3fc2xzgse49lwc9d7elgwjvp23wfu3egagqndfgcvc9p8xmetkkfx8zav296tcg49rn2uquhrn3eseadmfn0pavf2hh0rq0yw2t05zvrrr2p74qa97qu6tqk2cmsru6gxys23d8rjc8x4v5gut5anm7l6rgr079wa4hrqaa2qg9ed9azj34jx0xvq02kfde9gxrhv8qamkvypkffayfw4fhjs4y4quaku6ve4k53glye3sg96v2vnmrgkj49xv52hvc2524xr7dejy2qfnxrnxnvfm77ah9z9ellr2evhjk279xu96krp6k35xxdyr5usfsetupqpp3gqapxndd6mz5y8my7ewjhdfyczsp5ddndrz2vv8hvfvnjdjzz3evfnylvje8x3pdkzcjg9lu7xfrzdy2weqzylcrugw3879m0xdcf4e8f4nuhqs3qjpxgcvu7pm2jjx3xj62vqj5l8znsx65gxague9l9r5zr2k2hvxgj3q2y9xss5kk0jqruet8mmrzpdyxse0xje07h389h6hk0474tgvyq0jup9nx5xgtg5kpcl8ptrpkxgg3d5udyn3c6xt4yay4wn9exemcqzrt9sqxp7h0cp62uqptpkzkguc7scj0ghjdfpjy0yh8s38h2yswe5tn5un3pjxh8cfuzlrnqyskm2sp8zhff6askgrywzn0vq9mw6nuyy3tt7k8sujzv0fz6j5uleczw2kgygg2wtmtpa07efmf9n2psk28mdnggydj7t7t2mzyppvzg94tm2f2psayayrfkxqz34k6ew4nfjl8rquzufe0zdafyjeyk6rhvfd3gfz2vnpfgzav22txm8qhnus2884hquzeqsxzwn607m4t5m4tge2cqz7pgxg3k9v6p86qxtwtrgyjzect6m6lxyk8j4gcruan8dx73g9ge6nkm366j45zrumglpeuysmmk7xyw950w92ekvz3wl9sg9v4yryeljj7j5yk6w5csmaskz4khpfdqsqnyg3p2k33gc6l9us73zmmdvgdcry5azrwe68v702d8yd6urqh74twpxw08g6fvdf037tu6qfcy9vs26fa0088jedd0huzf0v8q6pw5rwq4e72kp",
+  "funding_subsidy_denominator": 5,
+  "funding_subsidy_numerator": 1,
+  "genesis_timestamp_ms": 1797720495000,
+  "launch_reference_rules_hash": "0x2aaa99eee7bafb643aadd083d7dac30660030473bc1ca95d561feee7f8003af4",
+  "pow_bits": 545259519,
+  "profile": "development",
+  "rules_hash": "0xa08fc9ec383eec2bff554c64085bed809160241b89cee84cf2c8f27170a7e41f",
+  "schema": "hegemon.native.network-manifest.v1"
+}
