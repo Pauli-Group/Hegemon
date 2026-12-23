@@ -80,6 +80,28 @@ Unlike lookahead, this explicitly registers and reserves every index from 50 thr
 
 A new timestamped attempt, a nonempty restore search or a connected wallet birthday writes encrypted format V22. Upgrade all readers of the same file first. Older readers cannot open V22. Existing V20 and V21 files remain readable and old attempts have an unknown creation time.
 
+#### Interrupted private-spend recovery
+
+Ordinary `private-spend` sync and restore scan every block and keep the
+writer lock, but no longer rewrite the entire encrypted journal after every
+historical block. A complete checked prefix is saved after at least 32 blocks,
+or one 256th of the last saved height when that is larger. The final target's
+height and hash are rechecked before saving the remaining prefix and returning
+success. Progress output can be ahead of the last durable checkpoint. Resume
+an interrupted operation on the same encrypted file; at most one checkpoint
+interval of checked history is lost, and a detached checkpoint is rolled back
+to the canonical common ancestor before continuing. All recovered notes,
+address discoveries and reconciled reservations are saved together. New
+payment preparation and submission still require the synced, durable store;
+the private-spend replay handle cannot issue addresses or submit actions.
+
+No wallet format, node RPC, network identity or consensus rule changes. This
+optimization applies to the exclusive private-spend CLI recovery and send
+paths, including the operator app using that CLI. The shared legacy
+`wallet node-sync` / walletd mirror still writes its native blocks
+individually. In-memory journal costs and actual recovery time still need
+large-history benchmarks.
+
 ### Ordinary transfers to a solo payout schedule
 
 Use the [French Linux instructions](RECUPERATION_SOLO_FR.txt) or the commands below. Close other writers. Use a disposable copy of the latest encrypted full wallet and its original schedule file. Keep both the original and backups private. The local node must be trusted, synchronized, and on the verified chain. Run `status` on the copy first. Use a numeric loopback HTTP endpoint with a port. The schedule height is the absolute address selector. The inclusive scan start is the earliest possible payment block and defaults to 1. A scan starting later cannot find earlier payments.

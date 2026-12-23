@@ -716,6 +716,34 @@ covers both pages. Fixture generation is excluded.
     cargo test --locked -p hegemon-node --lib shallow_sync_
     cargo test --locked -p hegemon-node --lib native::service::shallow_sync_tests::shallow_sync_h2691_single_replacement -- --exact --ignored --nocapture
 
+#### Exclusive private-spend recovery checkpoint scaling
+
+For disposable-wallet regression checks run:
+
+    cargo test --locked -p wallet --lib private_spend_replay
+    cargo test --locked -p wallet --bin private-spend
+    cargo test --locked -p wallet --test private_spend_app
+
+The replay guard moves the exclusive wallet into an operation which can only
+apply validated blocks and publish complete checkpoints. No mutation exposing
+spending or address issuance is available while checkpoint writes are
+deferred. A failed transition or write invalidates the handle; dropping it
+does not save the unpublished suffix. The CLI verifies the final target
+against the same trusted node before finishing. This changes persistence
+frequency only, not the block checks or ownership scan.
+
+For a journal containing at least 64 bytes of block hashes per block, writing
+it at every height through 100,000 blocks writes at least 320,003,200,000
+bytes. Checkpoint intervals max(32, floor(saved_height / 256)) and an exact
+final checkpoint instead write 1,586,851,968 bytes of those same hash fields
+in 902 snapshots (excluding initialization), or 16,439,350,528 bytes in
+1,493 snapshots through a million blocks. These are deterministic byte-count
+models, not full serialized bytes, elapsed time or hardware measurements.
+The full mirror still clones its prior state per validated block; further
+memory/CPU work and shared wallet daemon persistence are separate from this
+exclusive CLI change. Verify crash/reorg recovery and retained reservations
+before any release using the reviewed wallet-only qualification process.
+
 #### Wallet status and sync in v0.12.1
 
 `wallet status` uses `WalletStore::private_spend_balance` for the pinned

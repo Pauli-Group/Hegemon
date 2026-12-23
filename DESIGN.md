@@ -1746,6 +1746,17 @@ The repository now contains a `wallet` crate that wires these ideas into code:
 
 Integration tests in `wallet/tests/cli.rs` exercise those CLI flows, so anyone can watch address derivation, note encryption, and viewing-key-based balance recovery stay compatible with the proving system.
 
+The exclusive `private-spend` CLI replays checked canonical history using
+an owning wallet replay handle. It retains the existing encrypted file format
+and exclusive writer lock, and saves complete prefixes at a geometrically
+increasing interval (at least 32 blocks, otherwise floor of the saved height
+divided by 256). The remaining prefix is saved only after the final target
+check. Interruption leaves a coherent saved prefix; common-ancestor rollback
+reconciles its notes and pending reservations before retry. No spending API
+is available from the replay handle; the normal durable reservation and
+submission journal still precedes any payment handoff. The shared
+`AsyncWalletSyncEngine` remains on its existing per-block path.
+
 Long-lived wallets rely on the native node JSON-RPC client (`wallet/src/node_rpc.rs`) and async sync engine (`wallet/src/async_sync.rs`) rather than ad-hoc scripts. One-shot status/sync/send flows can use plaintext HTTP or WebSocket RPC; subscription-backed daemon mode still needs plaintext WebSocket. The wallet rejects `https://` and `wss://` endpoints in the PQ-only release build; remote access belongs behind an external PQ-safe transport or host control plane. `AsyncWalletSyncEngine` pages through commitments/ciphertexts/nullifiers plus the latest block height, storing commitments inside the encrypted `WalletStore` so daemons can resume after crashes. The runbook in [runbooks/miner_wallet_quickstart.md](runbooks/miner_wallet_quickstart.md) walks through starting those daemons against two nodes.
 
 Consolidation workflows retain sidecar-aware codecs for controlled historical experiments, but default to inline ciphertext and proof submission (`HEGEMON_WALLET_CONSOLIDATION_DA_SIDECAR=0`). Active native V2 rejects sidecar transfer actions, so setting either consolidation sidecar toggle is not a production route. Throughput remains bounded by the explicit per-round transaction/byte caps (`HEGEMON_WALLET_CONSOLIDATION_MAX_TXS_PER_BATCH`, `HEGEMON_WALLET_CONSOLIDATION_MAX_BATCH_BYTES`).

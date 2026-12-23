@@ -64,6 +64,8 @@ pub use private_spend_balance::{BalanceAmount, PrivateSpendBalance};
 mod private_spend_birthday;
 pub use private_spend_birthday::FreshBirthScan;
 mod private_spend_recovery;
+mod private_spend_replay;
+pub use private_spend_replay::PrivateSpendReplay;
 mod solo_recovery;
 pub use solo_recovery::SoloRecovery;
 
@@ -145,6 +147,8 @@ pub struct WalletStore {
     // Only set inside an owned FreshBirthScan. A skipped prefix must never
     // become a durable sync cursor until it reaches the exact observed block.
     staging_birth: bool,
+    // Only on an exclusively owned PrivateSpendReplay; every block still scans ownership.
+    staging_replay: bool,
 }
 
 /// Zeroize the encryption key when the WalletStore is dropped
@@ -464,6 +468,7 @@ impl WalletStore {
             commitment_tree_cache: Mutex::new(None),
             initial_birth_scan: false.into(),
             staging_birth: false,
+            staging_replay: false,
         };
         if fail_if_exists && store.source_file_version == SOLO_FILE_VERSION {
             store.with_state(|state| store.publish_state(state, false))?;
@@ -571,6 +576,7 @@ impl WalletStore {
             commitment_tree_cache: Mutex::new(None),
             initial_birth_scan: false.into(),
             staging_birth: false,
+            staging_replay: false,
         };
         if !read_only
             && (abandoned_proving || recovered_htlc || recovered_asset || recovered_recovery)
@@ -2514,6 +2520,10 @@ impl WalletStore {
             if self.staging_birth {
                 // This store cannot be accessed outside the one-shot scan.
                 // The on-disk snapshot remains at genesis through cancellation.
+                return Ok(());
+            }
+            if self.staging_replay {
+                // The owning replay handle publishes complete checked prefixes.
                 return Ok(());
             }
             self.write_state(&state)

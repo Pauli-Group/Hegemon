@@ -117,7 +117,7 @@ pub(super) async fn run(
     let pending =
         |a: &&wallet::store::PrivateSpendAttemptView| a.reservation_active && a.mined_in.is_none();
     let before = store.private_spend_attempts()?;
-    sync(&store, &node, &token).await?;
+    let store = sync(store, &node, &token).await?;
     let r = reference(&store, &token)?;
     let attempts = store.private_spend_attempts()?;
     if let Some(previous) = attempts.iter().chain(&before).find(pending) {
@@ -141,7 +141,7 @@ pub(super) async fn run(
     // A block may have arrived during proving. Reconcile it while the same
     // writer lock is held. Never rebuild, auto-abandon or retry on failure.
     failure.code = "sync_failed";
-    sync(&store, &node, &token).await?;
+    let store = sync(store, &node, &token).await?;
     let mut result = submit(args, &node, &store, id, Some(&action), failure).await?;
     if let Some(seconds) = payment.wait_seconds {
         // The acknowledgement is already durable. A wait failure is never
@@ -149,7 +149,7 @@ pub(super) async fn run(
         use tokio::time::{timeout, Duration};
         let waited = timeout(
             Duration::from_secs(seconds),
-            wait_for_receipt(&node, &store, &token, id),
+            wait_for_receipt(&node, store, &token, id),
         )
         .await;
         let (state, receipt) = match waited {
@@ -177,7 +177,7 @@ pub(super) async fn run(
 
 async fn wait_for_receipt(
     node: &NodeRpcClient,
-    store: &WalletStore,
+    mut store: WalletStore,
     token: &SpendAuthority,
     id: [u8; 32],
 ) -> Result<(u64, [u8; 32])> {
@@ -185,7 +185,7 @@ async fn wait_for_receipt(
         let tip = store.poseidon2_v8_tip()?;
         let latest = node.latest_block().await?;
         if tip.height != latest.height || tip.block_hash != unhex::<32>(&latest.hash)? {
-            sync(store, node, token).await?;
+            store = sync(store, node, token).await?;
             let attempt = store
                 .private_spend_attempts()?
                 .into_iter()
