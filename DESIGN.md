@@ -155,6 +155,12 @@ a destination-bound debit against the shared V8 note history and stores the lock
 and change atomically. It only targets local EVM chain 31337. Public release
 routes, mainnet authority and the legacy bridge remain unchanged.
 
+The full-node path requires both a Rust test build and `bridge-deposit-fixtures`.
+It runs the native mempool, block construction and fork choice in temporary
+databases without starting network tasks. Canonical action bytes carry the
+lock. An independent process can use the exported public headers and messages
+to exercise settlement on a disposable Anvil chain.
+
 ### v0.12.3 maintenance distribution
 
 The maintenance decision is scoped to the unchanged native source and network

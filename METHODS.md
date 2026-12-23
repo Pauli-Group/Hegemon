@@ -137,6 +137,13 @@ mode and excludes bounded policies and secret disclosure. It derives the
 message only after checking the proof. The native plan then checks both
 nullifiers and the ordered message root before commit.
 
+The isolated mining test spends a matured coinbase note and checks the fee
+against the miner reward. A fresh peer independently replays the action. Two
+blocks with valid work and false message commitments must fail before import.
+A fork detaches the spend and its message. Reusing the same authorized spend
+within its reference window preserves the ID and changes the message nonce.
+The wallet rescans the selected history and recovers its encrypted change.
+
 ### 1.1 Data model
 
 A **note** is conceptually:

@@ -1,6 +1,6 @@
 # Testnet shielded HGN deposits to local Ethereum
 
-This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The only destination encoded here is **local EVM chain 31337**. The node's public RPC, mining, peer import and production proof registry have no deposit activation. There is no token, withdrawal, refund or Sepolia deployment.
+This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The only destination encoded here is **local EVM chain 31337**. The native miner and peer import path accept the action only inside a Rust test with `bridge-deposit-fixtures`. Node binaries and the public RPC keep it disabled. The only token is valueless and exists for the lifetime of a disposable Anvil process. The experiment has no withdrawal or refund.
 
 ## Which network
 
@@ -33,7 +33,26 @@ The public message uses application family bytes `BD` and a 215-byte payload. Ea
 
 Amount, fee, destination, recipient, tags and timing remain public and linkable to the source transaction. The input positions, note values, keys and change values stay private. The test publishes a known accounting example to check conservation.
 
-## Reproduce locally
+## Mine a real deposit locally
+
+The [full-node test](../node/src/native/local_deposit_lifecycle.rs) uses the checked-in genesis and fresh temporary databases. It starts no P2P tasks, RPC servers or production services. It needs no seed list, running node or wallet. Running it twice creates two independent histories with different wallet keys.
+
+Run from this repository with Rust 1.91.1 and the locked dependencies cached.
+
+```bash
+cargo test --release --locked --offline -p hegemon-node --features bridge-deposit-fixtures \
+  --lib mined_bridge_round_trip -- --ignored --nocapture
+```
+
+1. Mine through height 120, scan the wallet and spend the 400,000,000-atom reward from block 1. Reserve its inputs, produce a real shielded deposit proof and submit it through native pending-action admission. A substituted recipient must fail.
+2. At block 121, lock 100,000,000 atoms and credit 2,000 atoms to the miner on top of its normal reward. Reopen the wallet and check its decrypted change totals 299,998,000. Reopen the miner's database and verify its tip and proof count.
+3. A fresh node rejects two blocks with valid work. One claims a message without a debit, the other changes a byte of the real message root. The node then replays the valid chain. Compare its state to the miner's state.
+4. Switch to a heavier fork without the deposit and roll the wallet back. The input becomes unspent and the original change disappears. Include the identical spend again at 129, within the reference window. Check the same deposit ID, a new message hash and the wallet's note root.
+5. The original miner extends to 132. The other fork mined 121–129 every 30 seconds, which raised its difficulty at 130. Run both branches through the normal sync dispatcher after restart. Height 130 with work 262 loses to 132 with work 264. Height 131 with work 266 wins. Sync through 135 and compare the two stores.
+
+The [bridge runner](https://github.com/willpiam/hegemon-ethereum-bridge/blob/milestone-4/local-settlement/hegemon-to-ethereum-relay-implementation/scripts/m4/LOCAL.md) runs that test, exports only the public header projections, messages, ID and heights, and verifies settlement on Anvil. To export manually, set `HEGEMON_LOCAL_BRIDGE_DIR` to an empty temporary directory. Read `mined.json` only after the test succeeds. The runner creates a new directory per run.
+
+## Lower-level proof and store checks
 
 Use Rust 1.91.1 and the locked workspace dependencies. Run from the repository root. The slow tests generate and verify real proofs. No credentials or running RPC server are needed.
 
@@ -49,9 +68,9 @@ cargo test --release --locked -p hegemon-node --features bridge-deposit-fixtures
   --lib bridge_deposit -- --include-ignored --nocapture 2>&1 | tee target/deposit-test.log
 ```
 
-The [lifecycle test](../node/src/native/launch_v8_verifier/bridge_deposit/tests.rs) uses the pinned development manifest, a temporary database and a synthetic reward commitment. It advances the native note store through 120 blocks to maturity. It spends 130,000,000 atoms, locks 100,000,000, pays 2,000 as the fee and decrypts 29,998,000 of change plus the zero output. It rejects a message without a debit, an altered proof, a changed recipient with a recomputed root, a fee override, a false root, duplicate spends and a nineteenth message. It reopens the store, rolls back the lock, re-includes the spend at another height and replays it in a fresh database. A simulated journal conflict must leave both input markers and the note tree untouched.
+The [store test](../node/src/native/launch_v8_verifier/bridge_deposit/tests.rs) uses the pinned development manifest, a temporary database and a synthetic reward commitment. It advances the native note store through 120 blocks to maturity. It spends 130,000,000 atoms, locks 100,000,000, pays 2,000 as the fee and decrypts 29,998,000 of change plus the zero output. It rejects a message without a debit, an altered proof, a changed recipient with a recomputed root, a fee override, a false root, duplicate spends and a nineteenth message. It reopens the store, rolls back the lock, re-includes the spend at another height and replays it in a fresh database. A simulated journal conflict must leave both input markers and the note tree untouched.
 
-For the optional Solidity check use a trusted checkout of the bridge revision linked above. In its implementation directory run `scripts/verifier.sh` once for pinned dependencies. Put Anvil, Cast and Solidity 0.8.30 on PATH. From the Hegemon root run
+For the optional message-only Solidity check use a trusted checkout of the bridge revision linked above. In its implementation directory run `scripts/verifier.sh` once for pinned dependencies. Put Anvil, Cast and Solidity 0.8.30 on PATH. From the Hegemon root run
 
 ```bash
 python3 scripts/test_bridge_deposit_anvil.py \
@@ -63,6 +82,6 @@ This starts a disposable local chain and deploys a message-checking probe. The s
 
 ## Before testnet activation
 
-The public RPC does not identify the exact running binary. Confirm its revision with the operator, repeat the identity checks and agree on a future activation height with all validators. Existing blocks must still replay under their original rules. Editing the current genesis manifest can create a new chain.
+The shared wallet testnet runs v0.12.0. These tests use a feature branch based on v0.12.3. Before any rollout, verify the exact node revision, pin a distinct rule and proof version, test historical replay and agree on an activation height with the operators. Editing an existing genesis manifest can create a different chain. Do not connect these local histories to the shared network.
 
-The local harness accepts deposit-only blocks. Finish mixed block planning, replay and restart, including miner accounting, the global lock journal, wallet reservations and sync, RPC and block publication. Pin the route and proof version in authenticated source rules. Enforce at most 18 messages across all applications and respect tighter native proof limits. The test manifest currently allows eight proof actions per block. Replace the probe with the actual local settlement contract and pin the reviewed deployment before authorizing a payment. It must authenticate the header through a relay and prevent repeated claims.
+The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet reserves inputs and the harness retains the original carrier for re-inclusion. A durable wallet submission and retry journal, RPC publication, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. Local Ethereum verifies a bounded history directly. The testnet relay programs and recursive proofs remain separate work.

@@ -11,11 +11,11 @@ A holder of ordinary shielded HGN should be able to lock 100,000,000 test atoms 
 - [x] 2026-12-23. Checked the public development manifest, chain ID, spend relation and genesis of testnet.hegemonprotocol.com over HTTPS. Reconstructed genesis locally.
 - [x] 2026-12-23. Verified a real deposit proof in the native store, including rejection tests, replay, atomic failure and rollback.
 - [x] 2026-12-23. Checked the emitted message with the bridge Solidity library on a disposable Anvil chain.
-- [ ] Future network integration. Confirm the deployed binary revision, finish mixed block import and wallet sync, rehearse replay and coordinate an activation. Keep the release registry unchanged.
+- [ ] Future network integration. Recheck the deployed binaries, complete wallet submission and retries, coordinate new rules and rehearse rollback before any activation. Keep the release registry unchanged.
 
 ## Surprises & Discoveries
 
-The default branch predates v0.12.0. The published testnet configuration in this checkout describes the old 0.11 chain. Neither identifies a new private testnet. Hegemon also pins the ordinary proof identity to source bytes including the transaction library root and Cargo.lock. The public testnet ordinary proof digest matches config/mainnet/0.12/smzl.pins.json. Its node reports a development candidate with only private spends enabled and up to eight proof actions per block. The HTTPS RPC omits the binary version. A legacy authority test used a larger HTLC byte limit than a valid development manifest allows. The test now checks the lesser of each route limit and the manifest limit. Runtime limits did not change.
+The default branch predates v0.12.0. The published testnet configuration in this checkout describes the old 0.11 chain. Neither identifies a new private testnet. Hegemon also pins the ordinary proof identity to source bytes including the transaction library root and Cargo.lock. The public testnet ordinary proof digest matches config/mainnet/0.12/smzl.pins.json. Its node reports a development candidate with only private spends enabled and up to eight proof actions per block. The HTTPS RPC omits the binary version. A separate check identified v0.12.0 on the shared testnet. A legacy authority test used a larger HTLC byte limit than a valid development manifest allows. The test now checks the lesser of each route limit and the manifest limit. Runtime limits did not change.
 
 ## Decision Log
 
@@ -23,7 +23,7 @@ Use the dedicated bridge-deposit-testnet feature. Keep the launch registry and o
 
 ## Outcomes & Retrospective
 
-The wallet authorized a 100,000,000 atom deposit with a 2,000 atom fee and 29,998,000 atoms of encrypted change. The store rejected a redirected payout with a recomputed root and restored both spent markers on rollback. The same payment retained its ID when included at a new height. The Anvil probe matched the ID and rejected both amount and root mutations. The header and rewards were synthetic. Live inclusion, authenticated ancestry and minting are separate work.
+The wallet authorized a 100,000,000 atom deposit with a 2,000 atom fee and 29,998,000 atoms of encrypted change. The store rejected a redirected payout with a recomputed root and restored both spent markers on rollback. The same payment retained its ID when included at a new height. The Anvil probe matched the ID and rejected both amount and root mutations. Those first store tests used synthetic headers and rewards. The isolated full-node follow-up below uses mined blocks.
 
 ## Context and Orientation
 
@@ -71,18 +71,17 @@ Recorded and updated on 2026-12-23. The running development manifest replaced th
 
 ## Local mining and settlement follow-up
 
-
-The next run uses the real NativeNode in an isolated Rust integration test with temporary databases, zero peers and no networking tasks. No test may connect to a deployed node, read an operator wallet, send a live transaction or alter the shared development manifest. The Hegemon build under test is a local fork of the pinned development genesis. The new authoring and import paths are compiled only in the explicitly selected test harness. No deployed service needs to be stopped.
+The full-node run uses the real NativeNode in an isolated Rust integration test with temporary databases, zero peers and no networking tasks. No test may connect to a deployed node, read an operator wallet, send a live transaction or alter the shared development manifest. The Hegemon build under test is a local fork of the pinned development genesis. The new authoring and import paths are compiled only in the explicitly selected test harness. No deployed service needs to be stopped.
 
 ### Progress
 
-
 - [x] 2026-12-23. Located the existing native proof of work, maturity, wallet and fresh import tests. Selected them as the foundation for an isolated experiment.
-- [ ] Mine a spendable reward, authorize one test HGN, verify fee accounting, membership, wallet recovery, rejection and replay in the full node.
-- [ ] Authenticate the mined history in a local Ethereum relay and verify both ancestry proofs before mint. Exercise failure and retry cases on Anvil.
-- [ ] Publish reproducible commands, actual results, remaining limitations and the rollout boundary.
+- [x] 2026-12-23. Mine a spendable reward, authorize one test HGN, verify fee accounting, membership, wallet recovery, rejection and replay in the full node.
+- [x] 2026-12-23. Authenticate the mined history in a local Ethereum relay and verify both ancestry proofs before mint. Exercise failure and retry cases on Anvil.
+- [x] 2026-12-23. Publish reproducible commands, actual results, remaining limitations and the rollout boundary.
 
 ### Decisions and validation
 
+For full blocks the canonical encoded action is the durable lock record. Reconstruct its public message and lock ID using the included proof's public inputs. Verify the V8 transition in the canonical database transaction and require the header to commit to the same message root. This avoids an additional write outside the native import transaction. Run the release node tests with bridge-deposit-fixtures enabled. The previous isolated V8 tests remain a separate, lower-level check. Use public headers and deposit data only for Ethereum. Keep wallet and node state outside the repository and use a new disposable Anvil instance for each run.
 
-For full blocks the canonical encoded action is the durable lock record. Reconstruct its public message and lock ID using the included proof's public inputs. Verify the V8 transition in the canonical database transaction and require the header to commit to the same message root. This avoids an additional write outside the native import transaction. Run the release node tests with bridge-deposit-fixtures enabled. The previous isolated V8 tests remain a separate, lower-level check. Use public headers and deposit data only for Ethereum. Keep any generated state outside the repository and use a new disposable Anvil instance for each run.
+The native test on 2026-12-23 produced 100,000,000 locked atoms, 2,000 in fees and 299,998,000 in private change. Peer replay rejected mined headers with a missing debit or false root. An announcement alone could not attach a branch below a restarted node's verified checkpoint cache. Processing ordinary sync responses allowed full replay without trusting the stored checkpoint. The shorter branch at 131 beat 132 by work on the restarted node and on Anvil. A replacement deposit at 129 retained its ID. Anvil paid once and rejected reuse. See docs/BRIDGE_DEPOSIT_TESTNET.md for the exact commands and the boundary between this local reference relay and the later recursive proof relay.
