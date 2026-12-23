@@ -96,7 +96,7 @@ This continuation follows .agent/PLANS.md. A sender must be able to restart afte
 
 - [x] 2026-12-23. Inspected the working local spend, relay programs and proof toolchain.
 - [ ] Build a development-only header checker and recursive joiner that bind the local genesis, rules, work and ordered headers. Prove the two settlement tips and verify real Groth16 seals on Anvil.
-- [ ] Persist the exact authorized carrier before exposing it, replay it on retry and reconcile inclusion, rollback and expiry after restart.
+- [x] 2026-12-23. Persist the exact authorized carrier before exposing it, replay it on retry and reconcile inclusion, rollback and expiry after restart.
 - [ ] Check failure behavior, document local reproduction and record the results and scope.
 
 ### Context and plan of work

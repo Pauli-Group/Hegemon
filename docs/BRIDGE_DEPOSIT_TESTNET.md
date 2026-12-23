@@ -29,9 +29,21 @@ The transcript retains the first 77 public words including the actual fee. It us
 
 The local candidate uses shielded family 1 and action and circuit ID 0x4442. The 36-byte prefix is ASCII `HGBDAX01`, the 20-byte recipient and an eight-byte little-endian amount. The remainder is the existing private spend carrier with the testnet relation digest. The carrier includes two 2,608-byte encrypted outputs. The native verifier requires its exact proof frame. The complete action body stays within the existing private carrier limit.
 
-The public message uses application family bytes `BD` and a 215-byte payload. Each tag comes from one of the already-public spend nullifiers. The ID uses both sorted tags. Keep the original prepared spend and exact public carrier for retries. A newly randomized dummy can change the ID. Any eventual destination settlement must consume both tags as well as the ID.
+The public message uses application family bytes `BD` and a 215-byte payload. Each tag comes from one of the already-public spend nullifiers. The ID uses both sorted tags. Retry from the original journal entry. A newly randomized dummy can change the ID. Any eventual destination settlement must consume both tags as well as the ID.
 
 Amount, fee, destination, recipient, tags and timing remain public and linkable to the source transaction. The input positions, note values, keys and change values stay private. The test publishes a known accounting example to check conservation.
+
+## Submit and recover a deposit
+
+The [wallet journal](../wallet/src/bridge_deposit_journal.rs) requires both `bridge-deposit-testnet` and `private-spend-dev-artifacts`. Use a fresh development wallet. Builds without these features reject deposits in the journal. Never put local attempts in a live wallet.
+
+1. Call `prepare_deposit` and then `prepared.reserve(&store, authority.context())`. Keep the returned private attempt ID. This reserves the inputs and binds the intended payment. If interrupted before retaining a candidate, cancel the unexposed preparation with `cancel_private_spend_preparation` before rebuilding.
+2. Call `prepared.retain(&store, &authority, id)` once. The wallet proves the spend, verifies it and saves the canonical action in the encrypted journal. It is safe to drop the prepared object now.
+3. Call `store.submit_local_deposit(&authority, id, send)`. The in-process callback receives only the encoded action. It returns `Ok(Some(tx_id))` on confirmed admission, `Ok(None)` on a missing reply, or an error to stop. The test adapter checks the local mempool for exact bytes before acknowledging a duplicate. There are at most three calls per submission. A wrong transaction ID stops immediately.
+4. After a restart, use `local_deposit_ids` and `private_spend_attempts` to find the original attempt and check `mined_in`. Update the wallet's canonical view before resubmitting. Resume a candidate or uncertain delivery with the same ID. A submitted action may also need resending after a rollback. Acknowledgement alone never proves inclusion.
+5. The wallet refuses delivery after canonical inclusion, a conflicting spend, a detached reference or expiry. After exposure the reservation survives lost replies and expiry. Do not regenerate a payment automatically or treat a timeout as a refund.
+
+The local callback deliberately has no URL, key or public RPC method. See [the working caller](../node/src/native/local_deposit_lifecycle.rs). The deposit ID used on Ethereum, the private wallet attempt ID and the transaction ID are distinct.
 
 ## Mine a real deposit locally
 
@@ -44,10 +56,10 @@ cargo test --release --locked --offline -p hegemon-node --features bridge-deposi
   --lib mined_bridge_round_trip -- --ignored --nocapture
 ```
 
-1. Mine through height 120, scan the wallet and spend the 400,000,000-atom reward from block 1. Reserve its inputs, produce a real shielded deposit proof and submit it through native pending-action admission. A substituted recipient must fail.
+1. Mine through height 120, scan the wallet and spend the 400,000,000-atom reward from block 1. Reserve its inputs, produce a real shielded deposit proof and submit it through native pending-action admission. Reject a substituted recipient. Lose the first successful response, reopen the wallet and check that retries send identical bytes. Reject an incorrect acknowledgement.
 2. At block 121, lock 100,000,000 atoms and credit 2,000 atoms to the miner on top of its normal reward. Reopen the wallet and check its decrypted change totals 299,998,000. Reopen the miner's database and verify its tip and proof count.
 3. A fresh node rejects two blocks with valid work. One claims a message without a debit, the other changes a byte of the real message root. The node then replays the valid chain. Compare its state to the miner's state.
-4. Switch to a heavier fork without the deposit and roll the wallet back. The input becomes unspent and the original change disappears. Include the identical spend again at 129, within the reference window. Check the same deposit ID, a new message hash and the wallet's note root.
+4. Switch to a heavier fork without the deposit and roll the wallet back. The input becomes unspent and the original change disappears. Include the identical spend again at 129, within the reference window. Check the same deposit ID, a new message hash and the wallet's note root. On a separate empty branch, let the 12-block reference window expire and check that delivery stops without releasing the exposed input.
 5. The original miner extends to 132. The other fork mined 121–129 every 30 seconds, which raised its difficulty at 130. Run both branches through the normal sync dispatcher after restart. Height 130 with work 262 loses to 132 with work 264. Height 131 with work 266 wins. Sync through 135 and compare the two stores.
 
 The [bridge runner](https://github.com/willpiam/hegemon-ethereum-bridge/blob/milestone-4/local-settlement/hegemon-to-ethereum-relay-implementation/scripts/m4/LOCAL.md) runs that test, exports only the public header projections, messages, ID and heights, and verifies settlement on Anvil. To export manually, set `HEGEMON_LOCAL_BRIDGE_DIR` to an empty temporary directory. Read `mined.json` only after the test succeeds. The runner creates a new directory per run.
@@ -84,4 +96,4 @@ This starts a disposable local chain and deploys a message-checking probe. The s
 
 The shared wallet testnet runs v0.12.0. These tests use a feature branch based on v0.12.3. Before any rollout, verify the exact node revision, pin a distinct rule and proof version, test historical replay and agree on an activation height with the operators. Editing an existing genesis manifest can create a different chain. Do not connect these local histories to the shared network.
 
-The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet reserves inputs and the harness retains the original carrier for re-inclusion. A durable wallet submission and retry journal, RPC publication, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. Local Ethereum verifies a bounded history directly. The testnet relay programs and recursive proofs remain separate work.
+The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet retains the exact authorized action for local retries. RPC publication, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. The sibling bridge branch has a direct reference relay and a separate development-only proof relay. The latter checks Groth16 seals over header history. Both rely on the source network enforcing the debit. Neither activates a rule on the shared testnet.

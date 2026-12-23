@@ -9,7 +9,8 @@ use wallet::{
         bridge_deposit::prepare_deposit, OutputRequest, SpendInput, SpendReference,
     },
     private_spend_rpc::DevelopmentPrivateSpendAuthority,
-    WalletStore,
+    store::PrivateSpendAttemptStatus as Status,
+    WalletError, WalletStore,
 };
 
 const FEE: u64 = 2_000;
@@ -35,6 +36,25 @@ fn scan(
             authority,
         )
         .unwrap();
+}
+
+// Deliver the serialized action, including its original transaction ID. Only
+// acknowledge a duplicate if the node actually has the exact action pending.
+fn deliver(node: &NativeNode, bytes: &[u8]) -> Result<Option<[u8; 48]>, WalletError> {
+    let action = decode_pending_action_v3_exact(bytes, "local bridge delivery")
+        .map_err(|_| WalletError::InvalidState("deposit decoding failed"))?;
+    let key = action.tx_hash;
+    node.stage_relayed_pending_action(action)
+        .map_err(|_| WalletError::InvalidState("deposit admission failed"))?;
+    let state = node.state.read();
+    if !state
+        .pending_actions
+        .get(&key)
+        .is_some_and(|a| a.encode() == bytes)
+    {
+        return Err(WalletError::InvalidState("deposit absent after delivery"));
+    }
+    Ok(Some(*key.as_bytes()))
 }
 
 fn block_at(node: &NativeNode, h: u64) -> NativeBlockMeta {
@@ -156,32 +176,114 @@ fn mined_bridge_round_trip() {
         PAYMENT,
     )
     .unwrap();
-    let _reservation = prepared.reserve(&wallet, authority.context()).unwrap();
+    let reservation = prepared.reserve(&wallet, authority.context()).unwrap();
+    let expected_id = prepared.deposit().id();
     assert!(prepared.reserve(&wallet, authority.context()).is_err());
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |_| panic!("unproved action"))
+        .is_err());
     eprintln!("bridge proving real reward spend");
-    let carrier = prepared.prove().unwrap();
-    let action = pending(network.chain_id(), PAYMENT, &carrier).unwrap();
-    let redirect = pending(
-        network.chain_id(),
-        Payment {
-            recipient: [0x51; 20],
-            ..PAYMENT
-        },
-        &carrier,
-    )
-    .unwrap();
-    assert!(node.stage_relayed_pending_action(redirect).is_err());
-    assert!(node
-        .stage_relayed_pending_action(action.clone())
-        .unwrap()
-        .is_some());
+    prepared.retain(&wallet, &authority, reservation).unwrap();
+    drop(prepared);
+    drop(wallet);
+    let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
+    assert_eq!(
+        wallet.local_deposit_ids(&authority).unwrap(),
+        vec![reservation]
+    );
+    assert_eq!(
+        wallet.private_spend_attempts().unwrap()[0].status,
+        Status::Candidate
+    );
+    assert!(wallet
+        .private_spend_submission_bytes_local_candidate(
+            authority.context(),
+            reservation,
+            &authority
+        )
+        .is_err());
+    let mut sent = Vec::new();
+    // Lose the response after the real mempool has accepted the action.
+    let interrupted = wallet.submit_local_deposit(&authority, reservation, |bytes| {
+        // The live store has a process lock. Check an encrypted snapshot
+        // taken before admission to model the last write surviving a crash.
+        let snapshot = dir.path().join("at-delivery.wallet");
+        std::fs::copy(&wallet_path, &snapshot).unwrap();
+        let reader = WalletStore::open(&snapshot, "isolated fixture only").unwrap();
+        let attempt = reader.private_spend_attempts().unwrap().remove(0);
+        assert_eq!(attempt.status, Status::SubmissionUncertain);
+        assert!(attempt.reservation_active && attempt.tx_id.is_none());
+        drop(reader);
+        sent = bytes.to_vec();
+        let action = decode_pending_action_v3_exact(bytes, "deposit").unwrap();
+        let redirect = pending(
+            network.chain_id(),
+            Payment {
+                recipient: [0x51; 20],
+                ..PAYMENT
+            },
+            &action.public_args[36..],
+        )
+        .unwrap();
+        assert!(node.stage_relayed_pending_action(redirect).is_err());
+        deliver(&node, bytes)?;
+        Err(WalletError::InvalidState("test disconnect"))
+    });
+    assert!(matches!(
+        interrupted,
+        Err(WalletError::InvalidState("test disconnect"))
+    ));
+    drop(wallet);
+    let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
+    let reservation = wallet.local_deposit_ids(&authority).unwrap()[0];
+    let attempt = wallet.private_spend_attempts().unwrap().remove(0);
+    assert_eq!(attempt.status, Status::SubmissionUncertain);
+    assert!(attempt.reservation_active && attempt.tx_id.is_none());
+    assert!(wallet
+        .cancel_private_spend_preparation(reservation)
+        .is_err());
+    let mut lost = 0;
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |bytes| {
+            assert_eq!(bytes, sent);
+            lost += 1;
+            Ok(None)
+        })
+        .is_err());
+    assert_eq!(lost, 3);
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |_| Ok(Some([0; 48])))
+        .is_err());
+    let uncertain = wallet.private_spend_attempts().unwrap().remove(0);
+    assert_eq!(uncertain.status, Status::SubmissionUncertain);
+    assert!(uncertain.reservation_active && uncertain.tx_id.is_none());
+    let mut retries = 0;
+    let ack = wallet
+        .submit_local_deposit(&authority, reservation, |bytes| {
+            assert_eq!(bytes, sent);
+            retries += 1;
+            if retries == 1 {
+                return Ok(None);
+            }
+            deliver(&node, bytes)
+        })
+        .unwrap();
+    assert_eq!(retries, 2);
+    let action = decode_pending_action_v3_exact(&sent, "deposit").unwrap();
+    assert_eq!(&ack, action.tx_hash.as_bytes());
+    assert_eq!(node.state.read().pending_actions.len(), 1);
+    assert_eq!(
+        wallet.private_spend_attempts().unwrap()[0].status,
+        Status::Submitted
+    );
+    eprintln!("bridge recovered an uncertain delivery with byte-identical retries");
     let deposit = mine_historical_block(&node);
     assert_eq!(deposit.message_count, 1);
     let actions = decode_block_actions(&deposit).unwrap();
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].encode(), action.encode());
     let lock = lock_from_action(&actions[0], deposit.height, 0).unwrap();
-    assert_eq!(lock.id, prepared.deposit().id());
+    assert_eq!(lock.id, expected_id);
     assert_eq!(
         deposit.message_root,
         bridge_message_root(&[lock.message.clone()])
@@ -196,6 +298,12 @@ fn mined_bridge_round_trip() {
     scan(&wallet, &authority, &deposit);
     drop(wallet);
     let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
+    let observed = wallet.private_spend_attempts().unwrap().remove(0);
+    assert_eq!(observed.mined_in, Some((deposit.height, deposit.hash)));
+    assert_eq!(observed.tx_id, Some(ack));
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |_| panic!("already mined"))
+        .is_err());
     let received = wallet.private_spend_notes().unwrap();
     assert_eq!(
         received
@@ -268,18 +376,20 @@ fn mined_bridge_round_trip() {
     for h in deposit.height..=second.best_height() {
         scan(&wallet, &authority, &block_at(&second, h));
     }
-    // Reuse the exact paid-for proof within the original reference window.
-    if !second
-        .state
-        .read()
-        .pending_actions
-        .contains_key(&action.tx_hash)
-    {
-        assert!(second
-            .stage_relayed_pending_action(action.clone())
-            .unwrap()
-            .is_some());
-    }
+    drop(wallet);
+    let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
+    assert!(wallet.private_spend_attempts().unwrap()[0]
+        .mined_in
+        .is_none());
+    assert_eq!(
+        wallet
+            .submit_local_deposit(&authority, reservation, |bytes| {
+                assert_eq!(bytes, sent);
+                deliver(&second, bytes)
+            })
+            .unwrap(),
+        ack
+    );
     let moved = mine_after_interval(&second, 30_000);
     let moved_lock =
         lock_from_action(&decode_block_actions(&moved).unwrap()[0], moved.height, 0).unwrap();
@@ -289,6 +399,10 @@ fn mined_bridge_round_trip() {
         lock.message.message_hash()
     );
     scan(&wallet, &authority, &moved);
+    assert_eq!(
+        wallet.private_spend_attempts().unwrap()[0].mined_in,
+        Some((moved.height, moved.hash))
+    );
     assert_eq!(
         wallet.poseidon2_v8_tip().unwrap().anchor,
         store(&second).note_tip().unwrap().root().limbs()
@@ -304,6 +418,23 @@ fn mined_bridge_round_trip() {
     }
     let original = chain(&node);
     let alternate = chain(&second);
+    // A separate wallet-view exercise on the empty fork takes the exposed
+    // attempt beyond its 12-block window. Never resend or free a disclosed input.
+    wallet
+        .rollback_poseidon2_v8_to(tip.height, tip.block_hash)
+        .unwrap();
+    while fork.best_height()
+        <= MATURE + protocol_versioning::launch_reference_policy::LAUNCH_REFERENCE_WINDOW
+    {
+        mine_after_interval(&fork, 30_000);
+    }
+    for h in deposit.height..=fork.best_height() {
+        scan(&wallet, &authority, &block_at(&fork, h));
+    }
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |_| panic!("expired reference"))
+        .is_err());
+    assert!(wallet.private_spend_attempts().unwrap()[0].reservation_active);
     let longer = node.best_meta();
     assert_eq!(longer.height, 132);
     assert_eq!(block_at(&second, 130).pow_bits, 0x2039_9999);

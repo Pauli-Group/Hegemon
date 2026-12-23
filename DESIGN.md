@@ -161,6 +161,13 @@ databases without starting network tasks. Canonical action bytes carry the
 lock. An independent process can use the exported public headers and messages
 to exercise settlement on a disposable Anvil chain.
 
+The opt-in wallet reserves the original notes and pins the deposit intent in
+its encrypted spend journal. It saves the whole authorized action before
+delivery and records exposure before calling the local node. A lost response
+or a rollback can trigger another delivery of those exact bytes. Only a
+canonical receipt establishes inclusion. Wallet submission depends on neither
+Ethereum nor a proof publisher.
+
 ### v0.12.3 maintenance distribution
 
 The maintenance decision is scoped to the unchanged native source and network

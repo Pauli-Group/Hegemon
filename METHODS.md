@@ -144,6 +144,16 @@ A fork detaches the spend and its message. Reusing the same authorized spend
 within its reference window preserves the ID and changes the message nonce.
 The wallet rescans the selected history and recovers its encrypted change.
 
+The encrypted journal distinguishes the deposit with a source pin containing
+`HGBDJA01`, the 48-byte proof relation and the 48-byte authorization intent.
+The wallet rechecks the pending action hash, source, payment, public statement
+and reference on recovery. It verifies the proof before retaining the action.
+Each send requires a current canonical reference and unspent, exclusively
+reserved inputs. Only a matching 48-byte transaction ID acknowledges delivery.
+The test discards a real admission response, closes the wallet and retries.
+Opening an encrypted snapshot inside the callback checks that the store
+already records exposure when delivery starts. An expired, exposed action stays reserved.
+
 ### 1.1 Data model
 
 A **note** is conceptually:
