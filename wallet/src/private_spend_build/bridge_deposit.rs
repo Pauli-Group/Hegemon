@@ -1,6 +1,8 @@
 //! Isolated wallet builder. No broadcasting, coin selection or public RPC.
 use super::*;
-use protocol_kernel::bridge::bridge_deposit::{Deposit, LocalRoute, Payment, MAX_ATOMS};
+use protocol_kernel::bridge::bridge_deposit::{
+    Deposit, LocalRoute, Payment, MAX_ATOMS, TESTNET_ROUTE,
+};
 use transaction_circuit::proof::bridge_deposit as proof;
 
 /// Keeping the prepared spend alive preserves both nullifiers across retries.
@@ -20,9 +22,8 @@ pub fn prepare_deposit(
     fee: u64,
     payment: Payment,
 ) -> Result<PreparedDeposit, WalletError> {
-    if route.source != reference.chain_id
-        || route.genesis == [0; 32]
-        || route.settlement == [0; 20]
+    if route != TESTNET_ROUTE
+        || route.source != reference.chain_id
         || payment.atoms == 0
         || payment.recipient == [0; 20]
     {

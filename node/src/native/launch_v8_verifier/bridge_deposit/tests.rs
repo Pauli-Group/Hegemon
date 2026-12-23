@@ -28,7 +28,7 @@ fn network() -> (NativeNetworkIdentity, LocalRoute) {
     )))
     .unwrap();
     let network = NativeNetworkIdentity::from_manifest(manifest).unwrap();
-    (network, testnet_route())
+    (network, TESTNET_ROUTE)
 }
 
 #[test]
@@ -145,27 +145,39 @@ fn wallet_to_native_lock_replay_and_reorg() {
         merkle_root: before.root().limbs(),
     };
     let defaults = poseidon2_v8_default_note_nodes();
-    let input = SpendInput::legacy(
-        note,
-        0,
-        core::array::from_fn(|i| defaults[i]),
-        &keys,
-        r.source,
-    )
-    .unwrap();
-    let change = [CHANGE, 0].map(|value| OutputRequest {
-        recipient: keys.poseidon2_v8_address(0).unwrap().shielded_address(),
-        value,
-    });
-    let prepared = prepare_deposit(
-        r,
-        reference,
-        [input, SpendInput::dummy().unwrap()],
-        change,
-        FEE,
-        PAYMENT,
-    )
-    .unwrap();
+    let prepare = |route| {
+        let input = SpendInput::legacy(
+            note,
+            0,
+            core::array::from_fn(|i| defaults[i]),
+            &keys,
+            r.source,
+        )
+        .unwrap();
+        let change = [CHANGE, 0].map(|value| OutputRequest {
+            recipient: keys.poseidon2_v8_address(0).unwrap().shielded_address(),
+            value,
+        });
+        prepare_deposit(
+            route,
+            reference,
+            [input, SpendInput::dummy().unwrap()],
+            change,
+            FEE,
+            PAYMENT,
+        )
+    };
+    assert!(prepare(LocalRoute {
+        settlement: [0x99; 20],
+        ..r
+    })
+    .is_err());
+    assert!(prepare(LocalRoute {
+        genesis: [0x99; 32],
+        ..r
+    })
+    .is_err());
+    let prepared = prepare(r).unwrap();
     let raw = prepared.prove().unwrap();
     let action = pending(r.source, PAYMENT, &raw).unwrap();
     assert_eq!(action.fee, FEE);

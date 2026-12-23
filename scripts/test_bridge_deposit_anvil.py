@@ -70,6 +70,10 @@ def exercise(bridge, log):
     payload = message[140:]
     check(payload[:8] == b"HGBDEP01" and payload[138] == 1, "wrong payload")
     check(message[:32] == SOURCE and payload[8:40] == GENESIS, "wrong testnet")
+    recipient = payload[171:203]
+    atoms = int.from_bytes(payload[207:], "little")
+    check(recipient == b"\0" * 12 + b"\x50" * 20, "wrong test recipient")
+    check(payload[203:207] == b"HGN\0" and atoms == 100_000_000, "wrong payout")
     # This synthetic header tests only the message commitment. There is no PoW,
     # ancestry or settlement claim in this check.
     header = bytearray(724)
@@ -91,19 +95,27 @@ def exercise(bridge, log):
         check(payload[139:171] == bytes.fromhex(receipt["contractAddress"][2:]).rjust(32, b"\0"),
               "the wallet did not authorize this local contract")
 
-        def verify(atoms, revert=None):
+        def verify(amount, revert=None, payee=recipient):
             data = cast("calldata", "check(bytes,bytes,bytes32,uint64)",
                         "0x" + header.hex(),
-                        "0x" + payload[40:136].hex(), "0x" + payload[171:203].hex(), str(atoms))
+                        "0x" + payload[40:136].hex(), "0x" + payee.hex(), str(amount))
             return rpc("eth_call", {"to": receipt["contractAddress"], "data": data},
                        "latest", revert=revert)
 
-        check(verify(100_000_000) == "0x" + (word(32) + word(48)).hex()
+        check(verify(atoms) == "0x" + (word(32) + word(48)).hex()
               + record["id"] + "00" * 16, "wrong deposit ID")
-        verify(100_000_001, "RootMismatch()")
+        verify(atoms + 1, "RootMismatch()")
+        verify(atoms, "RootMismatch()", payee=recipient[:-1] + b"\x51")
+        header[0] ^= 1
+        verify(atoms, "InvalidHeader()")
+        header[0] ^= 1
+        header[596] = 19
+        verify(atoms, "InvalidWitness()")
+        header[596] = 1
         header[595] ^= 1
-        verify(100_000_000, "RootMismatch()")
-    print("Anvil 31337 accepted the native deposit ID and rejected altered amount and root.")
+        verify(atoms, "RootMismatch()")
+    print("Anvil 31337 accepted the native deposit ID and rejected changes to the "
+          "amount, recipient, source, count and root.")
 
 
 if __name__ == "__main__":
