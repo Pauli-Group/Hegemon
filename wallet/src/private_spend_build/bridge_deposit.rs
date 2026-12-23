@@ -61,6 +61,19 @@ impl PreparedDeposit {
     pub fn deposit(&self) -> &Deposit {
         &self.deposit
     }
+    /// Reserve the inputs before producing a carrier. A detached local
+    /// deposit stays reserved so an already exposed spend can be retried.
+    #[cfg(feature = "private-spend-dev-artifacts")]
+    pub fn reserve(
+        &self,
+        store: &crate::WalletStore,
+        context: LaunchWalletContext,
+    ) -> Result<[u8; 32], WalletError> {
+        if context.genesis_hash() != self.route.genesis || context.chain_id() != self.route.source {
+            return Err(invalid("deposit reservation for a different network"));
+        }
+        store.reserve_private_spend(context, &self.spend)
+    }
     pub fn prove(&self) -> Result<Vec<u8>, WalletError> {
         let p = &self.spend.public;
         let bytes = proof::prove(p, &self.spend.witness, self.route, self.payment)

@@ -356,6 +356,11 @@ impl Poseidon2V8WalletState {
         let references = self.launch_references(parent);
         let chain = Some(context.chain_id());
         self.apply_block_with_transfer_decoder(block, keys, chain, |wire| match wire.action_id {
+            #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+            DEPOSIT if !require_authority => {
+                let (_, decoded) = deposit_carrier(&wire, context)?;
+                private_projection(&wire, context, parent, &references, &decoded.public)
+            }
             launch_candidate::HTLC_ACTION_ID
             | launch_candidate::RP06_ACTION_ID
             | launch_candidate::PRIVATE_SPEND_ACTION_ID => {
@@ -1174,6 +1179,55 @@ fn private_spend_expected(
     )
     .map_err(surface)
 }
+fn is_private_output_action(id: u16) -> bool {
+    #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+    if id == DEPOSIT {
+        return true;
+    }
+    id == protocol_shielded_pool::private_spend_transport::ACTION_ID
+}
+
+fn private_output_carrier(
+    wire: &PendingActionWire,
+    context: LaunchWalletContext,
+) -> Result<protocol_shielded_pool::private_spend_transport::DecodedPrivateSpend<'_>, WalletError> {
+    #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+    if wire.action_id == DEPOSIT {
+        return deposit_carrier(wire, context).map(|(_, carrier)| carrier);
+    }
+    protocol_shielded_pool::private_spend_transport::decode_exact(
+        private_spend_expected(context)?, &wire.public_args,
+    ).map_err(surface)
+}
+
+#[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+pub(super) const DEPOSIT: u16 = u16::from_le_bytes(*b"BD");
+
+#[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+fn deposit_carrier(
+    wire: &PendingActionWire,
+    context: LaunchWalletContext,
+) -> Result<(protocol_kernel::bridge::bridge_deposit::Payment, protocol_shielded_pool::private_spend_transport::DecodedPrivateSpend<'_>), WalletError> {
+    use protocol_kernel::bridge::bridge_deposit::{Payment, TESTNET_ROUTE};
+    use protocol_shielded_pool::private_spend_transport as t;
+    let bytes = &wire.public_args;
+    if context.chain_id() != TESTNET_ROUTE.source || context.genesis_hash() != TESTNET_ROUTE.genesis
+        || wire.family_id != FAMILY_SHIELDED_POOL || wire.action_id != DEPOSIT
+        || wire.binding != (PendingVersionBinding { circuit: DEPOSIT, crypto: t::CRYPTO_SUITE })
+        || wire.anchor != [0; 48] || !wire.nullifiers.is_empty() || !wire.commitments.is_empty()
+        || wire.candidate_artifact.is_some() || !(36..=t::MAX_CARRIER_BYTES).contains(&bytes.len())
+        || !bytes.starts_with(b"HGBDAX01")
+    {
+        return Err(invalid("local deposit framing or network mismatch"));
+    }
+    let payment = Payment {
+        recipient: bytes[8..28].try_into().expect("checked prefix"),
+        atoms: u64::from_le_bytes(bytes[28..36].try_into().expect("checked prefix")),
+    };
+    let expected = t::ExpectedContext::new(context.chain_id(), transaction_circuit::proof::bridge_deposit::relation_id()).map_err(surface)?;
+    Ok((payment, t::decode_exact(expected, &bytes[36..]).map_err(surface)?))
+}
+
 fn decode_private_spend_launch(
     wire: PendingActionWire,
     context: LaunchWalletContext,
@@ -1209,6 +1263,17 @@ fn decode_private_spend_launch(
             "private spend wallet route has no source-owned authority",
         ));
     }
+    private_projection(&wire, context, parent, references, public)
+}
+
+fn private_projection(
+    wire: &PendingActionWire,
+    context: LaunchWalletContext,
+    parent: Poseidon2V8CanonicalTip,
+    references: &[Poseidon2V8CanonicalTip],
+    public: &protocol_shielded_pool::private_spend_transport::PublicStatement,
+) -> Result<DecodedPoseidon2V8Action, WalletError> {
+    use protocol_shielded_pool::private_spend_transport as transport;
     let reference = references
         .iter()
         .copied()
@@ -1379,7 +1444,6 @@ impl Poseidon2V8WalletState {
         use crate::private_spend::{
             recover_private_spend_note, IssuedPrivateSpendAddresses, StoredPrivateSpendNote,
         };
-        use protocol_shielded_pool::private_spend_transport as transport;
         use synthetic_crypto::private_note_payload::NoteState;
         let stored = self
             .blocks
@@ -1398,12 +1462,8 @@ impl Poseidon2V8WalletState {
                 continue;
             }
             match wire.action_id {
-                transport::ACTION_ID => {
-                    let decoded = transport::decode_exact(
-                        private_spend_expected(context)?,
-                        &wire.public_args,
-                    )
-                    .map_err(surface)?;
+                id if is_private_output_action(id) => {
+                    let decoded = private_output_carrier(&wire, context)?;
                     for slot in 0..2 {
                         let commitment = decoded.public.commitments[slot];
                         if self
@@ -1780,6 +1840,28 @@ impl Poseidon2V8WalletState {
                     // The canonical node verifies allocated-reward issuance;
                     // the mirror still parses its exact normal reward route.
                     decode_v8_coinbase(wire)?;
+                }
+                #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+                DEPOSIT => {
+                    let (payment, carrier) = deposit_carrier(&wire, context)?;
+                    token.authorize(context, block.height, carrier.proof.len())?;
+                    let p = &carrier.public;
+                    let statement = transaction_circuit::private_spend::PrivateSpendPublic {
+                        chain_id: p.chain_id,
+                        reference_parent_hash: p.reference_parent_hash,
+                        reference_parent_height: p.reference_parent_height,
+                        merkle_root: p.merkle_root,
+                        fee: p.fee,
+                        nullifiers: p.nullifiers,
+                        commitments: p.commitments,
+                        ciphertext_commitments: p.ciphertext_commitments,
+                        secret_release: p.secret_release,
+                        released_secret: p.released_secret,
+                    };
+                    transaction_circuit::proof::bridge_deposit::verify(
+                        &statement, protocol_kernel::bridge::bridge_deposit::TESTNET_ROUTE,
+                        payment, carrier.proof,
+                    ).map_err(surface)?;
                 }
                 t::ACTION_ID => {
                     let (_, args) = private_spend_journal_projection(encoded)?;

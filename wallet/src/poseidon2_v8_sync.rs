@@ -1769,6 +1769,8 @@ fn decode_v8_action_exact(
     }
     match wire.action_id {
         ACTION_SMALLWOOD_POSEIDON2_PRODUCTION_INLINE => decode_transfer(wire).map(Some),
+        #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+        launch_sync::DEPOSIT => decode_transfer(wire).map(Some),
         protocol_versioning::launch_candidate::HTLC_ACTION_ID
         | protocol_versioning::launch_candidate::RP06_ACTION_ID
         | protocol_versioning::launch_candidate::PRIVATE_SPEND_ACTION_ID => {
