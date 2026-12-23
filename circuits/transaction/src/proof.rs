@@ -3,6 +3,9 @@
 //! This module provides the main interface for creating and verifying
 //! transaction proofs across the version-bound backend seam.
 
+#[cfg(feature = "bridge-deposit-testnet")]
+pub mod bridge_deposit;
+
 #[cfg(test)]
 use hegemon_hash384::{blake2b_384, BLAKE2B_384_FRAME_V1};
 use hegemon_hash384::{

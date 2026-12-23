@@ -31,6 +31,8 @@ proptest = "1"
 protocol-shielded-pool = { path = "../../protocol/shielded-pool" }
 
 [features]
+# Experimental shielded deposits. No release or production route authority.
+bridge-deposit-testnet = ["protocol-kernel/bridge-deposit-testnet"]
 default = []
 formal-generator = []
 hx512-refinement-evidence = []

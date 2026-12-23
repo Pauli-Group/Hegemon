@@ -1,0 +1,110 @@
+use super::*;
+use crate::private_spend::qualification::{fixture, refresh_fixture};
+const PAYMENT: Payment = Payment {
+    recipient: [0x50; 20],
+    atoms: 100_000_000,
+};
+fn example() -> (PrivateSpendPublic, PrivateSpendWitness, LocalRoute) {
+    let (mut p, mut w) = fixture(0);
+    p.fee = 2000;
+    w.inputs[0].note.value = 130_000_000;
+    w.outputs[0].value = 29_998_000;
+    refresh_fixture(&mut p, &mut w);
+    let route = LocalRoute {
+        source: p.chain_id,
+        genesis: [0x20; 32],
+        settlement: [0x40; 20],
+    };
+    (p, w, route)
+}
+
+#[test]
+fn debit_is_proved_and_input_layout_pinned() {
+    let (p, w, r) = example();
+    assert_eq!(hex::encode(private_spend::relation_digest()), BASE);
+    let s = Statement::new(&p, r, PAYMENT).unwrap();
+    assert_eq!(s.debit.fee, 100_002_000);
+    let a = OrdinaryOnly::new(&s.debit).unwrap();
+    let packed = a.lower(&s.debit, &w).unwrap();
+    let mut inputs = s.debit.words().to_vec();
+    inputs.extend(w.words().unwrap());
+    assert_eq!(&packed[..inputs.len()], inputs);
+    assert_eq!(inputs[ORDINARY], 1);
+    for flag in [POLICY, POLICY + 1] {
+        let mut altered = w.clone();
+        if flag == POLICY {
+            altered.policy.create = 1;
+        } else {
+            altered.policy.spend = 1;
+        }
+        assert_eq!(altered.words().unwrap()[flag - PUBLIC_WORDS], 1);
+        let packed = a.inner.lower(&s.debit, &altered).unwrap();
+        assert_eq!(packed[flag], 1);
+    }
+    // Valid ordinary change without the debit must fail the deposit equation.
+    let mut free = w.clone();
+    free.outputs[0].value += PAYMENT.atoms;
+    let mut p2 = p.clone();
+    refresh_fixture(&mut p2, &mut free);
+    assert!(private_spend::compile(&p2, &free).is_ok());
+    assert!(prove(&p2, &free, r, PAYMENT).is_err());
+}
+
+#[test]
+fn forbids_disclosure_and_overflow() {
+    let (mut p, _, r) = example();
+    p.secret_release = 1;
+    assert!(Statement::new(&p, r, PAYMENT).is_err());
+    p.secret_release = 0;
+    p.fee = u64::MAX;
+    assert!(Statement::new(&p, r, PAYMENT).is_err());
+    p.fee = MAX_ATOMS - PAYMENT.atoms + 1;
+    assert!(Statement::new(&p, r, PAYMENT).is_err());
+    p.fee -= 1;
+    assert!(Statement::new(&p, r, PAYMENT).is_ok());
+}
+
+#[test]
+#[ignore = "real Smallwood prover, run with --release --ignored"]
+fn proof_binds_payout_and_prevents_relabelling() {
+    let (p, w, r) = example();
+    let proof = prove(&p, &w, r, PAYMENT).unwrap();
+    let d = verify(&p, r, PAYMENT, &proof).unwrap();
+    assert_eq!(d, Deposit::derive(r, p.nullifiers, PAYMENT).unwrap());
+    let s = Statement::new(&p, r, PAYMENT).unwrap();
+    assert!(private_spend::verify_candidate(&s.debit, &proof).is_err());
+    assert!(verify(
+        &p,
+        r,
+        Payment {
+            recipient: [2; 20],
+            ..PAYMENT
+        },
+        &proof
+    )
+    .is_err());
+    assert!(verify(
+        &p,
+        LocalRoute {
+            settlement: [3; 20],
+            ..r
+        },
+        PAYMENT,
+        &proof
+    )
+    .is_err());
+    let mut shifted = p.clone();
+    shifted.fee += 1;
+    assert!(verify(
+        &shifted,
+        r,
+        Payment {
+            atoms: PAYMENT.atoms - 1,
+            ..PAYMENT
+        },
+        &proof
+    )
+    .is_err());
+    let ordinary = private_spend::prove_candidate(&s.debit, &w).unwrap();
+    assert!(verify(&p, r, PAYMENT, &ordinary).is_err());
+}
