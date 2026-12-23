@@ -95,9 +95,9 @@ This continuation follows .agent/PLANS.md. A sender must be able to restart afte
 
 
 - [x] 2026-12-23. Inspected the working local spend, relay programs and proof toolchain.
-- [ ] Build a development-only header checker and recursive joiner that bind the local genesis, rules, work and ordered headers. Prove the two settlement tips and verify real Groth16 seals on Anvil.
+- [x] 2026-12-23. Build a development-only header checker and recursive joiner that bind the local genesis, rules, work and ordered headers. Prove the two settlement tips and verify real Groth16 seals on Anvil.
 - [x] 2026-12-23. Persist the exact authorized carrier before exposing it, replay it on retry and reconcile inclusion, rollback and expiry after restart.
-- [ ] Check failure behavior, document local reproduction and record the results and scope.
+- [x] 2026-12-23. Check failure behavior, document local reproduction and record the results and scope.
 
 ### Context and plan of work
 
@@ -108,3 +108,12 @@ The native Rust test in node/src/native/local_deposit_lifecycle.rs drives wallet
 
 
 Run the mined_bridge_round_trip command in docs/BRIDGE_DEPOSIT_TESTNET.md from this checkout. Reopen the encrypted wallet between delivery attempts. Expect the same payment, one fee and one canonical debit. Test a lost acknowledgement and re-inclusion after a fork. Use only a temporary in-process node and a disposable Anvil instance. Cache public proof artifacts separately, validate them before resuming and rerun any incomplete step. A wrong network, receipt or restart state must fail before mint.
+
+
+### Result and remaining scope
+
+The local wallet at 4a66389d8f57 stored the full action and preserved its exact bytes after an interrupted delivery, three missing replies and a wrong acknowledgement. The store holds an exclusive file lock, so the test reads an encrypted snapshot taken just before admission. It reopens the actual wallet after the callback. The fresh native run included the same action at 121 and, after replacement, at 129. The expired attempt on the empty branch stayed reserved. The normal wallet build, 21 active journal tests and 91 selected native checks passed.
+
+The wider wallet check found four failures for disabled non-native asset fixtures. The 31-source AssetSpend digest starts with 113d357de348 at both the pre-bridge revision da3923ea and this branch. The approved pin starts with ca5887169d89. Leave the unqualified profile disabled. These fixtures exercise a different relation from a native HGN deposit.
+
+The sibling local-settlement branch's scripts/m4/PROOFS.md describes the development prover and the Anvil replay. The original public mining record was used for the two leaf STARKs, the recursive STARK and both Groth16 seals. The contract recorded 124, accepted 127 and paid the deposit from 121 exactly once. A fresh mining record with the new retry behavior also passed guest execution and direct Anvil settlement. Sealed reorganization tests and a public rollout remain outside this run.
