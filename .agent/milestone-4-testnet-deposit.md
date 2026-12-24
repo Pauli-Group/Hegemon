@@ -156,3 +156,34 @@ Run scripts/m4/check.sh in the bridge implementation with cached dependencies. C
 The branch through 130 had work 262 and lost to 132 with work 264. Block 131 with work 266 overtook it. The earlier claim then failed. The new checkpoint at 132 had to wait independently. A wrapper accepted at 119 seconds stayed ineligible even after more time elapsed. From a separate snapshot, acceptance at 120 seconds allowed the claimant to pay using 129 → 132 → 135. In the opposite order it paid using 121 → 124 → 127 and re-inclusion could not mint again. Each run ended with 100,000,000 atoms at the committed recipient and none at the claimant.
 
 The fresh mining run exercised the native export and direct verification. The sealed run used public views reconstructed from the older saved history so it could reuse its original receipts. Reproduce it in the bridge implementation with python3 scripts/m4/local-deposit.py evidence/m4/local/mined.json.gz --forks --seals evidence/m4/zk --public-dir evidence/m4/public. The header proof depends on honest source-chain validation of the debit. The experiment supplies files only, has no public deployment and cannot undo a paid claim after a deep reorganization.
+
+## Stabilize the local deposit before a shared test
+
+This extension follows .agent/PLANS.md and builds on the local mining experiment above. Users should be able to reopen a wallet across harmless edits and prove any admitted block on the development chain. Keep all testing offline. Publish the Hegemon changes only on milestone-4/native-shielded-deposit and the companion bridge changes on master. This supersedes the earlier local-only publication decision.
+
+### Progress
+
+- [x] 2026-12-24. Reviewed both source revisions and computed the existing 48-byte deposit identifier from 73859012 before editing. Confirmed that a legacy message appended after a deposit was outside the per-deposit check.
+- [ ] Freeze the version-one identifier, retain the reviewed base constraint check and test the independent source fingerprint.
+- [ ] Check the complete ordered message list in native projection. Test mixed messages, the zero ordinal, wallet recovery and real block replay.
+- [ ] Exercise the companion settlement and record test outcomes.
+
+### Surprises & Discoveries
+
+The existing private spend digest hashes source files too. Do not derive a persisted identifier from a fresh digest. Keep the existing base approval check separate and fail closed on an unreviewed base.
+
+### Decision Log
+
+Version one allows one deposit per spend with ordinal zero. Preserve the original identifier for the wire and wallet. Use a separate regression check to demand review of implementation changes. Keep the development guest bound to the same 18-message rule and preserve the stricter eight-proof limit. Legacy outbound actions stay disabled.
+
+### Plan of Work and interfaces
+
+In circuits/transaction/src/proof/bridge_deposit.rs make relation_id() return its fixed v1 bytes. Add regression checks to bridge_deposit/tests.rs. In node/src/native/admission.rs bound the complete bridge_messages_from_actions projection before construction and import can accept a block. Test with a real deposit in local_deposit_lifecycle.rs. This projection test can use synthetic outbound actions without enabling the legacy application.
+
+### Concrete steps and validation
+
+Use the offline release test commands in docs/BRIDGE_DEPOSIT_TESTNET.md with cached dependencies. Run the ignored mined_bridge_round_trip on disposable databases. Expect 18 projected messages to fit and 19 to fail even when the last action is from another family. Confirm the identifier begins 7b0f0b03, original retries preserve bytes and the shorter heavier branch still wins. In the bridge implementation replay scripts/m4/check.sh with the pinned upstream checkout, and use the fresh mining record on disposable Anvil. The archived proofs belong to a different earlier wallet.
+
+### Recovery and outcomes
+
+Tests can rerun in a new temporary directory. Keep the original wallet format and archived receipts. Do not update an implementation fingerprint until the change has been reviewed for compatibility. Record final results here.
