@@ -29,7 +29,11 @@ The transcript retains the first 77 public words including the actual fee. It us
 
 The local candidate uses shielded family 1 and action and circuit ID 0x4442. The 36-byte prefix is ASCII `HGBDAX01`, the 20-byte recipient and an eight-byte little-endian amount. The remainder is the existing private spend carrier with the testnet relation digest. The carrier includes two 2,608-byte encrypted outputs. The native verifier requires its exact proof frame. The complete action body stays within the existing private carrier limit.
 
-The public message uses application family bytes `BD` and a 215-byte payload. Each tag comes from one of the already-public spend nullifiers. The ID uses both sorted tags. Retry from the original journal entry. A newly randomized dummy can change the ID. Any eventual destination settlement must consume both tags as well as the ID.
+The public message uses application family bytes `BD` and a 215-byte payload. Each tag comes from one of the already-public spend nullifiers. The ID uses both sorted tags. The ordinal at payload offsets 136 and 137 is a little-endian u16 fixed at zero. A spend authorizes exactly one deposit. Its position among the block's messages can change on re-inclusion. Retry from the original journal entry. A newly randomized dummy can change the ID. Settlement consumes both tags as well as the ID, even across verifier changes.
+
+The local v1 proof identifier is `7b0f0b03e8c5882824a9a1ec7625a25e3130da26fc69dd645e6f88f2f00f9079e9294c891e2a183dedc02ae81561b013`. This preserves the carrier and journal bytes used at `73859012`. The circuit tests check a separate implementation fingerprint. Review changes before refreshing that fingerprint. If the relation, public inputs, transcript or encoding change incompatibly, introduce a new version, retain the old verifier for history and specify activation before use.
+
+Mining and import use the same projection. Its 18-message limit covers the entire block across all applications. An 18-message root needs 974 bytes. A 19th would require 1,026 bytes and exceed the local Ethereum verifier's single 1,024-byte BLAKE3 chunk. The separate eight-proof budget still applies. The mixed-message test constructs synthetic legacy actions only at the projection boundary and verifies that admission rejects them.
 
 Amount, fee, destination, recipient, tags and timing remain public and linkable to the source transaction. The input positions, note values, keys and change values stay private. The test publishes a known accounting example to check conservation.
 

@@ -163,10 +163,10 @@ This extension follows .agent/PLANS.md and builds on the local mining experiment
 
 ### Progress
 
-- [x] 2026-12-24. Reviewed both source revisions and computed the existing 48-byte deposit identifier from 73859012 before editing. Confirmed that a legacy message appended after a deposit was outside the per-deposit check.
-- [ ] Freeze the version-one identifier, retain the reviewed base constraint check and test the independent source fingerprint.
-- [ ] Check the complete ordered message list in native projection. Test mixed messages, the zero ordinal, wallet recovery and real block replay.
-- [ ] Exercise the companion settlement and record test outcomes.
+- [x] 2026-12-24. Recovered the existing 48-byte proof relation identifier from 73859012. Confirmed that a legacy message appended after a deposit was outside the per-deposit check.
+- [x] 2026-12-24. Froze the v1 identifier, retained the reviewed base constraint check and tested the independent source fingerprint.
+- [x] 2026-12-24. Checked the complete ordered message list in the native test fixture and tested mixed messages, the zero ordinal, wallet recovery and real block replay.
+- [x] 2026-12-24. Exercised the companion settlement with the new local history and the original proof archive.
 
 ### Surprises & Discoveries
 
@@ -186,4 +186,8 @@ Use the offline release test commands in docs/BRIDGE_DEPOSIT_TESTNET.md with cac
 
 ### Recovery and outcomes
 
-Tests can rerun in a new temporary directory. Keep the original wallet format and archived receipts. Do not update an implementation fingerprint until the change has been reviewed for compatibility. Record final results here.
+Tests can rerun in a new temporary directory. Keep the original wallet format and archived receipts. Review any implementation changes for compatibility before refreshing the separate test fingerprint.
+
+The offline release runs passed 48 kernel tests, five deposit circuit tests, two native deposit tests and the separate ignored mining test. The mining fixture kept both ordinal bytes zero and accepted 18 projected messages while refusing 19. A lost acknowledgement produced a byte-identical retry. The branch at 131 beat the original at 132 and the deposit moved from 121 to 129. The shared wallet network was untouched.
+
+The bridge guest replayed both fresh histories. The direct Anvil run paid once after a verifier migration and blocked a second mint when paid before cutover. The companion check.sh also passed for the separate archived wallet with genuine recursive proofs and Groth16 seals. These tests cover a local verifier replacement with matching states. They do not authorize a network upgrade.

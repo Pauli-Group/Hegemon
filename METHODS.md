@@ -137,6 +137,14 @@ mode and excludes bounded policies and secret disclosure. It derives the
 message only after checking the proof. The native plan then checks both
 nullifiers and the ordered message root before commit.
 
+The v1 carrier and retry journal use the same fixed 48-byte relation ID as
+the original local wallet. A test pins the implementation sources separately
+for review. Incompatible changes require an explicit version transition with
+historical verification. The base private spend implementation remains pinned.
+The test node checks the complete ordered list after projecting the actions.
+The mixed application regression places a valid deposit first, accepts 17
+more projected messages and rejects the 19th. It exercises projection only.
+
 The isolated mining test spends a matured coinbase note and checks the fee
 against the miner reward. A fresh peer independently replays the action. Two
 blocks with valid work and false message commitments must fail before import.

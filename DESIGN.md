@@ -163,6 +163,12 @@ and ordered messages. A claimant with only one snapshot and a disposable Anvil
 chain can locate a deposit and construct the evidence for settlement. Ethereum's
 relay determines which branch can pay. No network export service is enabled.
 
+Version 1 permits one deposit per spend. Its two-byte ordinal is always zero.
+Every message in the block counts toward a shared limit of 18, including
+messages from other applications. This keeps every permitted root within
+the local relay's single BLAKE3 chunk. The separate limit on proof-bearing
+actions remains eight. The test fixture still rejects legacy outbound actions.
+
 The opt-in wallet reserves the original notes and pins the deposit intent in
 its encrypted spend journal. It saves the whole authorized action before
 delivery and records exposure before calling the local node. A lost response
