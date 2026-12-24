@@ -1,5 +1,30 @@
 use super::*;
 use crate::private_spend::qualification::{fixture, refresh_fixture};
+
+#[test]
+fn v1_identifier_survives_source_edits() {
+    // Identifier already persisted in the 73859012 carrier and retry journal.
+    assert_eq!(hex::encode(relation_id()), "7b0f0b03e8c5882824a9a1ec7625a25e3130da26fc69dd645e6f88f2f00f9079e9294c891e2a183dedc02ae81561b013");
+}
+
+#[test]
+fn reviewed_v1_implementation() {
+    // Review gate only. Never feed this fingerprint into wire or wallet data.
+    // A compatible edit can refresh the review pin. A change to the relation
+    // needs a new wire version and an explicit historical verification path.
+    let mut source = blake3::Hasher::new();
+    source.update(include_bytes!("../bridge_deposit.rs"));
+    source.update(&[0]);
+    source.update(include_bytes!(
+        "../../../../../protocol/kernel/src/bridge/bridge_deposit.rs"
+    ));
+    assert_eq!(
+        source.finalize().to_hex().as_str(),
+        "19e991aac9599991f438fe1a3272fe942ff14ecec771e9ae63c8bc6fabd97a48",
+        "review deposit v1 implementation changes before updating the review pin"
+    );
+}
+
 const PAYMENT: Payment = Payment {
     recipient: [0x50; 20],
     atoms: 100_000_000,

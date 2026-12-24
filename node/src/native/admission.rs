@@ -4582,6 +4582,12 @@ pub(crate) fn bridge_messages_from_actions(
             payload: args.payload,
         });
     }
+    // Check the final list shared by mining, replay and import. An individual
+    // deposit's index cannot bound messages appended by later applications.
+    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+    if messages.len() > protocol_kernel::bridge::bridge_deposit::MAX_MESSAGES {
+        anyhow::bail!("too many bridge messages in testnet block");
+    }
     Ok(messages)
 }
 

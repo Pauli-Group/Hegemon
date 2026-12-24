@@ -253,6 +253,24 @@ fn mined_bridge_round_trip() {
         drop(reader);
         sent = bytes.to_vec();
         let action = decode_pending_action_v3_exact(bytes, "deposit").unwrap();
+        // Exercise the shared block projection without enabling legacy admission.
+        // A valid deposit *first* must not exempt later messages from the cap.
+        let mut mixed = vec![action.clone()];
+        for i in 1..=18u8 {
+            let other = crate::native::tests::test_outbound_bridge_action(&[i]);
+            assert!(node.validate_network_action_scope(&other).is_err());
+            mixed.push(other);
+        }
+        let messages = bridge_messages_from_actions(&mixed[..18], 121).unwrap();
+        assert_eq!(messages.len(), 18);
+        assert_eq!(&messages[0].payload[136..138], &[0, 0]);
+        assert_eq!(messages[17].message_nonce, (121u128 << 64) | 17);
+        assert_eq!(
+            bridge_messages_from_actions(&mixed, 121)
+                .unwrap_err()
+                .to_string(),
+            "too many bridge messages in testnet block"
+        );
         let redirect = pending(
             network.chain_id(),
             Payment {

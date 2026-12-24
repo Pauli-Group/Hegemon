@@ -179,18 +179,17 @@ impl Statement {
     }
 }
 
-/// Compute the node-local proof identity. Never register it for SMZL mainnet.
-pub fn relation_id() -> [u8; 48] {
-    let mut h = blake3::Hasher::new();
-    h.update(b"hegemon.testnet.bridge-deposit.relation-v1");
-    h.update(&private_spend::relation_digest());
-    h.update(include_bytes!("bridge_deposit.rs"));
-    h.update(include_bytes!(
-        "../../../../protocol/kernel/src/bridge/bridge_deposit.rs"
-    ));
-    let mut id = [0; 48];
-    h.finalize_xof().fill(&mut id);
-    id
+/// Stable wire and wallet identifier from the original v1 testnet release.
+/// A new statement, transcript or encoding requires a new version and an
+/// explicit activation. Never register this identifier on SMZL mainnet.
+/// OrdinaryOnly::new still checks the approved private spend implementation.
+pub const fn relation_id() -> [u8; 48] {
+    [
+        0x7b, 0x0f, 0x0b, 0x03, 0xe8, 0xc5, 0x88, 0x28, 0x24, 0xa9, 0xa1, 0xec, 0x76, 0x25, 0xa2,
+        0x5e, 0x31, 0x30, 0xda, 0x26, 0xfc, 0x69, 0xdd, 0x64, 0x5e, 0x6f, 0x88, 0xf2, 0xf0, 0x0f,
+        0x90, 0x79, 0xe9, 0x29, 0x4c, 0x89, 0x1e, 0x2a, 0x18, 0x3d, 0xed, 0xc0, 0x2a, 0xe8, 0x15,
+        0x61, 0xb0, 0x13,
+    ]
 }
 
 pub fn prove(
