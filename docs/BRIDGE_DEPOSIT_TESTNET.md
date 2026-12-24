@@ -62,7 +62,11 @@ cargo test --release --locked --offline -p hegemon-node --features bridge-deposi
 4. Switch to a heavier fork without the deposit and roll the wallet back. The input becomes unspent and the original change disappears. Include the identical spend again at 129, within the reference window. Check the same deposit ID, a new message hash and the wallet's note root. On a separate empty branch, let the 12-block reference window expire and check that delivery stops without releasing the exposed input.
 5. The original miner extends to 132. The other fork mined 121–129 every 30 seconds, which raised its difficulty at 130. Run both branches through the normal sync dispatcher after restart. Height 130 with work 262 loses to 132 with work 264. Height 131 with work 266 wins. Sync through 135 and compare the two stores.
 
-The [bridge runner](https://github.com/willpiam/hegemon-ethereum-bridge/blob/milestone-4/local-settlement/hegemon-to-ethereum-relay-implementation/scripts/m4/LOCAL.md) runs that test, exports only the public header projections, messages, ID and heights, and verifies settlement on Anvil. To export manually, set `HEGEMON_LOCAL_BRIDGE_DIR` to an empty temporary directory. Read `mined.json` only after the test succeeds. The runner creates a new directory per run.
+The [bridge runner](https://github.com/willpiam/hegemon-ethereum-bridge/blob/milestone-4/local-settlement/hegemon-to-ethereum-relay-implementation/scripts/m4/LOCAL.md) runs that test and verifies settlement on Anvil. To export manually, set `HEGEMON_LOCAL_BRIDGE_DIR` to a fresh empty directory before running the test. Use the files only after the test succeeds.
+
+- `original.json` contains one canonical view through 132. `replacement.json` contains the winning view through 135. Give a claimant **one** of these files and the local Anvil socket.
+- Each snapshot has `schema` set to `hegemon.local-claim.v1`, the hex `genesis` hash and a `blocks` array starting at height 1. Each block contains the 724-byte hex `header` and its ordered hex `messages` array, including empty arrays. The node derives the messages from canonical actions and checks the header commitments. A second synchronized node must reproduce the winning view exactly.
+- `mined.json` contains both histories plus expected heights and an ID for the regression runner. The claimant gets none of these hints. The test exports no wallet, spend witnesses, prover database or prebuilt claim. This file interface is confined to the ignored test. It changes no public RPC methods.
 
 ## Lower-level proof and store checks
 

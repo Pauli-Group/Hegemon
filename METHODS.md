@@ -144,6 +144,13 @@ A fork detaches the spend and its message. Reusing the same authorized spend
 within its reference window preserves the ID and changes the message nonce.
 The wallet rescans the selected history and recovers its encrypted change.
 
+For each branch the test pins the tip and walks from the known genesis. It
+checks every parent and work hash, reconstructs the ordered public messages
+from the stored actions, and checks the count and root against each header.
+After native fork choice and sync, both nodes must produce identical views of
+the winner. An independent claimant can reconstruct a deposit and its paths
+without any wallet records, prover state or test expectations.
+
 The encrypted journal distinguishes the deposit with a source pin containing
 `HGBDJA01`, the 48-byte proof relation and the 48-byte authorization intent.
 The wallet rechecks the pending action hash, source, payment, public statement

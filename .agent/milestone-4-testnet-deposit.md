@@ -127,7 +127,7 @@ This extension follows .agent/PLANS.md. The purpose is to let an unrelated Anvil
 
 
 - [x] 2026-12-23. Checked the saved public history and prior proof hashes and started the competing development chain proof at height 130.
-- [ ] Export ordered messages reconstructed from canonical actions in node/src/native/local_deposit_lifecycle.rs before and after the fork. Test against an independently synchronized node.
+- [x] 2026-12-23. Exported ordered messages reconstructed from canonical actions before and after the fork. The native test passed in 140.61 seconds, including the independently synchronized node comparison.
 - [ ] In the sibling bridge implementation extend scripts/m4/zk.py and the Anvil runner with genuine competing proofs. Check both payment orders and an invalid join.
 - [ ] Deliver the claim in an independent process, test refusal cases and save reproducible public results.
 

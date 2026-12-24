@@ -82,17 +82,54 @@ fn reject_false_message(peer: &NativeNode, mut block: NativeBlockMeta) {
     panic!("could not mine negative fixture at development difficulty");
 }
 
-fn chain(node: &NativeNode) -> Vec<String> {
-    (1..=node.best_height())
-        .map(|h| {
-            let block = block_at(node, h);
-            let header = pow_header_from_meta(&block);
-            assert_eq!(header.pow_hash(), block.hash);
-            let encoded = header.encode();
-            assert_eq!(encoded.len(), 724);
-            hex::encode(encoded)
-        })
-        .collect()
+// A claimant gets one canonical view. Never export test expectations,
+// wallet state, full actions, tags computed by the harness or an MMR path.
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct PublicBlock {
+    header: String,
+    messages: Vec<String>,
+}
+
+fn public_blocks(node: &NativeNode) -> Vec<PublicBlock> {
+    let tip = node.best_meta();
+    let mut parent = block_at(node, 0).hash;
+    assert_eq!(parent, TESTNET_ROUTE.genesis);
+    let mut blocks = Vec::new();
+    for height in 1..=tip.height {
+        let block = block_at(node, height);
+        let header = pow_header_from_meta(&block);
+        assert_eq!(header.height, height);
+        assert_eq!(header.parent_hash, parent);
+        assert_eq!(header.pow_hash(), block.hash);
+        let encoded = header.encode();
+        assert_eq!(encoded.len(), 724);
+        let actions = decode_block_actions(&block).unwrap();
+        let messages = bridge_messages_from_actions(&actions, height).unwrap();
+        assert_eq!(messages.len(), block.message_count as usize);
+        assert_eq!(bridge_message_root(&messages), block.message_root);
+        blocks.push(PublicBlock {
+            header: hex::encode(encoded),
+            messages: messages.iter().map(|m| hex::encode(m.encode())).collect(),
+        });
+        parent = block.hash;
+    }
+    assert_eq!(parent, tip.hash);
+    assert_eq!(tip.hash, node.best_meta().hash);
+    blocks
+}
+
+fn publish_claim_source(dir: &std::path::Path, name: &str, blocks: &[PublicBlock]) {
+    let mut out = tempfile::NamedTempFile::new_in(dir).unwrap();
+    serde_json::to_writer(
+        &mut out,
+        &json!({
+            "schema":"hegemon.local-claim.v1",
+            "genesis":hex::encode(TESTNET_ROUTE.genesis),
+            "blocks": blocks
+        }),
+    )
+    .unwrap();
+    out.persist(dir.join(name)).unwrap();
 }
 
 #[test]
@@ -416,8 +453,8 @@ fn mined_bridge_round_trip() {
     while node.best_height() < 132 {
         mine_historical_block(&node);
     }
-    let original = chain(&node);
-    let alternate = chain(&second);
+    let original = public_blocks(&node);
+    let alternate = public_blocks(&second);
     // A separate wallet-view exercise on the empty fork takes the exposed
     // attempt beyond its 12-block window. Never resend or free a disclosed input.
     wallet
@@ -463,6 +500,7 @@ fn mined_bridge_round_trip() {
     assert_eq!(node.best_meta(), block_at(&second, 131));
     sync(&second, &node, 132);
     assert!(store(&node).exact_rows_equal(&store(&second)).unwrap());
+    assert_eq!(public_blocks(&node), alternate);
     eprintln!("bridge shorter fork won at 131 against 132");
     eprintln!(
         "bridge replayed and reorganized {} -> {}",
@@ -470,10 +508,14 @@ fn mined_bridge_round_trip() {
     );
     if let Some(output) = std::env::var_os("HEGEMON_LOCAL_BRIDGE_DIR") {
         // Export only public proof material. No database, spending path or wallet leaves this process.
-        let record = json!({"genesis":hex::encode(genesis),"headers":original,"fork":alternate,
+        let path = PathBuf::from(output);
+        publish_claim_source(&path, "original.json", &original);
+        publish_claim_source(&path, "replacement.json", &alternate);
+        let record = json!({"genesis":hex::encode(genesis),
+             "headers":original.iter().map(|b| &b.header).collect::<Vec<_>>(),
+             "fork":alternate.iter().map(|b| &b.header).collect::<Vec<_>>(),
              "depositHeight":deposit.height,"replayedHeight":moved.height,
              "message":hex::encode(lock.message.encode()),"replayedMessage":hex::encode(moved_lock.message.encode()),"id":hex::encode(lock.id)});
-        let path = PathBuf::from(output);
         let mut out = tempfile::NamedTempFile::new_in(&path).unwrap();
         serde_json::to_writer(&mut out, &record).unwrap();
         out.persist(path.join("mined.json")).unwrap();

@@ -158,8 +158,10 @@ routes, mainnet authority and the legacy bridge remain unchanged.
 The full-node path requires both a Rust test build and `bridge-deposit-fixtures`.
 It runs the native mempool, block construction and fork choice in temporary
 databases without starting network tasks. Canonical action bytes carry the
-lock. An independent process can use the exported public headers and messages
-to exercise settlement on a disposable Anvil chain.
+lock. The test exports each branch as a separate snapshot of its public headers
+and ordered messages. A claimant with only one snapshot and a disposable Anvil
+chain can locate a deposit and construct the evidence for settlement. Ethereum's
+relay determines which branch can pay. No network export service is enabled.
 
 The opt-in wallet reserves the original notes and pins the deposit intent in
 its encrypted spend journal. It saves the whole authorized action before
