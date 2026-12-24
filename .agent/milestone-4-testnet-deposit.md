@@ -128,8 +128,10 @@ This extension follows .agent/PLANS.md. The purpose is to let an unrelated Anvil
 
 - [x] 2026-12-23. Checked the saved public history and prior proof hashes and started the competing development chain proof at height 130.
 - [x] 2026-12-23. Exported ordered messages reconstructed from canonical actions before and after the fork. The native test passed in 140.61 seconds, including the independently synchronized node comparison.
-- [ ] In the sibling bridge implementation extend scripts/m4/zk.py and the Anvil runner with genuine competing proofs. Check both payment orders and an invalid join.
-- [ ] Deliver the claim in an independent process, test refusal cases and save reproducible public results.
+- [x] 2026-12-23. Repeated the entire fresh wallet, mining, export and direct Anvil test through the bridge runner. The claimant ran in a new directory after the native test databases closed. Both payment orders passed.
+- [x] 2026-12-23. Verified the genuine 1–130 receipt on the replacement history from the earlier public archive. It took about 71 minutes on four local CPU threads.
+- [x] 2026-12-23. Verified seven leaf STARKs, five folds and seven seals. The guest rejected reversed batches and a cross-branch join between consecutive heights. The proof relay rejected the weaker fork, switched at 131, and rejected the old proof paired with the new 132 journal.
+- [x] 2026-12-23. Delivered the claim in an independent process, tested refusals and archived the public results in the bridge implementation under evidence/m4/public and evidence/m4/zk.
 
 ### Surprises & Discoveries
 
@@ -151,4 +153,6 @@ Run scripts/m4/check.sh in the bridge implementation with cached dependencies. C
 ### Outcomes & Retrospective
 
 
-Record observed results and remaining boundaries here before finishing.
+The branch through 130 had work 262 and lost to 132 with work 264. Block 131 with work 266 overtook it. The earlier claim then failed. The new checkpoint at 132 had to wait independently. A wrapper accepted at 119 seconds stayed ineligible even after more time elapsed. From a separate snapshot, acceptance at 120 seconds allowed the claimant to pay using 129 → 132 → 135. In the opposite order it paid using 121 → 124 → 127 and re-inclusion could not mint again. Each run ended with 100,000,000 atoms at the committed recipient and none at the claimant.
+
+The fresh mining run exercised the native export and direct verification. The sealed run used public views reconstructed from the older saved history so it could reuse its original receipts. Reproduce it in the bridge implementation with python3 scripts/m4/local-deposit.py evidence/m4/local/mined.json.gz --forks --seals evidence/m4/zk --public-dir evidence/m4/public. The header proof depends on honest source-chain validation of the debit. The experiment supplies files only, has no public deployment and cannot undo a paid claim after a deep reorganization.
