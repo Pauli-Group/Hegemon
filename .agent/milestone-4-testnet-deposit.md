@@ -117,3 +117,38 @@ The local wallet at 4a66389d8f57 stored the full action and preserved its exact 
 The wider wallet check found four failures for disabled non-native asset fixtures. The 31-source AssetSpend digest starts with 113d357de348 at both the pre-bridge revision da3923ea and this branch. The approved pin starts with ca5887169d89. Leave the unqualified profile disabled. These fixtures exercise a different relation from a native HGN deposit.
 
 The sibling local-settlement branch's scripts/m4/PROOFS.md describes the development prover and the Anvil replay. The original public mining record was used for the two leaf STARKs, the recursive STARK and both Groth16 seals. The contract recorded 124, accepted 127 and paid the deposit from 121 exactly once. A fresh mining record with the new retry behavior also passed guest execution and direct Anvil settlement. Sealed reorganization tests and a public rollout remain outside this run.
+
+## Prove competing histories and let a stranger claim locally
+
+
+This extension follows .agent/PLANS.md. The purpose is to let an unrelated Anvil account independently recover the claim after a Hegemon reorganization. That process should need only an export of canonical public blocks from one branch and read access to the local settlement. It must be able to deliver a payment without a wallet, generator database, preselected proof path or trusted deposit ID.
+
+### Progress
+
+
+- [x] 2026-12-23. Checked the saved public history and prior proof hashes and started the competing development chain proof at height 130.
+- [ ] Export ordered messages reconstructed from canonical actions in node/src/native/local_deposit_lifecycle.rs before and after the fork. Test against an independently synchronized node.
+- [ ] In the sibling bridge implementation extend scripts/m4/zk.py and the Anvil runner with genuine competing proofs. Check both payment orders and an invalid join.
+- [ ] Deliver the claim in an independent process, test refusal cases and save reproducible public results.
+
+### Surprises & Discoveries
+
+
+The old bridge witness RPC is inactive. The node already reconstructs public messages from canonical actions in bridge_messages_from_actions. Keep all output in the isolated test. No production RPC or wallet access is needed.
+
+### Decision Log
+
+
+Publish an atomic file per snapshot using the native block projections and ordered message bytes. Sharing a static file lets a second process claim after the original test databases have gone away. Use Unix IPC only for the disposable Anvil chain. Keep the native consensus rules, shared testnet, live relay and production wallets untouched. Keep all commits local.
+
+### Validation and recovery
+
+
+Run the mined_bridge_round_trip test as documented in docs/BRIDGE_DEPOSIT_TESTNET.md with HEGEMON_LOCAL_BRIDGE_DIR set to a new temporary directory. Read public data only after successful exit. Expect canonical views for the original branch through 132 and the heavier branch through 135. The claimant must discover deposit 121 or 129 and the matching recorded checkpoint and confirm inclusion under the Ethereum winner. A stale branch, changed recipient or premature claim must fail. A second mint with the same spend must fail even after rollback on Hegemon.
+
+Run scripts/m4/check.sh in the bridge implementation with cached dependencies. Compare the verified tips against native work 264 at 132, 262 at alternate 130 and 266 at alternate 131. Rebuild missing receipts from the same saved public history. Never mix fresh wallet data with older seals.
+
+### Outcomes & Retrospective
+
+
+Record observed results and remaining boundaries here before finishing.
