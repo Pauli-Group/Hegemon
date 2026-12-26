@@ -163,6 +163,13 @@ and ordered messages. A claimant with only one snapshot and a disposable Anvil
 chain can locate a deposit and construct the evidence for settlement. Ethereum's
 relay determines which branch can pay. No network export service is enabled.
 
+The [live experiment](node/src/native/live_local_bridge.rs) uses the same test
+gate. One miner and one independent validator keep separate databases across
+restarts. The miner hands off complete blocks through a private directory.
+The wallet scans a block only after the validator has checked it. The prover
+and claimant consume the validator's public headers and ordered messages.
+These processes share a computer and do not model independent operators.
+
 Version 1 permits one deposit per spend. Its two-byte ordinal is always zero.
 Every message in the block counts toward a shared limit of 18, including
 messages from other applications. This keeps every permitted root within

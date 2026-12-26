@@ -152,6 +152,14 @@ A fork detaches the spend and its message. Reusing the same authorized spend
 within its reference window preserves the ID and changes the message nonce.
 The wallet rescans the selected history and recovers its encrypted change.
 
+In the live test the first 120 blocks provide mature rewards. Their timestamps
+end near startup. From then on the miner waits at least 67 seconds per block
+and uses the system clock. The wallet schedules three deposits with random
+delays and journals each action before handoff. Count a deposit only after
+the validator imports its block. Compare the miner, validator and wallet at
+the same height and retain the proof and payment times separately. Exclude
+the historical prefix when measuring the live block rate.
+
 For each branch the test pins the tip and walks from the known genesis. It
 checks every parent and work hash, reconstructs the ordered public messages
 from the stored actions, and checks the count and root against each header.

@@ -1,6 +1,8 @@
 //! The miner and the independently syncing peer use the real native node.
 //! No network tasks are started. All databases and wallet keys are disposable.
 use super::*;
+#[path = "live_local_bridge.rs"]
+mod live;
 use crate::native::launch_v8_verifier::bridge_deposit::{lock_from_action, pending};
 use protocol_kernel::bridge::bridge_deposit::{Payment, TESTNET_ROUTE};
 use wallet::{
@@ -90,6 +92,21 @@ struct PublicBlock {
     messages: Vec<String>,
 }
 
+fn public_block(block: &NativeBlockMeta) -> PublicBlock {
+    let header = pow_header_from_meta(block);
+    assert_eq!(header.pow_hash(), block.hash);
+    let encoded = header.encode();
+    assert_eq!(encoded.len(), 724);
+    let actions = decode_block_actions(block).unwrap();
+    let messages = bridge_messages_from_actions(&actions, block.height).unwrap();
+    assert_eq!(messages.len(), block.message_count as usize);
+    assert_eq!(bridge_message_root(&messages), block.message_root);
+    PublicBlock {
+        header: hex::encode(encoded),
+        messages: messages.iter().map(|m| hex::encode(m.encode())).collect(),
+    }
+}
+
 fn public_blocks(node: &NativeNode) -> Vec<PublicBlock> {
     let tip = node.best_meta();
     let mut parent = block_at(node, 0).hash;
@@ -100,17 +117,7 @@ fn public_blocks(node: &NativeNode) -> Vec<PublicBlock> {
         let header = pow_header_from_meta(&block);
         assert_eq!(header.height, height);
         assert_eq!(header.parent_hash, parent);
-        assert_eq!(header.pow_hash(), block.hash);
-        let encoded = header.encode();
-        assert_eq!(encoded.len(), 724);
-        let actions = decode_block_actions(&block).unwrap();
-        let messages = bridge_messages_from_actions(&actions, height).unwrap();
-        assert_eq!(messages.len(), block.message_count as usize);
-        assert_eq!(bridge_message_root(&messages), block.message_root);
-        blocks.push(PublicBlock {
-            header: hex::encode(encoded),
-            messages: messages.iter().map(|m| hex::encode(m.encode())).collect(),
-        });
+        blocks.push(public_block(&block));
         parent = block.hash;
     }
     assert_eq!(parent, tip.hash);

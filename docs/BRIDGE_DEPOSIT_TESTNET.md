@@ -2,6 +2,20 @@
 
 This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The only destination encoded here is **local EVM chain 31337**. The native miner and peer import path accept the action only inside a Rust test with `bridge-deposit-fixtures`. Node binaries and the public RPC keep it disabled. The only token is valueless and exists for the lifetime of a disposable Anvil process. The experiment has no withdrawal or refund.
 
+## Live local experiment
+
+Follow the [4B.1 runbook](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/scripts/m4/LIVE.md)
+to run the ignored `live_bridge_worker` test as three processes. Each run
+starts with a new disposable full wallet and separate miner and validator
+databases. Keep the directory private. Only the validator's `public.json`
+is needed by the claimant alongside its local Anvil connection. The wallet
+password is a test constant. Never use this wallet outside the experiment.
+
+Keep NTP or chrony enabled. The isolated run has zero network peers and no
+seeds. For shared mining only, all miners must use the same approved
+`HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"`
+to avoid forks.
+
 ## Which network
 
 The experimental validator requires the [public development manifest](../node/testdata/bridge-deposit/development-manifest.json) retrieved from [the Hegemon testnet](https://testnet.hegemonprotocol.com/) on 23 December 2026. It validates the manifest, recomputes its digest, chain ID and genesis hash, and checks all three against the [validator’s manifest digest](../node/src/native/launch_v8_verifier/bridge_deposit.rs) and the [route shared with the wallet](../protocol/kernel/src/bridge/bridge_deposit.rs). The fixture contains public network parameters only. All balances and block history used by the tests are local.
