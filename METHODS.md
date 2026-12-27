@@ -175,7 +175,18 @@ Each send requires a current canonical reference and unspent, exclusively
 reserved inputs. Only a matching 48-byte transaction ID acknowledges delivery.
 The test discards a real admission response, closes the wallet and retries.
 Opening an encrypted snapshot inside the callback checks that the store
-already records exposure when delivery starts. An expired, exposed action stays reserved.
+already records exposure when delivery starts. The live drill acknowledges
+then drops one handoff and compares the retried bytes before mining. It
+publishes the verified header and message projection before advancing the
+public head. Only the bridge test harness serves the loopback feed.
+
+Exercise all 256 shuffle bytes and require each input and output order pair
+64 times, with identical sorted tags and ID. Test explicit retirement on a
+branch where the action expired without inclusion. Require a matching tip,
+canonical reference, confirmed nonpayment and linkage consent, then verify
+the inputs are still unspent and exclusive. Reopen the journal and roll back
+through expiry. The old action stays disabled and the hold returns. A
+detached receipt also keeps the reservation.
 
 ### 1.1 Data model
 

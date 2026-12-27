@@ -167,7 +167,9 @@ The [live experiment](node/src/native/live_local_bridge.rs) uses the same test
 gate. One miner and one independent validator keep separate databases across
 restarts. The miner hands off complete blocks through a private directory.
 The wallet scans a block only after the validator has checked it. The prover
-and claimant consume the validator's public headers and ordered messages.
+and claimant consume only the checked headers and ordered messages. The
+validator writes a public projection for each height before moving the tip
+pointer. A separate bridge process serves these files on loopback.
 These processes share a computer and do not model independent operators.
 
 Version 1 permits one deposit per spend. Its two-byte ordinal is always zero.
@@ -182,6 +184,14 @@ delivery and records exposure before calling the local node. A lost response
 or a rollback can trigger another delivery of those exact bytes. Only a
 canonical receipt establishes inclusion. Wallet submission depends on neither
 Ethereum nor a proof publisher.
+
+Before encryption the wallet independently randomizes the order of its two
+inputs and two change slots. Sorted public tags keep the deposit ID stable.
+After exposure, expiry alone leaves the notes reserved. On the local test
+chain an owner can explicitly retire an expired, unmined action against a
+specific synced tip. This requires checking payment on the destination and
+accepting the risk of linking a future spend. The wallet retains the journal
+and reinstates the hold if the reference becomes live again.
 
 ### v0.12.3 maintenance distribution
 

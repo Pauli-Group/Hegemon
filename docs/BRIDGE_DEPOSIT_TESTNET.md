@@ -4,11 +4,13 @@ This is a development experiment for [bridge Milestone 4](https://github.com/wil
 
 ## Live local experiment
 
-Follow the [4B.1 runbook](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/scripts/m4/LIVE.md)
+Follow the [4B.2 runbook](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/scripts/m4/LIVE.md)
 to run the ignored `live_bridge_worker` test as three processes. Each run
 starts with a new disposable full wallet and separate miner and validator
-databases. Keep the directory private. Only the validator's `public.json`
-is needed by the claimant alongside its local Anvil connection. The wallet
+databases. Keep the directory private. The validator publishes checked headers and
+ordered messages to `public/<height>` and advances `public/head.json` last.
+The claimant reads those projections over a paginated loopback service
+alongside its local Anvil connection. The wallet
 password is a test constant. Never use this wallet outside the experiment.
 
 Keep NTP or chrony enabled. The isolated run has zero network peers and no
@@ -55,11 +57,13 @@ Amount, fee, destination, recipient, tags and timing remain public and linkable 
 
 The [wallet journal](../wallet/src/bridge_deposit_journal.rs) requires both `bridge-deposit-testnet` and `private-spend-dev-artifacts`. Use a fresh development wallet. Builds without these features reject deposits in the journal. Never put local attempts in a live wallet.
 
-1. Call `prepare_deposit` and then `prepared.reserve(&store, authority.context())`. Keep the returned private attempt ID. This reserves the inputs and binds the intended payment. If interrupted before retaining a candidate, cancel the unexposed preparation with `cancel_private_spend_preparation` before rebuilding.
+1. Call `prepare_deposit` to independently shuffle the input and output slots before encryption. Then call `prepared.reserve(&store, authority.context())`. Keep the returned private attempt ID. This reserves the inputs and binds the intended payment. If interrupted before retaining a candidate, cancel the unexposed preparation with `cancel_private_spend_preparation` before rebuilding.
 2. Call `prepared.retain(&store, &authority, id)` once. The wallet proves the spend, verifies it and saves the canonical action in the encrypted journal. It is safe to drop the prepared object now.
 3. Call `store.submit_local_deposit(&authority, id, send)`. The in-process callback receives only the encoded action. It returns `Ok(Some(tx_id))` on confirmed admission, `Ok(None)` on a missing reply, or an error to stop. The test adapter checks the local mempool for exact bytes before acknowledging a duplicate. There are at most three calls per submission. A wrong transaction ID stops immediately.
 4. After a restart, use `local_deposit_ids` and `private_spend_attempts` to find the original attempt and check `mined_in`. Update the wallet's canonical view before resubmitting. Resume a candidate or uncertain delivery with the same ID. A submitted action may also need resending after a rollback. Acknowledgement alone never proves inclusion.
 5. The wallet refuses delivery after canonical inclusion, a conflicting spend, a detached reference or expiry. After exposure the reservation survives lost replies and expiry. Do not regenerate a payment automatically or treat a timeout as a refund.
+
+6. For a genuinely expired, unmined attempt on this isolated chain, sync an independent validator and check the destination for the deposit ID **and both tags**. If anything was paid or remains uncertain, keep the hold. After confirming nonpayment, the owner must explicitly accept that spending the released input may link it to the earlier attempt. Only then call `retire_expired_local_deposit(&authority, id, expected_tip, true)`. This is a caller attestation. The wallet cannot check Ethereum. It requires the current tip and canonical reference, unspent exclusive inputs and an expired window. It keeps the encrypted attempt, disables delivery and restores the hold on rollback. No replacement is generated.
 
 The local callback deliberately has no URL, key or public RPC method. See [the working caller](../node/src/native/local_deposit_lifecycle.rs). The deposit ID used on Ethereum, the private wallet attempt ID and the transaction ID are distinct.
 

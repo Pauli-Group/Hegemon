@@ -1,6 +1,6 @@
 //! Milestone 4B.1. Three persistent, local-only roles in the opt-in test
 //! binary. The miner and peer never share a database. The wallet only scans
-//! bodies that the peer has imported. The proof client gets public.json.
+//! bodies that the peer has imported. Only validated projections reach the public feed.
 use super::*;
 use rand::Rng;
 use std::{fs, io::Write, path::Path, thread::sleep, time::Duration};
@@ -113,7 +113,15 @@ fn miner(dir: &Path, network: &NativeNetworkIdentity) {
         if parent.height >= MATURE && request.exists() {
             let bytes = fs::read(request).unwrap();
             let action = decode_pending_action_v3_exact(&bytes, "live local action").unwrap();
-            if !miner
+            let dropped = dir.join("dropped-0");
+            if next == 0 && dir.join("drop-once").exists() && !dropped.exists() {
+                // Simulate a successful transport acknowledgement followed by
+                // loss before mining. Require a new delivery of the same bytes.
+                post(&dropped, &bytes);
+                post(&dir.join("ack-0"), action.tx_hash.as_bytes());
+            } else if next == 0 && dropped.exists() && !dir.join("resent-0").exists() {
+                post(&dir.join("ack-0"), action.tx_hash.as_bytes());
+            } else if !miner
                 .state
                 .read()
                 .pending_actions
@@ -144,7 +152,8 @@ fn peer(dir: &Path, network: &NativeNetworkIdentity) {
         &serde_json::to_vec(&params).unwrap(),
     );
     let blocks = dir.join("blocks");
-    let mut view = Vec::new();
+    let feed = dir.join("public");
+    fs::create_dir_all(&feed).unwrap();
     let mut deposits = 0u64;
     for h in 1u64.. {
         while !blocks.join(h.to_string()).exists() {
@@ -157,11 +166,23 @@ fn peer(dir: &Path, network: &NativeNetworkIdentity) {
         }
         let block = block_at(&peer, h);
         assert_eq!(block, incoming);
-        view.push(public_block(&block));
+        // A page contains only the checked public projection. Publish its
+        // generation marker last, never mix the private transport into the feed.
+        post(
+            &feed.join(h.to_string()),
+            &serde_json::to_vec(&public_block(&block)).unwrap(),
+        );
         deposits += u64::from(block.message_count);
         post(&dir.join("checked").join(h.to_string()), &block.hash);
         if h >= peer.best_height() {
-            publish_claim_source(dir, "public.json", &view);
+            write(
+                &feed.join("head.json"),
+                &serde_json::to_vec(&json!({
+                    "genesis":hex::encode(TESTNET_ROUTE.genesis), "height":h,
+                    "hash":hex::encode(block.hash)
+                }))
+                .unwrap(),
+            );
             observed(dir, "peer", &block, deposits);
         }
     }
@@ -201,6 +222,7 @@ fn account(dir: &Path, network: &NativeNetworkIdentity) {
         .initialize_private_spend_development_context(&authority)
         .unwrap();
     let mut height = wallet.poseidon2_v8_tip().unwrap().height;
+    let mut last_sent = None;
     loop {
         while dir.join("checked").join((height + 1).to_string()).exists() {
             let block = read_block(&dir.join("blocks"), height + 1);
@@ -234,7 +256,9 @@ fn account(dir: &Path, network: &NativeNetworkIdentity) {
                 wallet.cancel_private_spend_preparation(a.id).unwrap();
                 continue;
             }
-            if a.status == Status::Submitted {
+            // An acknowledgement is not inclusion. Retry once per new
+            // validated height, including after a process restart.
+            if a.status == Status::Abandoned || last_sent == Some((a.id, height)) {
                 pause();
                 continue;
             }
@@ -300,16 +324,23 @@ fn account(dir: &Path, network: &NativeNetworkIdentity) {
             );
             id
         };
-        wallet
-            .submit_local_deposit(&authority, reservation, |bytes| {
-                post(&dir.join(format!("action-{slot}")), bytes);
-                let ack = dir.join(format!("ack-{slot}"));
-                while !ack.exists() {
-                    pause();
-                }
-                Ok(Some(fs::read(ack).unwrap().try_into().unwrap()))
-            })
-            .unwrap();
+        if let Err(e) = wallet.submit_local_deposit(&authority, reservation, |bytes| {
+            post(&dir.join(format!("action-{slot}")), bytes);
+            if slot == 0 && dir.join("dropped-0").exists() {
+                assert_eq!(fs::read(dir.join("dropped-0")).unwrap(), bytes);
+                post(&dir.join("resent-0"), b"identical");
+            }
+            let ack = dir.join(format!("ack-{slot}"));
+            while !ack.exists() {
+                pause();
+            }
+            Ok(Some(fs::read(ack).unwrap().try_into().unwrap()))
+        }) {
+            // Expiry and detached references need operator review. Keep
+            // syncing the peer instead of reconstructing an exposed spend.
+            eprintln!("deposit retry stopped at {height}: {e}");
+        }
+        last_sent = Some((reservation, height));
     }
 }
 
