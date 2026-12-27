@@ -135,6 +135,36 @@ impl WalletStore {
         })
     }
 
+    /// For the isolated experiment only. The caller must sync a trusted,
+    /// independent validator, check the destination for payment of either tag
+    /// and obtain explicit user consent for this ID and tip. Reusing a real
+    /// nullifier after disclosure can link future spends. This never rebuilds
+    /// a payment or refunds a mined deposit. A rollback revives the hold.
+    pub fn retire_expired_local_deposit(
+        &self,
+        token: &Authority,
+        id: [u8; 32],
+        expected_tip: Poseidon2V8CanonicalTip,
+        confirmed_unpaid_and_accept_linkage: bool,
+    ) -> Result<(), WalletError> {
+        if !confirmed_unpaid_and_accept_linkage
+            || token.assets_enabled()
+            || token.recovery_enabled()
+        {
+            return Err(err(
+                "confirm the expired deposit is unpaid and accept linkability",
+            ));
+        }
+        token.authorize_current(expected_tip.height)?;
+        self.retire_expired_private_spends(
+            token.context(),
+            &[id],
+            expected_tip,
+            Retirement::LocalDeposit,
+            true,
+        )
+    }
+
     /// Discover local IDs after restart. Use private_spend_attempts for their
     /// status and canonical inclusion. IDs never belong in a network request.
     pub fn local_deposit_ids(&self, token: &Authority) -> Result<Vec<[u8; 32]>, WalletError> {

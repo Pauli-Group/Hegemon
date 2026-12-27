@@ -339,6 +339,9 @@ fn mined_bridge_round_trip() {
         Status::Submitted
     );
     eprintln!("bridge recovered an uncertain delivery with byte-identical retries");
+    assert!(wallet
+        .retire_expired_local_deposit(&authority, reservation, tip.clone(), true)
+        .is_err());
     let deposit = mine_historical_block(&node);
     assert_eq!(deposit.message_count, 1);
     let actions = decode_block_actions(&deposit).unwrap();
@@ -481,7 +484,7 @@ fn mined_bridge_round_trip() {
     let original = public_blocks(&node);
     let alternate = public_blocks(&second);
     // A separate wallet-view exercise on the empty fork takes the exposed
-    // attempt beyond its 12-block window. Never resend or free a disclosed input.
+    // attempt beyond its 12-block window. Expiry alone cannot release an exposed input.
     wallet
         .rollback_poseidon2_v8_to(tip.height, tip.block_hash)
         .unwrap();
@@ -496,6 +499,41 @@ fn mined_bridge_round_trip() {
     assert!(wallet
         .submit_local_deposit(&authority, reservation, |_| panic!("expired reference"))
         .is_err());
+    assert!(wallet.private_spend_attempts().unwrap()[0].reservation_active);
+    let expired = wallet.poseidon2_v8_tip().unwrap();
+    assert!(wallet
+        .retire_expired_local_deposit(&authority, reservation, tip.clone(), true)
+        .is_err());
+    assert!(wallet
+        .retire_expired_local_deposit(&authority, reservation, expired.clone(), false)
+        .is_err());
+    assert!(wallet
+        .abandon_expired_private_spend_candidates(
+            authority.context(),
+            &[reservation],
+            expired.clone()
+        )
+        .is_err());
+    wallet
+        .retire_expired_local_deposit(&authority, reservation, expired, true)
+        .unwrap();
+    drop(wallet);
+    let wallet = WalletStore::open(&wallet_path, "isolated fixture only").unwrap();
+    assert!(!wallet.private_spend_attempts().unwrap()[0].reservation_active);
+    wallet
+        .rollback_poseidon2_v8_to(tip.height, tip.block_hash)
+        .unwrap();
+    assert!(wallet.private_spend_attempts().unwrap()[0].reservation_active);
+    assert!(wallet
+        .submit_local_deposit(&authority, reservation, |_| panic!("retired deposit"))
+        .is_err());
+    scan(&wallet, &authority, &deposit);
+    wallet
+        .rollback_poseidon2_v8_to(tip.height, tip.block_hash)
+        .unwrap();
+    for h in deposit.height..=fork.best_height() {
+        scan(&wallet, &authority, &block_at(&fork, h));
+    }
     assert!(wallet.private_spend_attempts().unwrap()[0].reservation_active);
     let longer = node.best_meta();
     assert_eq!(longer.height, 132);

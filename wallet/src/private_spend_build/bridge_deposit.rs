@@ -14,11 +14,22 @@ pub struct PreparedDeposit {
     deposit: Deposit,
 }
 
+// Permute once, before slot-bound encryption and the durable reservation.
+// Separate bits avoid correlating the real input slot with the change slot.
+fn permute<I, O>(inputs: &mut [I; 2], outputs: &mut [O; 2], bits: u8) {
+    if bits & 1 != 0 {
+        inputs.swap(0, 1);
+    }
+    if bits & 2 != 0 {
+        outputs.swap(0, 1);
+    }
+}
+
 pub fn prepare_deposit(
     route: LocalRoute,
     reference: SpendReference,
-    inputs: [SpendInput; 2],
-    change: [OutputRequest; 2],
+    mut inputs: [SpendInput; 2],
+    mut change: [OutputRequest; 2],
     fee: u64,
     payment: Payment,
 ) -> Result<PreparedDeposit, WalletError> {
@@ -33,6 +44,11 @@ pub fn prepare_deposit(
         .checked_add(payment.atoms)
         .filter(|&v| v <= MAX_ATOMS)
         .ok_or_else(|| invalid("deposit plus fee exceeds 56 bits"))?;
+    let mut bits = [0u8];
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut bits)
+        .map_err(|_| invalid("deposit shuffle entropy unavailable"))?;
+    permute(&mut inputs, &mut change, bits[0]);
     let treasury = empty_treasury();
     let htlc = Default::default();
     let outputs = encrypt_for_relation(
@@ -103,4 +119,26 @@ impl PreparedDeposit {
         }
         self.spend.carrier_for(proof::relation_id(), &bytes)
     }
+}
+
+#[test]
+fn independent_slot_orders_keep_both_tags_and_id() {
+    let payment = Payment {
+        recipient: [9; 20],
+        atoms: 1,
+    };
+    let inputs = [[1u64; 7], [2; 7]];
+    let expected = Deposit::derive(TESTNET_ROUTE, inputs, payment).unwrap();
+    let mut counts = [[0usize; 2]; 2];
+    for bits in 0..=u8::MAX {
+        let mut ins = inputs;
+        let mut outs = [42, 0];
+        permute(&mut ins, &mut outs, bits);
+        counts[usize::from(ins[0] == inputs[0])][usize::from(outs[0] == 42)] += 1;
+        assert_eq!(
+            Deposit::derive(TESTNET_ROUTE, ins, payment).unwrap(),
+            expected
+        );
+    }
+    assert_eq!(counts, [[64, 64], [64, 64]]);
 }

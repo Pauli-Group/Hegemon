@@ -8,7 +8,10 @@ use protocol_versioning::launch_candidate::{self, LaunchProofKind};
 use protocol_versioning::launch_reference_policy::LAUNCH_REFERENCE_WINDOW;
 use transaction_circuit::private_spend as relation;
 use zeroize::Zeroize;
-#[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
 #[path = "bridge_deposit_journal.rs"]
 mod bridge_deposit;
 
@@ -76,6 +79,16 @@ pub struct DisabledSubmitEvidence {
     id: [u8; 32],
     genesis: [u8; 32],
     parent_height: u64,
+}
+
+enum Retirement<'a> {
+    Unexposed,
+    Disabled(&'a DisabledSubmitEvidence),
+    #[cfg(all(
+        feature = "bridge-deposit-testnet",
+        feature = "private-spend-dev-artifacts"
+    ))]
+    LocalDeposit,
 }
 
 impl DisabledSubmitEvidence {
@@ -272,7 +285,10 @@ fn expected(chain: [u8; 32]) -> Result<transport::ExpectedContext, WalletError> 
 }
 impl StoredPrivateAttempt {
     fn valid_source(&self, _context: LaunchWalletContext) -> bool {
-        #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+        #[cfg(all(
+            feature = "bridge-deposit-testnet",
+            feature = "private-spend-dev-artifacts"
+        ))]
         if self.local_deposit(_context) {
             return true;
         }
@@ -451,7 +467,10 @@ impl WalletState {
                     return Err(err("prepared private attempt contains exported action"))
                 }
                 StoredStatus::Prepared => (),
-                #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+                #[cfg(all(
+                    feature = "bridge-deposit-testnet",
+                    feature = "private-spend-dev-artifacts"
+                ))]
                 _ if r.local_deposit(context) => {
                     r.check_deposit_action(context, &r.action, false)?;
                 }
@@ -1100,7 +1119,7 @@ impl WalletStore {
         ids: &[[u8; 32]],
         expected_tip: Poseidon2V8CanonicalTip,
     ) -> Result<(), WalletError> {
-        self.retire_expired_private_spends(context, ids, expected_tip, None, true)
+        self.retire_expired_private_spends(context, ids, expected_tip, Retirement::Unexposed, true)
     }
 
     /// The caller must first complete authenticated sync and verify a connected
@@ -1117,7 +1136,7 @@ impl WalletStore {
             context,
             &[evidence.id],
             expected_tip,
-            Some(evidence),
+            Retirement::Disabled(evidence),
             apply,
         )
     }
@@ -1127,7 +1146,7 @@ impl WalletStore {
         context: LaunchWalletContext,
         ids: &[[u8; 32]],
         expected_tip: Poseidon2V8CanonicalTip,
-        refusal: Option<&DisabledSubmitEvidence>,
+        reason: Retirement<'_>,
         persist: bool,
     ) -> Result<(), WalletError> {
         use synthetic_crypto::private_note_payload::NoteState;
@@ -1177,17 +1196,31 @@ impl WalletStore {
                     .enumerate()
                     .find(|(_, r)| r.id == id)
                     .ok_or(err("private attempt absent"))?;
-                if let Some(evidence) = refusal {
-                    if r.status != StoredStatus::SubmissionUncertain
-                        || r.mined_in.is_some()
-                        || evidence.genesis != context.genesis_hash()
-                        || evidence.parent_height != r.parent_height
-                        || evidence.id != r.id
-                    {
-                        return Err(err("requires a matching unmined legacy uncertain attempt with no recorded exposure"));
+                match reason {
+                    #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+                    Retirement::LocalDeposit => {
+                        if !r.local_deposit(context) || r.mined_in.is_some()
+                            || !matches!(r.status, StoredStatus::Submitted | StoredStatus::ExposureRecorded) {
+                            return Err(err("requires an exposed, unmined local deposit"));
+                        }
+                        r.check_deposit_action(context, &r.action, false)?;
                     }
-                } else if r.status != StoredStatus::Candidate || r.mined_in.is_some() {
-                    return Err(err("only unmined private candidates can be abandoned"));
+                    Retirement::Disabled(evidence) => {
+                        if r.status != StoredStatus::SubmissionUncertain
+                            || r.mined_in.is_some()
+                            || evidence.genesis != context.genesis_hash()
+                            || evidence.parent_height != r.parent_height
+                            || evidence.id != r.id
+                        {
+                            return Err(err("requires a matching unmined legacy uncertain attempt with no recorded exposure"));
+                        }
+                    }
+                    Retirement::Unexposed
+                        if r.status != StoredStatus::Candidate || r.mined_in.is_some() =>
+                    {
+                        return Err(err("only unmined private candidates can be abandoned"));
+                    }
+                    Retirement::Unexposed => (),
                 }
                 if !r.expired_at(tip.height) {
                     return Err(err("private candidate reference window has not expired"));
@@ -1220,7 +1253,7 @@ impl WalletStore {
             }
             // The journal validator rechecks bindings before the atomic write.
             for index in selected {
-                s.private_spend_attempts[index].status = if refusal.is_some() {
+                s.private_spend_attempts[index].status = if matches!(reason, Retirement::Disabled(_)) {
                     StoredStatus::RetiredDisabled
                 } else {
                     StoredStatus::Abandoned
