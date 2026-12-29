@@ -2,6 +2,7 @@
 //! nullifiers and inclusion coordinates. No user-provided message is accepted.
 use super::{bridge_payload_hash, hash48_with_domain, BridgeMessageV1, ChainId, MessageHash};
 use alloc::vec::Vec;
+pub mod schedule;
 
 pub const MAX_MESSAGES: usize = 18;
 pub const MAX_ATOMS: u64 = (1 << 56) - 1;
