@@ -3129,12 +3129,12 @@ pub(crate) fn evaluate_native_mineable_action_admission(
 
 // Recognition alone confers no authority. The launch verifier pins the exact
 // network and rechecks the binding, proof and canonical spend reference.
-#[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+#[cfg(feature = "bridge-deposit-testnet")]
 fn is_local_deposit(action_id: u16) -> bool {
     action_id == launch_v8_verifier::bridge_deposit::ACTION
 }
 
-#[cfg(not(all(test, feature = "bridge-deposit-fixtures")))]
+#[cfg(not(feature = "bridge-deposit-testnet"))]
 fn is_local_deposit(_: u16) -> bool {
     false
 }
@@ -4550,17 +4550,39 @@ pub(crate) fn shielded_nullifier_state_for_mempool(state: &NativeState) -> Nulli
     NullifierState::new(state.nullifiers.clone(), pending)
 }
 
+#[cfg(test)]
 pub(crate) fn bridge_messages_from_actions(
     actions: &[PendingAction],
     source_height: u64,
 ) -> Result<Vec<BridgeMessageV1>> {
+    project_messages(None, actions, source_height)
+}
+
+pub(crate) fn project_messages(
+    node: Option<&NativeNode>,
+    actions: &[PendingAction],
+    source_height: u64,
+) -> Result<Vec<BridgeMessageV1>> {
+    #[cfg(not(feature = "bridge-deposit-testnet"))]
+    let _ = node;
     let mut messages = Vec::new();
     for action in actions {
-        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        #[cfg(feature = "bridge-deposit-testnet")]
         if action.family_id == FAMILY_SHIELDED_POOL && is_local_deposit(action.action_id) {
-            let lock = launch_v8_verifier::bridge_deposit::lock_from_action(
-                action, source_height, messages.len(),
-            ).map_err(|e| anyhow!("deposit projection: {e}"))?;
+            use launch_v8_verifier::bridge_deposit;
+            let lock = match node {
+                Some(node) => bridge_deposit::project(
+                    node.deposit_route_at(source_height)?,
+                    action,
+                    source_height,
+                    messages.len(),
+                ),
+                #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+                None => bridge_deposit::lock_from_action(action, source_height, messages.len()),
+                #[cfg(not(all(test, feature = "bridge-deposit-fixtures")))]
+                None => Err("missing deposit authority".into()),
+            }
+            .map_err(|e| anyhow!("deposit projection: {e}"))?;
             messages.push(lock.message);
             continue;
         }
@@ -4584,8 +4606,17 @@ pub(crate) fn bridge_messages_from_actions(
     }
     // Check the final list shared by mining, replay and import. An individual
     // deposit's index cannot bound messages appended by later applications.
-    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
-    if messages.len() > protocol_kernel::bridge::bridge_deposit::MAX_MESSAGES {
+    #[cfg(feature = "bridge-deposit-testnet")]
+    if messages.len() > protocol_kernel::bridge::bridge_deposit::MAX_MESSAGES
+        && node.is_none_or(|n| {
+            use protocol_kernel::bridge::bridge_deposit::schedule;
+            // Never turn a failed authority lookup into a cap exemption.
+            n.config.network.chain_id() == schedule::SOURCE
+                || (cfg!(all(test, feature = "bridge-deposit-fixtures"))
+                    && n.config.network.chain_id()
+                        == protocol_kernel::bridge::bridge_deposit::TESTNET_ROUTE.source)
+        })
+    {
         anyhow::bail!("too many bridge messages in testnet block");
     }
     Ok(messages)

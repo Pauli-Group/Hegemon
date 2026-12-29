@@ -1556,7 +1556,7 @@ pub(crate) fn export_bridge_witness(node: &NativeNode, params: Value) -> Result<
         _ => None,
     };
     let messages = match (actions.as_ref(), meta.as_ref()) {
-        (Some(actions), Some(meta)) => Some(bridge_messages_from_actions(actions, meta.height)?),
+        (Some(actions), Some(meta)) => Some(project_messages(Some(node), actions, meta.height)?),
         _ => None,
     };
     let message_index_in_bounds = match &messages {
@@ -1739,7 +1739,7 @@ pub(crate) fn latest_bridge_message_block_hash(
                 let actions = decode_block_actions(&meta).with_context(|| {
                     format!("decode bridge witness backscan block actions at height {height}")
                 })?;
-                let messages = bridge_messages_from_actions(&actions, meta.height)?;
+                let messages = project_messages(Some(node), &actions, meta.height)?;
                 entry.message_index_in_bounds = messages.len() > message_index;
             }
         }

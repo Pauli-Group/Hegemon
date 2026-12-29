@@ -1,9 +1,9 @@
 //! Local-only delivery. Reuse the encrypted private journal, transaction
 //! writer and canonical receipt reconciliation. No live transport is installed.
 use super::*;
-use crate::poseidon2_v8_sync::launch_sync::deposit_projection;
+use crate::poseidon2_v8_sync::launch_sync::{deposit_projection, deposit_route};
 use crate::private_spend_rpc::DevelopmentPrivateSpendAuthority as Authority;
-use protocol_kernel::bridge::bridge_deposit::{Deposit, TESTNET_ROUTE};
+use protocol_kernel::bridge::bridge_deposit::Deposit;
 use transaction_circuit::proof::bridge_deposit as proof;
 
 // The positional journal already has a variable-sized source pin. Make this
@@ -15,8 +15,7 @@ fn source(deposit: &Deposit) -> Vec<u8> {
 
 impl StoredPrivateAttempt {
     pub(super) fn local_deposit(&self, ctx: LaunchWalletContext) -> bool {
-        ctx.chain_id() == TESTNET_ROUTE.source
-            && ctx.genesis_hash() == TESTNET_ROUTE.genesis
+        deposit_route(ctx, self.parent_height.saturating_add(1)).is_ok()
             && self.source.len() == 104
             && self.source.starts_with(TAG)
             && self.source[8..56] == proof::relation_id()
@@ -33,13 +32,14 @@ impl StoredPrivateAttempt {
         if !self.local_deposit(ctx) {
             return Err(err("deposit network or source mismatch"));
         }
+        let route = deposit_route(ctx, self.parent_height.saturating_add(1))?;
         let (tx, payment, carrier) = deposit_projection(action, ctx)?;
-        let expected = transport::ExpectedContext::new(TESTNET_ROUTE.source, proof::relation_id())
+        let expected = transport::ExpectedContext::new(route.source, proof::relation_id())
             .map_err(|_| err("deposit transport context"))?;
         let decoded = transport::decode_exact(expected, &carrier)
             .map_err(|_| err("invalid deposit carrier"))?;
         let p = public_from(&decoded.public);
-        let deposit = Deposit::derive(TESTNET_ROUTE, p.nullifiers, payment).map_err(err)?;
+        let deposit = Deposit::derive(route, p.nullifiers, payment).map_err(err)?;
         if source(&deposit) != self.source
             || self.public_binding != p.binding_bytes()
             || self.parent_height != p.reference_parent_height
@@ -54,7 +54,7 @@ impl StoredPrivateAttempt {
             return Err(err("deposit differs from reservation"));
         }
         if verify
-            && proof::verify(&p, TESTNET_ROUTE, payment, decoded.proof)
+            && proof::verify(&p, route, payment, decoded.proof)
                 .map_err(|_| err("deposit proof invalid"))?
                 != deposit
         {
@@ -90,6 +90,7 @@ fn ready<'a>(
         return Err(err("deposit unavailable or already spent"));
     }
     let height = current_reference(s, ctx, r.parent_height, r.parent_hash, r.root)?;
+    deposit_route(ctx, height)?;
     token.authorize_current(height)?;
     Ok((r, height))
 }

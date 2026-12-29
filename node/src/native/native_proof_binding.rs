@@ -404,7 +404,7 @@ pub(crate) fn preflight_native_proof_action_args(action: &PendingAction) -> Resu
         | transaction_circuit::asset_spend_v1_admission::ASSET_ADMIN_ACTION_ID => {
             super::asset_native::preflight_pending(action)
         }
-        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        #[cfg(feature = "bridge-deposit-testnet")]
         super::launch_v8_verifier::bridge_deposit::ACTION => {
             super::launch_v8_verifier::bridge_deposit::preflight(action)
         }

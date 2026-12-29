@@ -46,7 +46,7 @@ pub(crate) struct Poseidon2V8PendingAction {
 }
 
 fn private_spend_frame(leaf: &[u8]) -> bool {
-    #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+    #[cfg(feature = "bridge-deposit-testnet")]
     if super::launch_v8_verifier::bridge_deposit::framing_cap(leaf).is_some() {
         return true;
     }

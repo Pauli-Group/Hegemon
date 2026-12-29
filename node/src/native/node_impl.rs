@@ -4558,6 +4558,21 @@ impl NativeNode {
         )
     }
 
+    #[cfg(feature = "bridge-deposit-testnet")]
+    pub(crate) fn deposit_route_at(
+        &self,
+        height: u64,
+    ) -> Result<protocol_kernel::bridge::bridge_deposit::LocalRoute> {
+        let native_proof_binding::NativeProofBinding::Launch(startup) = self
+            .require_native_proof_binding_at(height)
+            .map_err(|e| anyhow!("{e}"))?
+        else {
+            anyhow::bail!("deposit requires launch authority")
+        };
+        launch_v8_verifier::bridge_deposit::route_at(startup, height)
+            .ok_or_else(|| anyhow!("deposit inactive"))
+    }
+
     fn require_native_proof_binding_at(
         &self,
         height: u64,
@@ -7532,7 +7547,7 @@ impl NativeNode {
             ));
         }
         let kernel_root = consensus::types::kernel_root_from_shielded_root(&state_root);
-        let bridge_messages = bridge_messages_from_actions(&actions, height)?;
+        let bridge_messages = project_messages(Some(self), &actions, height)?;
         let message_root = bridge_message_root(&bridge_messages);
         let message_count = u32::try_from(bridge_messages.len()).unwrap_or(u32::MAX);
         let (header_mmr_root, header_mmr_len) = header_mmr_commitment_after_best(
@@ -7852,7 +7867,7 @@ impl NativeNode {
             };
         let preview_kernel_root =
             consensus::types::kernel_root_from_shielded_root(&preview_state_root);
-        let preview_bridge_messages = bridge_messages_from_actions(&actions, work.height)?;
+        let preview_bridge_messages = project_messages(Some(self), &actions, work.height)?;
         let preview_message_count = u32::try_from(preview_bridge_messages.len())
             .map_err(|_| anyhow!("native bridge message count overflow"))?;
         let preview_message_root = bridge_message_root(&preview_bridge_messages);
@@ -8169,7 +8184,7 @@ impl NativeNode {
         let (state_root, nullifier_root, extrinsics_root, tx_count) =
             preview_pending_roots(&self.da_ciphertext_tree, &parent_state, &actions)?;
         let kernel_root = consensus::types::kernel_root_from_shielded_root(&state_root);
-        let bridge_messages = bridge_messages_from_actions(&actions, meta.height)?;
+        let bridge_messages = project_messages(Some(self), &actions, meta.height)?;
         let message_root = bridge_message_root(&bridge_messages);
         let message_count = u32::try_from(bridge_messages.len())
             .map_err(|_| anyhow!("native bridge message count overflow"))?;
@@ -10094,7 +10109,7 @@ impl NativeNode {
                 &actions,
             )?;
         let kernel_root = consensus::types::kernel_root_from_shielded_root(&state_root);
-        let bridge_messages = bridge_messages_from_actions(&actions, meta.height)?;
+        let bridge_messages = project_messages(Some(self), &actions, meta.height)?;
         let message_root = bridge_message_root(&bridge_messages);
         let message_count = u32::try_from(bridge_messages.len())
             .map_err(|_| anyhow!("native bridge message count overflow"))?;
@@ -10318,7 +10333,7 @@ impl NativeNode {
                 &actions,
             )?;
         let kernel_root = consensus::types::kernel_root_from_shielded_root(&state_root);
-        let bridge_messages = bridge_messages_from_actions(&actions, meta.height)?;
+        let bridge_messages = project_messages(Some(self), &actions, meta.height)?;
         let message_root = bridge_message_root(&bridge_messages);
         let message_count = u32::try_from(bridge_messages.len())
             .map_err(|_| anyhow!("native bridge message count overflow"))?;
@@ -14932,6 +14947,29 @@ impl NativeNode {
                     candidate_artifact: None,
                 }
             }
+            #[cfg(feature = "bridge-deposit-testnet")]
+            (FAMILY_SHIELDED_POOL, launch_v8_verifier::bridge_deposit::ACTION) => {
+                if public_permit.is_some()
+                    || self.config.rpc_external
+                    || !self.config.rpc_addr.ip().is_loopback()
+                    || self.rpc_policy()? != RpcMethodPolicy::Unsafe
+                {
+                    anyhow::bail!("deposit requires private loopback RPC");
+                }
+                let native_proof_binding::NativeProofBinding::Launch(startup) = self
+                    .require_native_proof_binding_at(action_height)
+                    .map_err(|e| anyhow!("{e}"))?
+                else {
+                    anyhow::bail!("deposit requires launch authority")
+                };
+                launch_v8_verifier::bridge_deposit::from_rpc(
+                    startup,
+                    action_height,
+                    binding,
+                    &public_args,
+                )
+                .map_err(|e| anyhow!("deposit RPC: {e}"))?
+            }
             (FAMILY_SHIELDED_POOL, ACTION_SMALLWOOD_POSEIDON2_PRODUCTION_INLINE) => {
                 let production = self
                     .require_native_proof_binding_at(action_height)
@@ -14990,6 +15028,28 @@ impl NativeNode {
             (_, other) => return Err(anyhow!("unsupported native action {other}")),
         };
 
+        #[cfg(feature = "bridge-deposit-testnet")]
+        if pending.family_id == FAMILY_SHIELDED_POOL
+            && pending.action_id == launch_v8_verifier::bridge_deposit::ACTION
+        {
+            let state = self.state.read();
+            if state
+                .pending_actions
+                .get(&pending.tx_hash)
+                .is_some_and(|a| a.encode() == pending.encode())
+            {
+                // Recover a lost acknowledgement only for a byte-identical,
+                // already admitted action still authorized on this tip.
+                self.deposit_route_at(
+                    state
+                        .best
+                        .height
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow!("height overflow"))?,
+                )?;
+                return Ok(pending);
+            }
+        }
         self.validate_action_state(&pending)?;
         let (pending_action_id, pending_semantic_hash) = pending_action_identity_hashes(&pending);
         pending.tx_hash = pending_action_id;

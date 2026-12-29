@@ -1,5 +1,5 @@
 use super::*;
-use crate::native::native_submit_action_route_supported;
+use crate::native::{native_submit_action_route_supported, public_submit_action_route_allowed};
 use protocol_kernel::bridge::bridge_deposit::Deposit;
 use transaction_circuit::{
     private_spend::{note_commitment, set_note_owner, Note},
@@ -106,7 +106,13 @@ fn restricted_to_explicit_local_testnet() {
         }
     )
     .is_err());
-    assert!(!native_submit_action_route_supported(
+    // The private dispatcher must parse the request. Public submission still
+    // rejects it before decoding the carrier or reserving proof work.
+    assert!(native_submit_action_route_supported(
+        FAMILY_SHIELDED_POOL,
+        ACTION
+    ));
+    assert!(!public_submit_action_route_allowed(
         FAMILY_SHIELDED_POOL,
         ACTION
     ));

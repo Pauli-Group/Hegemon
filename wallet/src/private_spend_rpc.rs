@@ -1397,3 +1397,17 @@ fn v012_paid_manifest_authorizes_only_exact_readback() {
     node["networkManifest"]["pow_bits"] = json!(0x19031310);
     assert!(verify(&node).is_err());
 }
+
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
+/// Build the single hegemon_submitAction parameter from a journaled deposit.
+/// Pass this to the private node inside WalletStore::submit_local_deposit.
+pub fn deposit_submit_request(
+    token: &DevelopmentPrivateSpendAuthority,
+    candidate_height: u64,
+    encoded: &[u8],
+) -> Result<serde_json::Value, crate::WalletError> {
+    crate::poseidon2_v8_sync::launch_sync::deposit_request(token, candidate_height, encoded)
+}

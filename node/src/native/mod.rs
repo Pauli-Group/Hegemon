@@ -3886,6 +3886,11 @@ pub(crate) fn native_submit_action_uses_outer_nullifiers(family_id: u16, action_
 }
 
 pub(crate) fn native_submit_action_route_supported(family_id: u16, action_id: u16) -> bool {
+    #[cfg(feature = "bridge-deposit-testnet")]
+    if family_id == FAMILY_SHIELDED_POOL && action_id == launch_v8_verifier::bridge_deposit::ACTION
+    {
+        return true;
+    }
     matches!(
         (family_id, action_id),
         (FAMILY_BRIDGE, ACTION_BRIDGE_OUTBOUND)
@@ -3964,6 +3969,10 @@ pub(crate) fn native_action_request_route_payload_decodes_exactly(
     public_args: &[u8],
 ) -> bool {
     match (request.family_id, request.action_id) {
+        #[cfg(feature = "bridge-deposit-testnet")]
+        (FAMILY_SHIELDED_POOL, launch_v8_verifier::bridge_deposit::ACTION) => {
+            launch_v8_verifier::bridge_deposit::framing_cap(public_args).is_some()
+        }
         (
             FAMILY_SHIELDED_POOL,
             transaction_circuit::asset_spend_v1_admission::ASSET_SPEND_ACTION_ID,
@@ -4070,6 +4079,11 @@ pub(crate) fn native_action_request_route_payload_decodes_exactly(
 /// budget. Keeping this projection live while authority is false prevents a
 /// later activation from accidentally moving the allocation boundary.
 pub(crate) const fn native_action_request_public_args_cap(family_id: u16, action_id: u16) -> usize {
+    #[cfg(feature = "bridge-deposit-testnet")]
+    if family_id == FAMILY_SHIELDED_POOL && action_id == launch_v8_verifier::bridge_deposit::ACTION
+    {
+        return protocol_shielded_pool::private_spend_transport::MAX_CARRIER_BYTES;
+    }
     if family_id == FAMILY_SHIELDED_POOL
         && action_id == ACTION_SMALLWOOD_POSEIDON2_PRODUCTION_INLINE
     {

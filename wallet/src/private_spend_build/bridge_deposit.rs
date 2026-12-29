@@ -33,7 +33,19 @@ pub fn prepare_deposit(
     fee: u64,
     payment: Payment,
 ) -> Result<PreparedDeposit, WalletError> {
-    if route != TESTNET_ROUTE
+    use protocol_kernel::bridge::bridge_deposit::schedule;
+    let manifest = if route == TESTNET_ROUTE {
+        schedule::ANVIL_MANIFEST
+    } else {
+        schedule::MANIFEST
+    };
+    if schedule::wallet(
+        route.source,
+        route.genesis,
+        manifest,
+        reference.parent_height.saturating_add(1),
+        proof::relation_id(),
+    ) != Some(route)
         || route.source != reference.chain_id
         || payment.atoms == 0
         || payment.recipient == [0; 20]
@@ -85,7 +97,11 @@ impl PreparedDeposit {
         store: &crate::WalletStore,
         context: LaunchWalletContext,
     ) -> Result<[u8; 32], WalletError> {
-        if context.genesis_hash() != self.route.genesis || context.chain_id() != self.route.source {
+        if crate::poseidon2_v8_sync::launch_sync::deposit_route(
+            context,
+            self.spend.public.reference_parent_height.saturating_add(1),
+        )? != self.route
+        {
             return Err(invalid("deposit reservation for a different network"));
         }
         store.reserve_development_deposit(context, &self.spend, &self.deposit)

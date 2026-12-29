@@ -1,7 +1,6 @@
 //! Testnet-only deposit action and validation against the real V8 state store.
-//! This module is deliberately absent from the public RPC and launch registry.
-//! The lower-level harness handles deposit-only blocks. Only the isolated native
-//! node test can include a deposit alongside rewards in a canonical block.
+//! A source-controlled activation can select the dedicated development chain.
+//! The Anvil route remains test-only. Public submission never admits this action.
 use super::*;
 use crate::native::{
     genesis_meta_for_network,
@@ -13,7 +12,7 @@ use crate::native::{
 };
 use private_spend_transport as wire;
 use protocol_kernel::bridge::{
-    bridge_deposit::{LocalRoute, Payment, MAX_ATOMS, MAX_MESSAGES, TESTNET_ROUTE},
+    bridge_deposit::{schedule, LocalRoute, Payment, MAX_ATOMS, MAX_MESSAGES, TESTNET_ROUTE},
     bridge_message_root, BridgeMessageV1,
 };
 use sled::transaction::{ConflictableTransactionError, Transactional};
@@ -27,15 +26,13 @@ const BINDING: KernelVersionBinding = KernelVersionBinding {
     crypto: wire::CRYPTO_SUITE,
 };
 
-// Public development network reported by testnet.hegemonprotocol.com. Check
-// all three against the validated manifest and locally reconstructed genesis.
-// A new testnet or destination requires an explicit review of these pins.
+// Only the legacy offline Anvil harness has this manifest and route.
 const MANIFEST: &str = "a84eb334d9a90b36c0bdc9292647371d07bb8c44ae2f8afa16048c055996aaeef45810fc0ae95fbae4d0ffee5e66109510aaccd684bfec0997db3804d4958249";
 
 // The isolated Anvil fixture can first spend a mature reward in block 121.
 // Use the candidate block height on every check, including replay and forks.
-// No activation is scheduled for a networked node.
-const FIXTURE_ACTIVATION: u64 = 121;
+// The shipping node consults only the dedicated schedule.
+const FIXTURE_ACTIVATION: u64 = schedule::FIRST_MATURE;
 
 fn fixture_active(startup: LaunchStartup, height: u64) -> bool {
     height >= FIXTURE_ACTIVATION
@@ -365,28 +362,70 @@ fn checked_debit(
     Ok((transition, deposit, payment))
 }
 
-// Only the isolated node test can select this route. A binary built with
-// --all-features still cannot authorize it on the shared testnet.
-#[cfg(all(test, feature = "bridge-deposit-fixtures"))]
-mod local {
+// The compiler sees an empty dedicated schedule until a reviewed upgrade.
+// Even an all-features binary has no Anvil or public-wallet-testnet authority.
+mod scheduled {
     use super::*;
     use protocol_kernel::bridge::bridge_deposit::Deposit;
+
+    pub(crate) fn route_at(startup: LaunchStartup, height: u64) -> Option<LocalRoute> {
+        if !startup.active_at(height)
+            || !startup.is_development_candidate()
+            || !startup.is_private_spend_only()
+            || startup.assets.is_some()
+            || startup.recovery.is_some()
+        {
+            return None;
+        }
+        #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
+        if fixture_active(startup, height) {
+            return Some(TESTNET_ROUTE);
+        }
+        schedule::dedicated(
+            startup.chain_id,
+            startup.genesis_hash,
+            startup.manifest_digest,
+            height,
+            proof::relation_id(),
+        )
+    }
 
     pub(crate) fn authorized(
         startup: LaunchStartup,
         height: u64,
         binding: KernelVersionBinding,
     ) -> bool {
-        binding == BINDING && fixture_active(startup, height)
+        binding == BINDING && route_at(startup, height).is_some()
     }
 
+    // Structural preflight only. Contextual decoding below uses the trusted route.
     pub(crate) fn preflight(a: &PendingAction) -> Result<(), String> {
-        let (payment, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
-        let expected = pending(TESTNET_ROUTE.source, payment, carrier.raw)?;
+        let source = a
+            .public_args
+            .get(PREFIX + 72..PREFIX + 104)
+            .ok_or("short deposit")?
+            .try_into()
+            .map_err(|_| "deposit source")?;
+        let (payment, carrier) = decode(&a.public_args, source)?;
+        let expected = pending(source, payment, carrier.raw)?;
         if expected.encode() != a.encode() {
             return Err("noncanonical shielded deposit".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn from_rpc(
+        startup: LaunchStartup,
+        height: u64,
+        binding: KernelVersionBinding,
+        args: &[u8],
+    ) -> Result<PendingAction, String> {
+        let route = route_at(startup, height).ok_or("deposit inactive")?;
+        if binding != BINDING || args.len() > startup.max_proof_bytes() {
+            return Err("invalid deposit binding or size".into());
+        }
+        let (payment, carrier) = decode(args, route.source)?;
+        pending(route.source, payment, carrier.raw)
     }
 
     pub(crate) fn view(
@@ -397,10 +436,10 @@ mod local {
         if !authorized(startup, height, a.binding)
             || a.public_args.len() > startup.max_proof_bytes()
         {
-            return Err("deposit outside local authority".into());
+            return Err("deposit outside scheduled authority".into());
         }
         preflight(a)?;
-        let (_, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
+        let (_, carrier) = decode(&a.public_args, startup.chain_id)?;
         let statement = private_spend_statement(&carrier.public);
         require_unchecked_reference_age(startup, height, statement.reference_parent_height, false)?;
         let transition =
@@ -412,7 +451,7 @@ mod local {
         })
     }
 
-    pub(crate) fn verify_local_leaf(
+    pub(crate) fn verify_deposit_leaf(
         native: &NativeLaunchVerifier,
         block: Poseidon2V8BlockContext,
         bytes: &[u8],
@@ -420,24 +459,23 @@ mod local {
         if !authorized(native.startup, block.height(), BINDING)
             || bytes.len() > native.startup.max_proof_bytes()
         {
-            return Err("deposit outside local authority".into());
+            return Err("deposit outside scheduled authority".into());
         }
-        checked_debit(native, block, bytes, TESTNET_ROUTE).map(|(t, _, _)| t)
+        let route = route_at(native.startup, block.height()).ok_or("deposit inactive")?;
+        checked_debit(native, block, bytes, route).map(|(t, _, _)| t)
     }
 
     // Projection is deterministic and grants no spend authority. The canonical
     // block contains the lock record. Removing that block removes the lock.
-    pub(crate) fn lock_from_action(
+    pub(crate) fn project(
+        route: LocalRoute,
         a: &PendingAction,
         height: u64,
         index: usize,
     ) -> Result<Lock, String> {
-        if height < FIXTURE_ACTIVATION {
-            return Err("deposit before local activation".into());
-        }
         preflight(a)?;
-        let (payment, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
-        let d = Deposit::derive(TESTNET_ROUTE, carrier.public.nullifiers, payment)?;
+        let (payment, carrier) = decode(&a.public_args, route.source)?;
+        let d = Deposit::derive(route, carrier.public.nullifiers, payment)?;
         Ok(Lock {
             id: d.id(),
             atoms: payment.atoms,
@@ -445,5 +483,24 @@ mod local {
         })
     }
 }
+pub(crate) use scheduled::*;
+
 #[cfg(all(test, feature = "bridge-deposit-fixtures"))]
-pub(crate) use local::*;
+pub(crate) fn lock_from_action(
+    a: &PendingAction,
+    height: u64,
+    index: usize,
+) -> Result<Lock, String> {
+    if height < FIXTURE_ACTIVATION {
+        return Err("deposit before local activation".into());
+    }
+    let route = schedule::dedicated(
+        schedule::SOURCE,
+        schedule::GENESIS,
+        schedule::MANIFEST,
+        height,
+        proof::relation_id(),
+    )
+    .unwrap_or(TESTNET_ROUTE);
+    project(route, a, height, index)
+}

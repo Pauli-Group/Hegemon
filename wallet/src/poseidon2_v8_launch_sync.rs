@@ -356,8 +356,12 @@ impl Poseidon2V8WalletState {
         let references = self.launch_references(parent);
         let chain = Some(context.chain_id());
         self.apply_block_with_transfer_decoder(block, keys, chain, |wire| match wire.action_id {
-            #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+            #[cfg(all(
+                feature = "bridge-deposit-testnet",
+                feature = "private-spend-dev-artifacts"
+            ))]
             DEPOSIT if !require_authority => {
+                deposit_route(context, block.height)?;
                 let (_, decoded) = deposit_carrier(&wire, context)?;
                 private_projection(&wire, context, parent, &references, &decoded.public)
             }
@@ -1218,6 +1222,24 @@ pub(super) const DEPOSIT: u16 = u16::from_le_bytes(*b"BD");
     feature = "bridge-deposit-testnet",
     feature = "private-spend-dev-artifacts"
 ))]
+pub(crate) fn deposit_route(
+    context: LaunchWalletContext,
+    height: u64,
+) -> Result<protocol_kernel::bridge::bridge_deposit::LocalRoute, WalletError> {
+    protocol_kernel::bridge::bridge_deposit::schedule::wallet(
+        context.chain_id(),
+        context.genesis_hash(),
+        context.manifest_digest,
+        height,
+        transaction_circuit::proof::bridge_deposit::relation_id(),
+    )
+    .ok_or(invalid("deposit outside scheduled network or height"))
+}
+
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
 fn deposit_carrier(
     wire: &PendingActionWire,
     context: LaunchWalletContext,
@@ -1228,12 +1250,12 @@ fn deposit_carrier(
     ),
     WalletError,
 > {
-    use protocol_kernel::bridge::bridge_deposit::{Payment, TESTNET_ROUTE};
+    use protocol_kernel::bridge::bridge_deposit::{schedule, Payment};
     use protocol_shielded_pool::private_spend_transport as t;
     let bytes = &wire.public_args;
-    if context.chain_id() != TESTNET_ROUTE.source
-        || context.genesis_hash() != TESTNET_ROUTE.genesis
-        || wire.family_id != FAMILY_SHIELDED_POOL
+    // Structural decoding. Admission and wallet scanning check the exact height.
+    deposit_route(context, schedule::END - 1)?;
+    if wire.family_id != FAMILY_SHIELDED_POOL
         || wire.action_id != DEPOSIT
         || wire.binding
             != (PendingVersionBinding {
@@ -1304,6 +1326,30 @@ pub(crate) fn encode_local_deposit(
     wire.tx_hash = pending_action_hash(&wire);
     deposit_carrier(&wire, context)?;
     Ok(wire.encode())
+}
+
+#[cfg(all(
+    feature = "bridge-deposit-testnet",
+    feature = "private-spend-dev-artifacts"
+))]
+pub(crate) fn deposit_request(
+    token: &crate::private_spend_rpc::DevelopmentPrivateSpendAuthority,
+    height: u64,
+    encoded: &[u8],
+) -> Result<serde_json::Value, WalletError> {
+    use base64::Engine;
+    let context = token.context();
+    deposit_route(context, height)?;
+    let wire = decode_canonical_action_exact(encoded)?;
+    let (_, carrier) = deposit_carrier(&wire, context)?;
+    token.authorize(context, height, carrier.proof.len())?;
+    Ok(serde_json::json!({
+        "binding_circuit": wire.binding.circuit, "binding_crypto": wire.binding.crypto,
+        "family_id": wire.family_id, "action_id": wire.action_id,
+        "object_refs": [], "new_nullifiers": [],
+        "public_args": base64::engine::general_purpose::STANDARD.encode(&wire.public_args),
+        "authorization_proof": null, "authorization_signatures": [], "aux_data": null
+    }))
 }
 
 #[cfg(all(
@@ -1946,7 +1992,10 @@ impl Poseidon2V8WalletState {
                     // the mirror still parses its exact normal reward route.
                     decode_v8_coinbase(wire)?;
                 }
-                #[cfg(all(feature = "bridge-deposit-testnet", feature = "private-spend-dev-artifacts"))]
+                #[cfg(all(
+                    feature = "bridge-deposit-testnet",
+                    feature = "private-spend-dev-artifacts"
+                ))]
                 DEPOSIT => {
                     let (payment, carrier) = deposit_carrier(&wire, context)?;
                     token.authorize(context, block.height, carrier.proof.len())?;
@@ -1965,7 +2014,7 @@ impl Poseidon2V8WalletState {
                     };
                     transaction_circuit::proof::bridge_deposit::verify(
                         &statement,
-                        protocol_kernel::bridge::bridge_deposit::TESTNET_ROUTE,
+                        deposit_route(context, block.height)?,
                         payment,
                         carrier.proof,
                     )
