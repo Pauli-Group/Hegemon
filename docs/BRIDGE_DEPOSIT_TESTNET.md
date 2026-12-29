@@ -1,8 +1,28 @@
-# Testnet shielded HGN deposits to local Ethereum
+# Testnet shielded HGN deposits
 
-This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The wallet and validator authorize only **local EVM chain 31337**. The native miner and peer import path accept the action only inside a Rust test with `bridge-deposit-fixtures`. Node binaries and the public RPC keep it disabled. The only token is valueless and exists for the lifetime of a disposable Anvil process. The experiment has no withdrawal or refund.
+This [Milestone 4 experiment](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia) has no live deposit route. It tests one-way settlement with valueless tokens. There is no withdrawal or refund. The original local test uses Anvil (31337). The dedicated bridge testnet targets Sepolia (11155111) and has **deposits disabled**.
 
-For [4C](https://github.com/willpiam/hegemon-ethereum-bridge/blob/a83f8346df88d36c639d2184454f1ed316872fbc/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia), the kernel takes the EVM chain ID from the trusted route. The test suite also uses Sepolia (`11155111`) with a synthetic settlement address to check the [public encoding vector](https://github.com/willpiam/hegemon-ethereum-bridge/blob/ebd9cd485e69865d4b82fd6b3923f332c3f72e07/hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json) and reject a proof reused on the other chain. The spend carries no caller-selected chain ID. No live deposit route has been configured.
+## Dedicated testnet and scheduled activation
+
+The [schedule](../protocol/kernel/src/bridge/bridge_deposit/schedule.rs) identifies the [launch manifest](../node/testdata/bridge-deposit/bridge-4c-manifest.json), genesis and chain ID. The wallet checks this identity at reservation, journal recovery, delivery and scanning. The node checks the same authority at admission, mining, peer import and replay. The candidate block height determines the rule on each branch. The original Anvil route requires a node test build with `bridge-deposit-fixtures`.
+
+`RELEASE = None` disables the dedicated route even in a node built with `bridge-deposit-testnet`. There is no environment or RPC override. A future source upgrade must set a height, verified settlement address and exact 48-byte proof relation identifier. The proof commits to the trusted route. A caller cannot select a different chain ID, recipient or contract for an existing proof. The [public vector](https://github.com/willpiam/hegemon-ethereum-bridge/blob/ebd9cd485e69865d4b82fd6b3923f332c3f72e07/hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json) covers both destination encodings.
+
+From a clean checkout with Rust 1.91.1 and locked dependencies available offline, run the following checks.
+
+```bash
+cargo test --release --locked --offline -p protocol-kernel --features bridge-deposit-testnet bridge_deposit
+cargo test --release --locked --offline -p hegemon-node --lib --features bridge-deposit-fixtures deposit
+python3 scripts/rehearse-bridge-4c.py
+```
+
+The [rehearsal](../scripts/rehearse-bridge-4c.py) copies only build inputs into a temporary directory. It uses a synthetic settlement address (20 bytes of `4c`) and height 121, the first possible mature spend. It advances the disposable process's view of wall time by one day so that even a new genesis permits historical test mining. It keeps the original timestamps, difficulty rules and future-skew check. No service, network task or listener starts. The real node clocks and the live release remain unchanged.
+
+Inside the test, `WalletStore::submit_local_deposit` journals the exact spend before invoking the sender. `deposit_submit_request` builds the single object argument for `hegemon_submitAction`. The native dispatcher requires private loopback RPC in unsafe mode. Both live peers currently use more restrictive modes. The test loses the first acknowledgement, reopens the encrypted wallet, sends identical bytes again and checks the returned action ID and the single pending entry. The public RPC never accepts this action. The rehearsal exercises the dispatcher in process. A real client still needs a private transport and a controlled service rollout.
+
+### Local result on 29 December 2026
+
+A reward of 400,000,000 atoms funded a 100,000,000-atom lock, 2,000-atom fee and 299,998,000 atoms of shielded change. The first branch included the action at 121. A heavier fork removed it. Reusing the same bytes at 129 preserved the deposit ID and changed its inclusion coordinates. A fresh peer followed the shorter, higher-work branch at 131 over the old branch at 132. These results apply only to the disposable source-chain rehearsal.
 
 ## Live local experiment
 
@@ -20,9 +40,9 @@ seeds. For shared mining only, all miners must use the same approved
 `HEGEMON_SEEDS="hegemon.pauli.group:30333,devnet.hegemonprotocol.com:30333"`
 to avoid forks.
 
-## Which network
+## Original 4B network
 
-The experimental validator requires the [public development manifest](../node/testdata/bridge-deposit/development-manifest.json) retrieved from [the Hegemon testnet](https://testnet.hegemonprotocol.com/) on 23 December 2026. It validates the manifest, recomputes its digest, chain ID and genesis hash, and checks all three against the [validator’s manifest digest](../node/src/native/launch_v8_verifier/bridge_deposit.rs) and the [route shared with the wallet](../protocol/kernel/src/bridge/bridge_deposit.rs). The fixture contains public network parameters only. All balances and block history used by the tests are local.
+The original Anvil fixture uses the [public development manifest](../node/testdata/bridge-deposit/development-manifest.json) retrieved from [the Hegemon testnet](https://testnet.hegemonprotocol.com/) on 23 December 2026. It validates the manifest, recomputes its digest, chain ID and genesis hash, and checks all three against the [validator’s manifest digest](../node/src/native/launch_v8_verifier/bridge_deposit.rs) and the [route shared with the wallet](../protocol/kernel/src/bridge/bridge_deposit.rs). The fixture contains public network parameters only. All balances and block history used by the tests are local.
 
 | Pin | Value |
 | --- | --- |
@@ -124,8 +144,8 @@ This starts a disposable local chain and deploys a message-checking probe. The s
 
 The isolated Anvil rehearsal enables deposits at **block 121**. The node checks the candidate height again on every branch. The deposit-only fixture store records the chain ID and activation height, rejecting a changed route on restart. The earlier fixture pins can be upgraded only for this Anvil schedule.
 
-The dedicated bridge network will start with deposits disabled. Its genesis must be independent of the settlement address. Verify the Sepolia deployment and pass the six-replacement publication trial before scheduling a future activation height. Pin the verified address and proof version in that upgrade and retain the previous rules for earlier blocks.
+The dedicated bridge network started with deposits disabled. Its genesis is independent of the settlement address. Verify the Sepolia deployment and pass the six-replacement publication trial before scheduling a future activation height. Pin the verified address and proof version in that upgrade and retain the previous rules for earlier blocks.
 
 The shared wallet testnet runs v0.12.0. These tests use a feature branch based on v0.12.3. Before any rollout, verify the exact node revision, pin a distinct rule and proof version, test historical replay and agree on an activation height with the operators. Editing an existing genesis manifest can create a different chain. Do not connect these local histories to the shared network.
 
-The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet retains the exact authorized action for local retries. RPC publication, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. The sibling bridge branch has a direct reference relay and a separate development-only proof relay. The latter checks Groth16 seals over header history. Both rely on the source network enforcing the debit. Neither activates a rule on the shared testnet.
+The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet retains the exact authorized action for local retries. Private transport, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. The sibling bridge branch has a direct reference relay and a separate development-only proof relay. The latter checks Groth16 seals over header history. Both rely on the source network enforcing the debit. Neither activates a rule on the shared testnet.

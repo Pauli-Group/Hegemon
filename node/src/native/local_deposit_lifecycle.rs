@@ -4,7 +4,7 @@ use super::*;
 #[path = "live_local_bridge.rs"]
 mod live;
 use crate::native::launch_v8_verifier::bridge_deposit::{lock_from_action, pending};
-use protocol_kernel::bridge::bridge_deposit::{Payment, TESTNET_ROUTE};
+use protocol_kernel::bridge::bridge_deposit::{schedule, LocalRoute, Payment, TESTNET_ROUTE};
 use wallet::{
     poseidon2_v8_sync::Poseidon2V8CanonicalBlock,
     private_spend_build::{
@@ -21,6 +21,17 @@ const PAYMENT: Payment = Payment {
     atoms: 100_000_000,
 };
 const MATURE: u64 = protocol_versioning::COINBASE_MATURITY;
+
+fn exercise_route() -> LocalRoute {
+    schedule::dedicated(
+        schedule::SOURCE,
+        schedule::GENESIS,
+        schedule::MANIFEST,
+        MATURE + 1,
+        transaction_circuit::proof::bridge_deposit::relation_id(),
+    )
+    .unwrap_or(TESTNET_ROUTE)
+}
 
 fn scan(
     wallet: &WalletStore,
@@ -42,6 +53,34 @@ fn scan(
 
 // Deliver the serialized action, including its original transaction ID. Only
 // acknowledge a duplicate if the node actually has the exact action pending.
+fn deliver_rpc(
+    node: &Arc<NativeNode>,
+    authority: &DevelopmentPrivateSpendAuthority,
+    bytes: &[u8],
+) -> Result<Option<[u8; 48]>, WalletError> {
+    let request = wallet::private_spend_rpc::deposit_submit_request(
+        authority,
+        node.best_height() + 1,
+        bytes,
+    )?;
+    let answer = dispatch_rpc_method(node, "hegemon_submitAction", json!([request])).unwrap();
+    assert_eq!(answer["success"], true, "{answer}");
+    let key = decode_pending_action_v3_exact(bytes, "deposit")
+        .unwrap()
+        .tx_hash;
+    assert_eq!(answer["tx_hash"], hex48(key.as_bytes()));
+    assert_eq!(
+        node.state
+            .read()
+            .pending_actions
+            .get(&key)
+            .unwrap()
+            .encode(),
+        bytes
+    );
+    Ok(Some(*key.as_bytes()))
+}
+
 fn deliver(node: &NativeNode, bytes: &[u8]) -> Result<Option<[u8; 48]>, WalletError> {
     let action = decode_pending_action_v3_exact(bytes, "local bridge delivery")
         .map_err(|_| WalletError::InvalidState("deposit decoding failed"))?;
@@ -110,7 +149,7 @@ fn public_block(block: &NativeBlockMeta) -> PublicBlock {
 fn public_blocks(node: &NativeNode) -> Vec<PublicBlock> {
     let tip = node.best_meta();
     let mut parent = block_at(node, 0).hash;
-    assert_eq!(parent, TESTNET_ROUTE.genesis);
+    assert_eq!(parent, exercise_route().genesis);
     let mut blocks = Vec::new();
     for height in 1..=tip.height {
         let block = block_at(node, height);
@@ -131,12 +170,35 @@ fn publish_claim_source(dir: &std::path::Path, name: &str, blocks: &[PublicBlock
         &mut out,
         &json!({
             "schema":"hegemon.local-claim.v1",
-            "genesis":hex::encode(TESTNET_ROUTE.genesis),
+            "genesis":hex::encode(exercise_route().genesis),
             "blocks": blocks
         }),
     )
     .unwrap();
     out.persist(dir.join(name)).unwrap();
+}
+
+#[test]
+fn dedicated_release_has_no_deposit_authority() {
+    assert_eq!(schedule::RELEASE, None);
+    let dir = tempfile::tempdir().unwrap();
+    let network = NativeNetworkIdentity::from_manifest(
+        serde_json::from_str(include_str!(
+            "../../testdata/bridge-deposit/bridge-4c-manifest.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let node = NativeNode::open(config(dir.path(), &network, None)).unwrap();
+    assert_eq!(network.chain_id(), schedule::SOURCE);
+    assert_eq!(block_at(&node, 0).hash, schedule::GENESIS);
+    for height in [1, MATURE, MATURE + 1, 300_000, schedule::END - 1] {
+        assert!(node.deposit_route_at(height).is_err());
+    }
+    assert!(!public_submit_action_route_allowed(
+        FAMILY_SHIELDED_POOL,
+        launch_v8_verifier::bridge_deposit::ACTION
+    ));
 }
 
 #[test]
@@ -154,18 +216,50 @@ fn mined_bridge_round_trip() {
         .encode()
         .unwrap();
     let network = NativeNetworkIdentity::from_manifest(
-        serde_json::from_str(include_str!(
-            "../../testdata/bridge-deposit/development-manifest.json"
-        ))
+        serde_json::from_str(if schedule::RELEASE.is_some() {
+            assert_eq!(exercise_route().evm_chain_id, schedule::SEPOLIA);
+            include_str!("../../testdata/bridge-deposit/bridge-4c-manifest.json")
+        } else {
+            include_str!("../../testdata/bridge-deposit/development-manifest.json")
+        })
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(network.chain_id(), TESTNET_ROUTE.source);
+    assert_eq!(network.chain_id(), exercise_route().source);
     let cfg = config(&dir.path().join("miner"), &network, Some(address));
     assert!(cfg.seeds.is_empty() && cfg.max_peers == 0 && cfg.rpc_addr.ip().is_loopback());
     let node = NativeNode::open(cfg.clone()).unwrap();
     let genesis = block_at(&node, 0).hash;
-    assert_eq!(genesis, TESTNET_ROUTE.genesis);
+    assert_eq!(genesis, exercise_route().genesis);
+    eprintln!(
+        "isolated route {:?} activation {} EVM {}",
+        genesis,
+        MATURE + 1,
+        exercise_route().evm_chain_id
+    );
+    assert!(node.deposit_route_at(MATURE).is_err());
+    if schedule::RELEASE.is_some() {
+        let id = transaction_circuit::proof::bridge_deposit::relation_id();
+        for (src, genesis, manifest, relation) in [
+            ([0; 32], schedule::GENESIS, schedule::MANIFEST, id),
+            (schedule::SOURCE, [0; 32], schedule::MANIFEST, id),
+            (
+                schedule::SOURCE,
+                schedule::GENESIS,
+                schedule::ANVIL_MANIFEST,
+                id,
+            ),
+            (
+                schedule::SOURCE,
+                schedule::GENESIS,
+                schedule::MANIFEST,
+                [0; 48],
+            ),
+        ] {
+            assert!(schedule::dedicated(src, genesis, manifest, MATURE + 1, relation).is_none());
+        }
+    }
+    assert_eq!(node.deposit_route_at(MATURE + 1).unwrap(), exercise_route());
     let authority = DevelopmentPrivateSpendAuthority::from_verified_node(
         &serde_json::to_vec(network.manifest().unwrap()).unwrap(),
         genesis,
@@ -201,7 +295,7 @@ fn mined_bridge_round_trip() {
     assert_eq!(tip.height, MATURE);
     assert_eq!(tip.anchor, store(&node).note_tip().unwrap().root().limbs());
     let prepared = prepare_deposit(
-        TESTNET_ROUTE,
+        exercise_route(),
         SpendReference {
             chain_id: network.chain_id(),
             parent_hash: tip.block_hash,
@@ -260,6 +354,33 @@ fn mined_bridge_round_trip() {
         drop(reader);
         sent = bytes.to_vec();
         let action = decode_pending_action_v3_exact(bytes, "deposit").unwrap();
+        for (height, admitted) in [(120, false), (121, true), (schedule::END, false)] {
+            assert_eq!(
+                node.validate_network_action_version_at_height(
+                    height,
+                    action.binding,
+                    action.family_id,
+                    action.action_id
+                )
+                .is_ok(),
+                admitted
+            );
+            assert_eq!(
+                wallet::private_spend_rpc::deposit_submit_request(&authority, height, bytes)
+                    .is_ok(),
+                admitted
+            );
+            assert_eq!(
+                project_messages(Some(&node), std::slice::from_ref(&action), height).is_ok(),
+                admitted
+            );
+        }
+        let request = wallet::private_spend_rpc::deposit_submit_request(&authority, 121, bytes)?;
+        let mut wrong = request.clone();
+        wrong["binding_circuit"] = json!(0);
+        let rejected = dispatch_rpc_method(&node, "hegemon_submitAction", json!([wrong])).unwrap();
+        assert_eq!(rejected["success"], false);
+        assert!(node.state.read().pending_actions.is_empty());
         // Exercise the shared block projection without enabling legacy admission.
         // A valid deposit *first* must not exempt later messages from the cap.
         let mut mixed = vec![action.clone()];
@@ -268,12 +389,12 @@ fn mined_bridge_round_trip() {
             assert!(node.validate_network_action_scope(&other).is_err());
             mixed.push(other);
         }
-        let messages = bridge_messages_from_actions(&mixed[..18], 121).unwrap();
+        let messages = project_messages(Some(&node), &mixed[..18], 121).unwrap();
         assert_eq!(messages.len(), 18);
         assert_eq!(&messages[0].payload[136..138], &[0, 0]);
         assert_eq!(messages[17].message_nonce, (121u128 << 64) | 17);
         assert_eq!(
-            bridge_messages_from_actions(&mixed, 121)
+            project_messages(Some(&node), &mixed, 121)
                 .unwrap_err()
                 .to_string(),
             "too many bridge messages in testnet block"
@@ -288,7 +409,7 @@ fn mined_bridge_round_trip() {
         )
         .unwrap();
         assert!(node.stage_relayed_pending_action(redirect).is_err());
-        deliver(&node, bytes)?;
+        deliver_rpc(&node, &authority, bytes)?;
         Err(WalletError::InvalidState("test disconnect"))
     });
     assert!(matches!(
@@ -327,7 +448,7 @@ fn mined_bridge_round_trip() {
             if retries == 1 {
                 return Ok(None);
             }
-            deliver(&node, bytes)
+            deliver_rpc(&node, &authority, bytes)
         })
         .unwrap();
     assert_eq!(retries, 2);
@@ -400,6 +521,7 @@ fn mined_bridge_round_trip() {
     assert_eq!(store(&node).proof_lifetime_count().unwrap().get(), 1);
 
     let second = NativeNode::open(config(&dir.path().join("fresh"), &network, None)).unwrap();
+    assert!(second.deposit_route_at(MATURE).is_err());
     for h in 1..=MATURE {
         second.import_announced_block(block_at(&node, h)).unwrap();
     }
@@ -450,7 +572,7 @@ fn mined_bridge_round_trip() {
         wallet
             .submit_local_deposit(&authority, reservation, |bytes| {
                 assert_eq!(bytes, sent);
-                deliver(&second, bytes)
+                deliver_rpc(&second, &authority, bytes)
             })
             .unwrap(),
         ack

@@ -153,25 +153,31 @@ The opt-in [local bridge experiment](docs/BRIDGE_DEPOSIT_TESTNET.md) adds an
 ordinary shielded spend with a protocol-controlled lock. The candidate verifies
 a destination-bound debit against the shared V8 note history and stores the lock
 and change atomically. The trusted route supplies the destination EVM chain ID
-alongside the settlement address. The wallet and node still authorize only
-the Anvil fixture on 31337. The Sepolia test vector exercises encoding and
-proof verification offline. Public release routes, mainnet authority and the
-legacy bridge remain unchanged.
+alongside the settlement address. The [shared schedule](protocol/kernel/src/bridge/bridge_deposit/schedule.rs)
+pins the dedicated testnet by chain ID, genesis and manifest digest. A
+reviewed release must also pin a height, settlement address on Sepolia and
+debit proof identifier. The current schedule is empty. Even a build with
+`bridge-deposit-testnet` rejects every live deposit.
 
-The full-node path requires both a Rust test build and `bridge-deposit-fixtures`.
-It runs the native mempool, block construction and fork choice in temporary
-databases without starting network tasks. The fixture enables deposits at
-block 121, the first spend of a mature reward. Every branch uses its own
-candidate block height. A rollback below that boundary restores the old
-rule. The dedicated bridge network has no scheduled activation yet.
+The wallet and node check the candidate height on each branch. Below the
+boundary the ordinary rules still apply, including after a rollback. The
+node accepts submissions only through private loopback RPC in unsafe mode.
+It reconstructs the action from the exact public arguments. An identical
+retry can recover the acknowledgement for one admitted action. The public
+submission policy and mainnet authority remain unchanged.
+
+The Anvil fixture on 31337 requires a Rust test build with
+`bridge-deposit-fixtures`. Both local rehearsals exercise the mempool, block
+construction and fork choice in temporary databases without network tasks.
+They select block 121, the first spend of a mature reward, for testing.
 
 Canonical action bytes carry the lock. The test exports each branch as a
 snapshot of public headers and ordered messages. A claimant can use one
 snapshot and a disposable Anvil chain to locate a deposit and build a claim.
 Ethereum's relay determines which branch can pay. The test runs offline.
 
-The [live experiment](node/src/native/live_local_bridge.rs) uses the same test
-gate. One miner and one independent validator keep separate databases across
+The [live experiment](node/src/native/live_local_bridge.rs) uses the Anvil
+fixture. One miner and one independent validator keep separate databases across
 restarts. The miner hands off complete blocks through a private directory.
 The wallet scans a block only after the validator has checked it. The prover
 and claimant consume only the checked headers and ordered messages. The
