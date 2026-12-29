@@ -191,3 +191,17 @@ Tests can rerun in a new temporary directory. Keep the original wallet format an
 The offline release runs passed 48 kernel tests, five deposit circuit tests, two native deposit tests and the separate ignored mining test. The mining fixture kept both ordinal bytes zero and accepted 18 projected messages while refusing 19. A lost acknowledgement produced a byte-identical retry. The branch at 131 beat the original at 132 and the deposit moved from 121 to 129. The shared wallet network was untouched.
 
 The bridge guest replayed both fresh histories. The direct Anvil run paid once after a verifier migration and blocked a second mint when paid before cutover. The companion check.sh also passed for the separate archived wallet with genuine recursive proofs and Groth16 seals. These tests cover a local verifier replacement with matching states. They do not authorize a network upgrade.
+
+## Milestone 4C. Bind an EVM destination to the trusted route
+
+The [bridge plan](https://github.com/willpiam/hegemon-ethereum-bridge/blob/a83f8346df88d36c639d2184454f1ed316872fbc/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia) calls for a separate Hegemon testnet with deposits disabled until a scheduled upgrade. Previously the kernel put chain 31337 into every deposit. Let the trusted route supply the EVM chain ID. Exercise Sepolia (11155111) entirely offline. Leave the node and wallet pinned to their existing Anvil fixture.
+
+In `protocol/kernel/src/bridge/bridge_deposit.rs`, use the same nonzero destination in the deposit ID, authorization intent and public message. Compare the Sepolia bytes with the first public vector in the bridge repository at `hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json`. Preserve the existing Anvil vector and wire identifier. Review the source changes before updating the test fingerprint. Use the [local test commands](../docs/BRIDGE_DEPOSIT_TESTNET.md) to check the kernel, real spend proofs and native rejection of an unconfigured route.
+
+- [x] 2026-12-29. Prove both destinations locally and reject a proof relabelled for the other chain.
+- [x] 2026-12-29. Exercise candidate heights 120 and 121 in the isolated Anvil fixture, including rewind, pin migration and rejection of a changed schedule.
+- [ ] For the separate testnet, pin its own genesis and rehearse a height-based upgrade with historical replay. Leave that route inactive until the address, proof version and publication trial have been verified.
+
+All 49 kernel tests, five deposit circuit tests and three native deposit tests passed. The wallet randomizes its two change outputs before encryption. A native test assumed the nonzero value always came first. It now recovers each output in its original slot and compares the pair of values after sorting. The wallet permutation and encryption are unchanged.
+
+The fresh isolated miner recovered from a lost acknowledgement with identical bytes. The competing branch won at 131 against 132 and moved the same deposit from 121 to 129. The RISC Zero guest executed both histories. On Anvil the direct verifier paid 100,000,000 atoms once in each scenario, whether the fork came before or after payment. The separate bridge checks replayed archived Groth16 proofs. This rehearsal did not generate new header proofs or send any Sepolia transactions.

@@ -137,6 +137,21 @@ mode and excludes bounded policies and secret disclosure. It derives the
 message only after checking the proof. The native plan then checks both
 nullifiers and the ordered message root before commit.
 
+Encode the trusted EVM chain ID as a big-endian 32-byte word in the deposit
+ID, intent and message envelope. Reject zero. Hold the source, notes, fee,
+settlement address, recipient and amount fixed while changing only the EVM
+chain ID. Compare Anvil and Sepolia with the independent bridge vectors.
+The payload stays identical. The IDs and proof transcripts differ. Verify
+each proof with its original route and require rejection on the other route.
+The node and wallet must still reject a Sepolia override to the local fixture.
+
+Exercise the local activation rule at heights 120, 121 and 122, then replay
+120 and 121 after a rewind. Check the same action against the message
+projection on both sides of the boundary. The deposit-only test store binds
+its original network, genesis, settlement and spend relation to the EVM chain
+and activation height on reopen. Only the original Anvil fixture may upgrade
+the earlier local pin format.
+
 The v1 carrier and retry journal use the same fixed 48-byte relation ID as
 the original local wallet. A test pins the implementation sources separately
 for review. Incompatible changes require an explicit version transition with

@@ -32,6 +32,45 @@ fn network() -> (NativeNetworkIdentity, LocalRoute) {
 }
 
 #[test]
+fn activation_follows_the_candidate_height_and_persisted_route() {
+    let db = sled::Config::new().temporary(true).open().unwrap();
+    let (network, route) = network();
+    let journal = db.open_tree("testnet-bridge-deposits-v1").unwrap();
+    let legacy = (
+        route.source,
+        route.genesis,
+        route.settlement,
+        proof::relation_id(),
+    )
+        .encode();
+    journal.insert(b"pins", legacy.as_slice()).unwrap();
+    let store = TestnetDeposits::open(&db, &network, route).unwrap();
+    let startup = store.startup;
+    for (height, enabled) in [
+        (120, false),
+        (121, true),
+        (122, true),
+        (120, false),
+        (121, true),
+    ] {
+        assert_eq!(fixture_active(startup, height), enabled);
+        #[cfg(feature = "bridge-deposit-fixtures")]
+        assert_eq!(
+            startup.authorizes_route(height, BINDING, FAMILY_SHIELDED_POOL, ACTION),
+            enabled
+        );
+    }
+    drop(store);
+    TestnetDeposits::open(&db, &network, route).unwrap();
+    for (chain, height) in [(11_155_111u64, 121u64), (31337, 120)] {
+        journal
+            .insert(b"pins", (&legacy, chain, height).encode())
+            .unwrap();
+        assert!(TestnetDeposits::open(&db, &network, route).is_err());
+    }
+}
+
+#[test]
 fn restricted_to_explicit_local_testnet() {
     let db = sled::Config::new().temporary(true).open().unwrap();
     let (n, r) = network();
@@ -73,6 +112,15 @@ fn restricted_to_explicit_local_testnet() {
     ));
     assert!(pending(r.source, PAYMENT, b"no debit").is_err());
     TestnetDeposits::open(&db, &n, r).unwrap();
+    assert!(TestnetDeposits::open(
+        &db,
+        &n,
+        LocalRoute {
+            evm_chain_id: 11_155_111,
+            ..r
+        }
+    )
+    .is_err());
     assert!(TestnetDeposits::open(
         &db,
         &n,
@@ -177,9 +225,20 @@ fn wallet_to_native_lock_replay_and_reorg() {
         ..r
     })
     .is_err());
+    assert!(prepare(LocalRoute {
+        evm_chain_id: 11_155_111,
+        ..r
+    })
+    .is_err());
     let prepared = prepare(r).unwrap();
     let raw = prepared.prove().unwrap();
     let action = pending(r.source, PAYMENT, &raw).unwrap();
+    #[cfg(feature = "bridge-deposit-fixtures")]
+    {
+        assert!(lock_from_action(&action, 120, 0).is_err());
+        assert!(lock_from_action(&action, 121, 0).is_ok());
+        assert!(lock_from_action(&action, 120, 0).is_err());
+    }
     assert_eq!(action.fee, FEE);
     assert_eq!(
         framing_cap(&action.public_args),
@@ -192,7 +251,10 @@ fn wallet_to_native_lock_replay_and_reorg() {
         .public
         .nullifiers
         .map(|m| Poseidon2V8Nullifier::new(m).unwrap());
-    for (i, expected) in [CHANGE, 0].into_iter().enumerate() {
+    // Wallet outputs are shuffled before encryption. Decrypt in the original
+    // slots and compare the two values without assuming a fixed change slot.
+    let mut amounts = [0; 2];
+    for (i, amount) in amounts.iter_mut().enumerate() {
         let recovered = recover_private_spend_note(
             &keys,
             &IssuedPrivateSpendAddresses::default(),
@@ -204,8 +266,10 @@ fn wallet_to_native_lock_replay_and_reorg() {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(recovered.payload.note.value, expected);
+        *amount = recovered.payload.note.value;
     }
+    amounts.sort_unstable();
+    assert_eq!(amounts, [0, CHANGE]);
     let block = Poseidon2V8BlockContext::new(120, hash(120), 121, hash(121)).unwrap();
     let single = std::slice::from_ref(&action);
     let msg = deposit.message(121, 0).unwrap();

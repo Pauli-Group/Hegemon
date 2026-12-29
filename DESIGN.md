@@ -152,16 +152,23 @@ policy and genuine unchanged-carrier lifecycle checks.
 The opt-in [local bridge experiment](docs/BRIDGE_DEPOSIT_TESTNET.md) adds an
 ordinary shielded spend with a protocol-controlled lock. The candidate verifies
 a destination-bound debit against the shared V8 note history and stores the lock
-and change atomically. It only targets local EVM chain 31337. Public release
-routes, mainnet authority and the legacy bridge remain unchanged.
+and change atomically. The trusted route supplies the destination EVM chain ID
+alongside the settlement address. The wallet and node still authorize only
+the Anvil fixture on 31337. The Sepolia test vector exercises encoding and
+proof verification offline. Public release routes, mainnet authority and the
+legacy bridge remain unchanged.
 
 The full-node path requires both a Rust test build and `bridge-deposit-fixtures`.
 It runs the native mempool, block construction and fork choice in temporary
-databases without starting network tasks. Canonical action bytes carry the
-lock. The test exports each branch as a separate snapshot of its public headers
-and ordered messages. A claimant with only one snapshot and a disposable Anvil
-chain can locate a deposit and construct the evidence for settlement. Ethereum's
-relay determines which branch can pay. No network export service is enabled.
+databases without starting network tasks. The fixture enables deposits at
+block 121, the first spend of a mature reward. Every branch uses its own
+candidate block height. A rollback below that boundary restores the old
+rule. The dedicated bridge network has no scheduled activation yet.
+
+Canonical action bytes carry the lock. The test exports each branch as a
+snapshot of public headers and ordered messages. A claimant can use one
+snapshot and a disposable Anvil chain to locate a deposit and build a claim.
+Ethereum's relay determines which branch can pay. The test runs offline.
 
 The [live experiment](node/src/native/live_local_bridge.rs) uses the same test
 gate. One miner and one independent validator keep separate databases across

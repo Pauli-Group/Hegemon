@@ -1,6 +1,8 @@
 # Testnet shielded HGN deposits to local Ethereum
 
-This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The only destination encoded here is **local EVM chain 31337**. The native miner and peer import path accept the action only inside a Rust test with `bridge-deposit-fixtures`. Node binaries and the public RPC keep it disabled. The only token is valueless and exists for the lifetime of a disposable Anvil process. The experiment has no withdrawal or refund.
+This is a development experiment for [bridge Milestone 4](https://github.com/willpiam/hegemon-ethereum-bridge/blob/c94e6041fee6b12e955277313a02c2420be044fa/hegemon-to-ethereum-relay-implementation/MILESTONE-4.md). The wallet and validator authorize only **local EVM chain 31337**. The native miner and peer import path accept the action only inside a Rust test with `bridge-deposit-fixtures`. Node binaries and the public RPC keep it disabled. The only token is valueless and exists for the lifetime of a disposable Anvil process. The experiment has no withdrawal or refund.
+
+For [4C](https://github.com/willpiam/hegemon-ethereum-bridge/blob/a83f8346df88d36c639d2184454f1ed316872fbc/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia), the kernel takes the EVM chain ID from the trusted route. The test suite also uses Sepolia (`11155111`) with a synthetic settlement address to check the [public encoding vector](https://github.com/willpiam/hegemon-ethereum-bridge/blob/ebd9cd485e69865d4b82fd6b3923f332c3f72e07/hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json) and reject a proof reused on the other chain. The spend carries no caller-selected chain ID. No live deposit route has been configured.
 
 ## Live local experiment
 
@@ -119,6 +121,10 @@ python3 scripts/test_bridge_deposit_anvil.py \
 This starts a disposable local chain and deploys a message-checking probe. The script checks that the first deployment from Anvil’s default account has the exact address authorized by the spend. The probe uses its own address and the pinned source network. It checks the native deposit ID and rejects changes to the amount, recipient, source, message count and root. The input header is synthetic. Proof of work, ancestry and settlement finality remain untested here. A fresh Anvil instance can reproduce the same address and chain ID. Never treat those two values as sufficient protection for live funds.
 
 ## Before testnet activation
+
+The isolated Anvil rehearsal enables deposits at **block 121**. The node checks the candidate height again on every branch. The deposit-only fixture store records the chain ID and activation height, rejecting a changed route on restart. The earlier fixture pins can be upgraded only for this Anvil schedule.
+
+The dedicated bridge network will start with deposits disabled. Its genesis must be independent of the settlement address. Verify the Sepolia deployment and pass the six-replacement publication trial before scheduling a future activation height. Pin the verified address and proof version in that upgrade and retain the previous rules for earlier blocks.
 
 The shared wallet testnet runs v0.12.0. These tests use a feature branch based on v0.12.3. Before any rollout, verify the exact node revision, pin a distinct rule and proof version, test historical replay and agree on an activation height with the operators. Editing an existing genesis manifest can create a different chain. Do not connect these local histories to the shared network.
 

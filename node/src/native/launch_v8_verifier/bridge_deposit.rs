@@ -32,6 +32,23 @@ const BINDING: KernelVersionBinding = KernelVersionBinding {
 // A new testnet or destination requires an explicit review of these pins.
 const MANIFEST: &str = "a84eb334d9a90b36c0bdc9292647371d07bb8c44ae2f8afa16048c055996aaeef45810fc0ae95fbae4d0ffee5e66109510aaccd684bfec0997db3804d4958249";
 
+// The isolated Anvil fixture can first spend a mature reward in block 121.
+// Use the candidate block height on every check, including replay and forks.
+// No activation is scheduled for a networked node.
+const FIXTURE_ACTIVATION: u64 = 121;
+
+fn fixture_active(startup: LaunchStartup, height: u64) -> bool {
+    height >= FIXTURE_ACTIVATION
+        && startup.active_at(height)
+        && startup.is_development_candidate()
+        && startup.is_private_spend_only()
+        && startup.assets.is_none()
+        && startup.recovery.is_none()
+        && startup.chain_id == TESTNET_ROUTE.source
+        && startup.genesis_hash == TESTNET_ROUTE.genesis
+        && hex::encode(startup.manifest_digest) == MANIFEST
+}
+
 fn decode(
     bytes: &[u8],
     source: [u8; 32],
@@ -135,7 +152,7 @@ impl Poseidon2V8ExactLeafVerifier for Verifier {
         bytes: &[u8],
     ) -> Result<Poseidon2V8PublicTransition, String> {
         let startup = self.native.startup;
-        if !startup.active_at(block.height())
+        if !fixture_active(startup, block.height())
             || bytes.len() > startup.max_proof_bytes()
             || index >= MAX_MESSAGES
             || index != self.locks.len()
@@ -193,20 +210,30 @@ impl TestnetDeposits {
         let journal = db
             .open_tree("testnet-bridge-deposits-v1")
             .map_err(|e| e.to_string())?;
-        let pins = (
+        let legacy = (
             route.source,
             route.genesis,
             route.settlement,
             proof::relation_id(),
         )
             .encode();
-        if let Err(conflict) = journal
-            .compare_and_swap(b"pins", None::<&[u8]>, Some(pins.as_slice()))
-            .map_err(|e| e.to_string())?
-        {
-            if conflict.current.as_deref() != Some(pins.as_slice()) {
-                return Err("stored deposit pins mismatch".into());
+        let pins = (&legacy, route.evm_chain_id, FIXTURE_ACTIVATION).encode();
+        let previous = journal.get(b"pins").map_err(|e| e.to_string())?;
+        // The old format implicitly meant the exact local Anvil route. Only
+        // this fixture can upgrade that binding, never a new destination.
+        if previous.as_deref() != Some(pins.as_slice()) {
+            if let Some(stored) = previous.as_deref() {
+                if stored != legacy.as_slice()
+                    || route.evm_chain_id != 31337
+                    || FIXTURE_ACTIVATION != 121
+                {
+                    return Err("stored deposit pins mismatch".into());
+                }
             }
+            journal
+                .compare_and_swap(b"pins", previous.as_deref(), Some(pins.as_slice()))
+                .map_err(|e| e.to_string())?
+                .map_err(|_| "deposit pins changed concurrently".to_string())?;
         }
         let state = Poseidon2V8StateStore::open(
             db,
@@ -350,15 +377,7 @@ mod local {
         height: u64,
         binding: KernelVersionBinding,
     ) -> bool {
-        startup.is_development_candidate()
-            && startup.is_private_spend_only()
-            && startup.assets.is_none()
-            && startup.recovery.is_none()
-            && startup.chain_id == TESTNET_ROUTE.source
-            && startup.genesis_hash == TESTNET_ROUTE.genesis
-            && hex::encode(startup.manifest_digest) == MANIFEST
-            && startup.active_at(height)
-            && binding == BINDING
+        binding == BINDING && fixture_active(startup, height)
     }
 
     pub(crate) fn preflight(a: &PendingAction) -> Result<(), String> {
@@ -413,6 +432,9 @@ mod local {
         height: u64,
         index: usize,
     ) -> Result<Lock, String> {
+        if height < FIXTURE_ACTIVATION {
+            return Err("deposit before local activation".into());
+        }
         preflight(a)?;
         let (payment, carrier) = decode(&a.public_args, TESTNET_ROUTE.source)?;
         let d = Deposit::derive(TESTNET_ROUTE, carrier.public.nullifiers, payment)?;

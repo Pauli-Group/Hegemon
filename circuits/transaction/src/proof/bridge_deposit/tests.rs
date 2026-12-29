@@ -20,7 +20,7 @@ fn reviewed_v1_implementation() {
     ));
     assert_eq!(
         source.finalize().to_hex().as_str(),
-        "19e991aac9599991f438fe1a3272fe942ff14ecec771e9ae63c8bc6fabd97a48",
+        "b54150109d91ef34fb45a05348b2b7edd07c14da8580d535b0c8d1d3fd434f81",
         "review deposit v1 implementation changes before updating the review pin"
     );
 }
@@ -38,6 +38,7 @@ fn example() -> (PrivateSpendPublic, PrivateSpendWitness, LocalRoute) {
     let route = LocalRoute {
         source: p.chain_id,
         genesis: [0x20; 32],
+        evm_chain_id: protocol_kernel::bridge::bridge_deposit::ANVIL_CHAIN_ID,
         settlement: [0x40; 20],
     };
     (p, w, route)
@@ -96,6 +97,17 @@ fn proof_binds_payout_and_prevents_relabelling() {
     let proof = prove(&p, &w, r, PAYMENT).unwrap();
     let d = verify(&p, r, PAYMENT, &proof).unwrap();
     assert_eq!(d, Deposit::derive(r, p.nullifiers, PAYMENT).unwrap());
+    // The settlement address and payment are identical on the two chains.
+    let sepolia = LocalRoute {
+        evm_chain_id: 11_155_111,
+        ..r
+    };
+    assert!(verify(&p, sepolia, PAYMENT, &proof).is_err());
+    let other = prove(&p, &w, sepolia, PAYMENT).unwrap();
+    let verified = verify(&p, sepolia, PAYMENT, &other).unwrap();
+    assert_ne!(d.id(), verified.id());
+    assert_eq!(d.payload(), verified.payload());
+    assert!(verify(&p, r, PAYMENT, &other).is_err());
     let s = Statement::new(&p, r, PAYMENT).unwrap();
     assert!(private_spend::verify_candidate(&s.debit, &proof).is_err());
     assert!(verify(
