@@ -215,7 +215,8 @@ This continuation follows .agent/PLANS.md. The dedicated network owner wants a o
 
 - [x] 2026-12-30 05:05 UTC. Confirmed both dedicated peers agree, five verified contracts and seven finalized checkpoints from 200 to 357. The minimum remaining freshness was 636 seconds.
 - [x] 2026-12-30 05:18 UTC. Built both opt-in binaries and passed six kernel checks. A private network namespace reopened both peers at 430. The validator authenticated all 430 headers and empty message lists. The copied full wallet synced to 430.
-- [ ] Upgrade only the two dedicated nodes. Reconcile historical replay, public data and the first fresh post-activation relay checkpoint before submitting anything.
+- [x] 2026-12-30 05:36 UTC. Both opt-in peers agreed at 447 and resumed mining. The node authority test passed. Giving the follower access to the public checksums let it resume from 431. The private wallet synced to 451. A clean public reader reconstructed the last pre-upgrade checkpoint, 357, from HTTPS and checked it against Sepolia.
+- [ ] Verify the first fresh post-activation checkpoint from the independent claimant and the source before releasing the retained payment. The jobs behind bridge revision d3c6e53 run without an interactive operator.
 - [ ] Check one inclusion and its independently delivered Sepolia payment.
 
 ### Surprises & Discoveries
