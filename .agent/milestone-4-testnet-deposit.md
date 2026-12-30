@@ -205,3 +205,44 @@ In `protocol/kernel/src/bridge/bridge_deposit.rs`, use the same nonzero destinat
 All 49 kernel tests, five deposit circuit tests and three native deposit tests passed. The wallet randomizes its two change outputs before encryption. A native test assumed the nonzero value always came first. It now recovers each output in its original slot and compares the pair of values after sorting. The wallet permutation and encryption are unchanged.
 
 The fresh isolated miner recovered from a lost acknowledgement with identical bytes. The competing branch won at 131 against 132 and moved the same deposit from 121 to 129. The RISC Zero guest executed both histories. On Anvil the direct verifier paid 100,000,000 atoms once in each scenario, whether the fork came before or after payment. The separate bridge checks replayed archived Groth16 proofs. This rehearsal did not generate new header proofs or send any Sepolia transactions.
+
+## Milestone 4C.4. Deliver a test payment to Sepolia
+
+
+This continuation follows .agent/PLANS.md. The dedicated network owner wants a one-way lock of one valueless HGN, followed by a claim on a different computer using only the publicly served headers and messages. Use the existing full test wallet. Keep the public wallet testnet, mainnet, production registry and historical rules unchanged.
+
+### Progress
+
+- [x] 2026-12-30 05:05 UTC. Confirmed both dedicated peers agree, five verified contracts and seven finalized checkpoints from 200 to 357. The minimum remaining freshness was 636 seconds.
+- [ ] Build and check the opt-in schedule, the loopback-only projections and the private client.
+- [ ] Upgrade only the two dedicated nodes. Reconcile historical replay, public data and the first fresh post-activation relay checkpoint before submitting anything.
+- [ ] Check one inclusion and its independently delivered Sepolia payment.
+
+### Surprises & Discoveries
+
+The launch node used a separate patch for header bytes. The legacy export method refuses this protocol. Return the exact header and ordered message bytes on hash lookups in the dedicated loopback build, without enabling the legacy witness.
+
+### Decision Log
+
+On 30 December 2026 Bob selected an additional compile-time feature named bridge-4c-sepolia so default builds and the prior isolated rehearsals keep their original rules. Pin height 472, the verified settlement 0x6069DAE91c8d04B1C9b409d96dd976CBaBd6AA7F and the v1 relation in protocol/kernel/src/bridge/bridge_deposit/schedule.rs. Only the private author needs submission. The validator remains read-only.
+
+### Context and plan of work
+
+A checkpoint is a verified chain tip. The earlier work above defines the wallet journal and candidate height. Add a wallet command in wallet/src/bin/private_spend.rs to scan canonical blocks, spend one mature reward with fee 2,000 atoms, keep change private, and retry the same journaled bytes. Use node/src/native/rpc.rs to read a canonical block by hash and recompute its message commitment. The public exporter retains just those projections. The independent client checks them against the verified relay before building the two ancestry paths.
+
+### Concrete steps and acceptance
+
+In the Hegemon root, with Rust 1.91.1, run
+
+    cargo test --release --locked --offline -p protocol-kernel --features bridge-4c-sepolia bridge_deposit
+    cargo build --release --locked --offline -p hegemon-node -p wallet --bin hegemon-node --bin private-spend --features hegemon-node/bridge-4c-sepolia,wallet/bridge-4c-sepolia
+
+Check both sides of the height boundary and rejection on a different chain, relation or genesis. Preserve the two data directories and check matching identities, proof of work and state before resuming the one miner. Verify the private wallet's journal after inclusion. Never generate a second spend on retry.
+
+### Idempotence and recovery
+
+Keep old binaries and a stopped database snapshot for pre-activation recovery. After activation use binaries enforcing the same schedule. If a peer disagrees stop mining and reconcile. If an acknowledgement is lost, synchronize the wallet before retrying. Never expose a wallet or RPC credential to the claim client or public evidence.
+
+### Outcomes & Retrospective
+
+Activation, deposit and claim remain separate checks. Only a canonical lock and a finalized single mint prove delivery.
