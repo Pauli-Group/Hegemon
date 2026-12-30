@@ -53,6 +53,7 @@ base64 = "0.22"
 codec = { workspace = true }
 
 [features]
+bridge-4c-sepolia = ["bridge-deposit-testnet", "protocol-kernel/bridge-4c-sepolia"]
 # Experimental shielded deposits. No release or production route authority.
 bridge-deposit-testnet = ["development-candidate", "wallet/bridge-deposit-testnet", "transaction_circuit/bridge-deposit-testnet", "protocol-kernel/bridge-deposit-testnet"]
 bridge-deposit-fixtures = ["bridge-deposit-testnet", "wallet/rpc-client", "wallet/private-spend-dev-artifacts", "transaction_circuit/private-spend-dev-artifacts"]

@@ -179,8 +179,7 @@ fn publish_claim_source(dir: &std::path::Path, name: &str, blocks: &[PublicBlock
 }
 
 #[test]
-fn dedicated_release_has_no_deposit_authority() {
-    assert_eq!(schedule::RELEASE, None);
+fn dedicated_release_checks_height_and_authority() {
     let dir = tempfile::tempdir().unwrap();
     let network = NativeNetworkIdentity::from_manifest(
         serde_json::from_str(include_str!(
@@ -192,8 +191,21 @@ fn dedicated_release_has_no_deposit_authority() {
     let node = NativeNode::open(config(dir.path(), &network, None)).unwrap();
     assert_eq!(network.chain_id(), schedule::SOURCE);
     assert_eq!(block_at(&node, 0).hash, schedule::GENESIS);
-    for height in [1, MATURE, MATURE + 1, 300_000, schedule::END - 1] {
-        assert!(node.deposit_route_at(height).is_err());
+    for height in [
+        1,
+        MATURE,
+        MATURE + 1,
+        471,
+        472,
+        473,
+        471,
+        300_000,
+        schedule::END - 1,
+        schedule::END,
+    ] {
+        let expected =
+            schedule::RELEASE.is_some_and(|s| (s.height..schedule::END).contains(&height));
+        assert_eq!(node.deposit_route_at(height).is_ok(), expected);
     }
     assert!(!public_submit_action_route_allowed(
         FAMILY_SHIELDED_POOL,
@@ -216,7 +228,7 @@ fn mined_bridge_round_trip() {
         .encode()
         .unwrap();
     let network = NativeNetworkIdentity::from_manifest(
-        serde_json::from_str(if schedule::RELEASE.is_some() {
+        serde_json::from_str(if exercise_route().evm_chain_id == schedule::SEPOLIA {
             assert_eq!(exercise_route().evm_chain_id, schedule::SEPOLIA);
             include_str!("../../testdata/bridge-deposit/bridge-4c-manifest.json")
         } else {
@@ -238,7 +250,7 @@ fn mined_bridge_round_trip() {
         exercise_route().evm_chain_id
     );
     assert!(node.deposit_route_at(MATURE).is_err());
-    if schedule::RELEASE.is_some() {
+    if exercise_route().evm_chain_id == schedule::SEPOLIA {
         let id = transaction_circuit::proof::bridge_deposit::relation_id();
         for (src, genesis, manifest, relation) in [
             ([0; 32], schedule::GENESIS, schedule::MANIFEST, id),

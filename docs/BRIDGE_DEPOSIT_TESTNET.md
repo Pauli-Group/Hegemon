@@ -1,12 +1,12 @@
 # Testnet shielded HGN deposits
 
-This [Milestone 4 experiment](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia) has no live deposit route. It tests one-way settlement with valueless tokens. There is no withdrawal or refund. The original local test uses Anvil (31337). The dedicated bridge testnet targets Sepolia (11155111) and has **deposits disabled**.
+This [Milestone 4 experiment](https://github.com/willpiam/hegemon-ethereum-bridge/blob/master/hegemon-to-ethereum-relay-implementation/milestones.md#4c-settle-a-deposit-on-sepolia) has a single scheduled test route. It tests one-way settlement with valueless tokens. There is no withdrawal or refund. The original local test uses Anvil (31337). The dedicated bridge testnet targets Sepolia (11155111) with deposits disabled until **block 472** in the opt-in upgrade.
 
 ## Dedicated testnet and scheduled activation
 
 The [schedule](../protocol/kernel/src/bridge/bridge_deposit/schedule.rs) identifies the [launch manifest](../node/testdata/bridge-deposit/bridge-4c-manifest.json), genesis and chain ID. The wallet checks this identity at reservation, journal recovery, delivery and scanning. The node checks the same authority at admission, mining, peer import and replay. The candidate block height determines the rule on each branch. The original Anvil route requires a node test build with `bridge-deposit-fixtures`.
 
-`RELEASE = None` disables the dedicated route even in a node built with `bridge-deposit-testnet`. There is no environment or RPC override. A future source upgrade must set a height, verified settlement address and exact 48-byte proof relation identifier. The proof commits to the trusted route. A caller cannot select a different chain ID, recipient or contract for an existing proof. The [public vector](https://github.com/willpiam/hegemon-ethereum-bridge/blob/ebd9cd485e69865d4b82fd6b3923f332c3f72e07/hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json) covers both destination encodings.
+`RELEASE = None` disables the dedicated route even in a node built with `bridge-deposit-testnet`. There is no environment or RPC override. The extra `bridge-4c-sepolia` feature sets those three values at compile time. The proof commits to the trusted route. A caller cannot select a different chain ID, recipient or contract for an existing proof. The [public vector](https://github.com/willpiam/hegemon-ethereum-bridge/blob/ebd9cd485e69865d4b82fd6b3923f332c3f72e07/hegemon-to-ethereum-relay-implementation/evidence/m4/deposits.json) covers both destination encodings.
 
 From a clean checkout with Rust 1.91.1 and locked dependencies available offline, run the following checks.
 
@@ -18,11 +18,27 @@ python3 scripts/rehearse-bridge-4c.py
 
 The [rehearsal](../scripts/rehearse-bridge-4c.py) copies only build inputs into a temporary directory. It uses a synthetic settlement address (20 bytes of `4c`) and height 121, the first possible mature spend. It advances the disposable process's view of wall time by one day so that even a new genesis permits historical test mining. It keeps the original timestamps, difficulty rules and future-skew check. No service, network task or listener starts. The real node clocks and the live release remain unchanged.
 
-Inside the test, `WalletStore::submit_local_deposit` journals the exact spend before invoking the sender. `deposit_submit_request` builds the single object argument for `hegemon_submitAction`. The native dispatcher requires private loopback RPC in unsafe mode. Both live peers currently use more restrictive modes. The test loses the first acknowledgement, reopens the encrypted wallet, sends identical bytes again and checks the returned action ID and the single pending entry. The public RPC never accepts this action. The rehearsal exercises the dispatcher in process. A real client still needs a private transport and a controlled service rollout.
+Inside the test, `WalletStore::submit_local_deposit` journals the exact spend before invoking the sender. `deposit_submit_request` builds the single object argument for `hegemon_submitAction`. The native dispatcher requires private loopback RPC in unsafe mode. The launch peers use more restrictive modes. The upgraded author uses private loopback submission and the validator stays in safe mode. The test loses the first acknowledgement, reopens the encrypted wallet, sends identical bytes again and checks the returned action ID and the single pending entry. The public RPC never accepts this action. The rehearsal exercises the dispatcher in process. The dedicated client below supplies the private transport.
 
 ### Local result on 29 December 2026
 
 A reward of 400,000,000 atoms funded a 100,000,000-atom lock, 2,000-atom fee and 299,998,000 atoms of shielded change. The first branch included the action at 121. A heavier fork removed it. Reusing the same bytes at 129 preserved the deposit ID and changed its inclusion coordinates. A fresh peer followed the shorter, higher-work branch at 131 over the old branch at 132. These results apply only to the disposable source-chain rehearsal.
+
+## Dedicated release at 472
+
+[Seven finalized Sepolia checkpoints](https://github.com/willpiam/hegemon-ethereum-bridge/tree/2f9fa7d/hegemon-to-ethereum-relay-implementation/evidence/m4/4c/trial) passed the publication checks. The [settlement contract](https://sepolia.etherscan.io/address/0x6069DAE91c8d04B1C9b409d96dd976CBaBd6AA7F#code) is the sole authorized destination on chain 11155111. The release pins the v1 relation identifier printed below. A rewind below 472 restores the previous rule. The manifest, genesis and header rules stay fixed.
+
+From this feature branch with Rust 1.91.1, build both programs together.
+
+```bash
+cargo test --release --locked --offline -p protocol-kernel --features bridge-4c-sepolia bridge_deposit
+cargo test --release --locked --offline -p hegemon-node --lib --features bridge-4c-sepolia,bridge-deposit-fixtures dedicated_release_checks_height_and_authority
+cargo build --release --locked --offline -p hegemon-node -p wallet --bin hegemon-node --bin private-spend --features hegemon-node/bridge-4c-sepolia,wallet/bridge-4c-sepolia
+```
+
+The author has an empty seed list. The validator uses only `HEGEMON_SEEDS=127.0.0.1:30441`. This pair is isolated from the shared network. Keep NTP or chrony active. Restore and check a copy of both stores with the miner stopped before upgrading in place. Preserve the original wallet, earlier binaries and an offline snapshot. Once activated, continue using the same height schedule even during recovery.
+
+The dedicated wallet command accepts only the private validator at `http://127.0.0.1:19442` and submits to the author at `http://127.0.0.1:19441`. A fresh post-activation relay checkpoint must match the public data before the operator invokes it. Use the dedicated full test wallet with a closed passphrase pipe, the launch manifest and the pinned genesis. The final arguments are `--development-local-candidate bridge4c --recipient 0x…`. This one-shot command spends one mature reward to lock 100,000,000 atoms and pay 2,000 atoms in fees. Run it with the same recipient to reconcile or retry the stored action. A different recipient fails. There is no release or timeout refund.
 
 ## Live local experiment
 
@@ -148,4 +164,4 @@ The dedicated bridge network started with deposits disabled. Its genesis is inde
 
 The shared wallet testnet runs v0.12.0. These tests use a feature branch based on v0.12.3. Before any rollout, verify the exact node revision, pin a distinct rule and proof version, test historical replay and agree on an activation height with the operators. Editing an existing genesis manifest can create a different chain. Do not connect these local histories to the shared network.
 
-The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet retains the exact authorized action for local retries. Private transport, coexistence with other applications, independent review and a rehearsed service rollback are still needed. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. The sibling bridge branch has a direct reference relay and a separate development-only proof relay. The latter checks Groth16 seals over header history. Both rely on the source network enforcing the debit. Neither activates a rule on the shared testnet.
+The full-node lock is the canonical action, retrievable from its block. The separate deposit-only journal belongs to the lower-level store test. The wallet retains the exact authorized action for local retries. Independent review and coexistence testing with other applications remain necessary before wider use. Enforce the global 18-message ceiling across all applications and the stricter eight proof actions per block in this manifest. The sibling bridge branch has a direct reference relay and a separate development-only proof relay. The latter checks Groth16 seals over header history. Both rely on the source network enforcing the debit. Neither activates a rule on the shared testnet.

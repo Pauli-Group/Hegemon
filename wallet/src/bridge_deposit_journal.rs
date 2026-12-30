@@ -179,7 +179,31 @@ impl WalletStore {
         })
     }
 
-    /// This route is for in-process test nodes only. No RPC is selected here.
+    /// Check a persisted action against the requested payee even after inclusion.
+    #[cfg(feature = "bridge-4c-sepolia")]
+    pub fn check_bridge_payment(
+        &self,
+        token: &Authority,
+        id: [u8; 32],
+        payment: protocol_kernel::bridge::bridge_deposit::Payment,
+    ) -> Result<(), WalletError> {
+        self.with_state(|s| {
+            let ctx = token.context();
+            pinned(s, ctx)?;
+            let r = s
+                .private_spend_attempts
+                .iter()
+                .find(|a| a.id == id)
+                .ok_or(err("missing deposit"))?;
+            r.check_deposit_action(ctx, &r.action, false)?;
+            if deposit_projection(&r.action, ctx)?.1 != payment {
+                return Err(err("different deposit recipient or amount"));
+            }
+            Ok(())
+        })
+    }
+
+    /// The caller selects a private test transport. No RPC is selected here.
     /// The local transport returns an exact ID on acknowledgement, None for
     /// a lost reply, or an error to stop. After three lost replies leave the
     /// inputs reserved. The same method resumes a persisted attempt.

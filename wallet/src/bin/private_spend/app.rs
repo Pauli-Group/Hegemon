@@ -51,6 +51,8 @@ impl Failure {
 /// A future command with a second credential must opt in explicitly.
 pub(super) fn prompt_count(command: &Command) -> Option<usize> {
     match command {
+        #[cfg(feature = "bridge-4c-sepolia")]
+        Command::Bridge4c { .. } => Some(1),
         Command::BootstrapNew => Some(2),
         Command::BootstrapRecover { .. } => Some(3),
         Command::SoloRecover(options) => Some(if options.save_to.is_some() { 3 } else { 1 }),

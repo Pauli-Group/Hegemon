@@ -200,7 +200,7 @@ In `protocol/kernel/src/bridge/bridge_deposit.rs`, use the same nonzero destinat
 
 - [x] 2026-12-29. Prove both destinations locally and reject a proof relabelled for the other chain.
 - [x] 2026-12-29. Exercise candidate heights 120 and 121 in the isolated Anvil fixture, including rewind, pin migration and rejection of a changed schedule.
-- [ ] For the separate testnet, pin its own genesis and rehearse a height-based upgrade with historical replay. Leave that route inactive until the address, proof version and publication trial have been verified.
+- [x] 2026-12-29. For the separate testnet, pin its own genesis and rehearse a height-based upgrade with historical replay. Leave that route inactive until the address, proof version and publication trial have been verified.
 
 All 49 kernel tests, five deposit circuit tests and three native deposit tests passed. The wallet randomizes its two change outputs before encryption. A native test assumed the nonzero value always came first. It now recovers each output in its original slot and compares the pair of values after sorting. The wallet permutation and encryption are unchanged.
 
@@ -214,7 +214,7 @@ This continuation follows .agent/PLANS.md. The dedicated network owner wants a o
 ### Progress
 
 - [x] 2026-12-30 05:05 UTC. Confirmed both dedicated peers agree, five verified contracts and seven finalized checkpoints from 200 to 357. The minimum remaining freshness was 636 seconds.
-- [ ] Build and check the opt-in schedule, the loopback-only projections and the private client.
+- [x] 2026-12-30 05:18 UTC. Built both opt-in binaries and passed six kernel checks. A private network namespace reopened both peers at 430. The validator authenticated all 430 headers and empty message lists. The copied full wallet synced to 430.
 - [ ] Upgrade only the two dedicated nodes. Reconcile historical replay, public data and the first fresh post-activation relay checkpoint before submitting anything.
 - [ ] Check one inclusion and its independently delivered Sepolia payment.
 

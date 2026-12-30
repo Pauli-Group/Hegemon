@@ -1068,6 +1068,32 @@ pub(crate) fn chain_get_header(node: &NativeNode, params: Value) -> Result<Value
             let Some(hash) = parse_hash32(hash_hex) else {
                 return Ok(Value::Null);
             };
+            #[cfg(feature = "bridge-4c-sepolia")]
+            if node.config.rpc_addr.ip().is_loopback()
+                && node.config.network.chain_id()
+                    == protocol_kernel::bridge::bridge_deposit::schedule::SOURCE
+            {
+                let Some(meta) = node.header_by_hash(&hash)? else {
+                    return Ok(Value::Null);
+                };
+                let mut view = header_json(&meta);
+                view["timestampMs"] = json!(meta.timestamp_ms);
+                view["powHeaderV2Scale"] = json!(hex::encode(pow_header_from_meta(&meta).encode()));
+                if meta.height > 0 && node.hash_by_height(meta.height)? == Some(hash) {
+                    let actions = decode_block_actions(&meta)?;
+                    let messages = project_messages(Some(node), &actions, meta.height)?;
+                    anyhow::ensure!(
+                        messages.len() == meta.message_count as usize
+                            && bridge_message_root(&messages) == meta.message_root,
+                        "inconsistent canonical message projection"
+                    );
+                    view["bridgeMessagesV1"] = json!(messages
+                        .iter()
+                        .map(|m| hex::encode(m.encode()))
+                        .collect::<Vec<_>>());
+                }
+                return Ok(view);
+            }
             Ok(node
                 .header_by_hash(&hash)?
                 .as_ref()

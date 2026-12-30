@@ -156,13 +156,14 @@ and change atomically. The trusted route supplies the destination EVM chain ID
 alongside the settlement address. The [shared schedule](protocol/kernel/src/bridge/bridge_deposit/schedule.rs)
 pins the dedicated testnet by chain ID, genesis and manifest digest. A
 reviewed release must also pin a height, settlement address on Sepolia and
-debit proof identifier. The current schedule is empty. Even a build with
-`bridge-deposit-testnet` rejects every live deposit.
+debit proof identifier. Only the opt-in
+`bridge-4c-sepolia` build selects the dedicated release at height 472.
+The base feature alone still has an empty schedule.
 
 The wallet and node check the candidate height on each branch. Below the
 boundary the ordinary rules still apply, including after a rollback. The
 node accepts submissions only through private loopback RPC in unsafe mode.
-It reconstructs the action from the exact public arguments. An identical
+It reconstructs the action from the exact public arguments. The dedicated validator supplies ordered message bytes and exact headers on loopback by block hash. An identical
 retry can recover the acknowledgement for one admitted action. The public
 submission policy and mainnet authority remain unchanged.
 

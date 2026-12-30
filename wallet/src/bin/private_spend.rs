@@ -27,6 +27,9 @@ use zeroize::Zeroizing;
 
 #[path = "private_spend/app.rs"]
 mod app;
+#[cfg(feature = "bridge-4c-sepolia")]
+#[path = "private_spend/bridge4c.rs"]
+mod bridge4c;
 #[path = "private_spend/send.rs"]
 mod send;
 
@@ -216,6 +219,12 @@ struct SoloRecover {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Make or resume exactly one 1 HGN lock on the dedicated Sepolia test route.
+    #[cfg(feature = "bridge-4c-sepolia")]
+    Bridge4c {
+        #[arg(long)]
+        recipient: String,
+    },
     /// Create an encrypted single-key wallet offline; print only its public V8 address.
     BootstrapNew,
     /// Recover the same keys into a fresh wallet for a new-network rescan; source is untouched.
@@ -1181,6 +1190,15 @@ fn bootstrap_address(path: &Path, passphrase: &str, index: u32) -> Result<Value>
     bootstrap_public(&store, index)
 }
 fn validate_network_args(args: &Args) -> Result<()> {
+    #[cfg(feature = "bridge-4c-sepolia")]
+    if let Command::Bridge4c { recipient } = &args.command {
+        ensure!(
+            args.rpc == bridge4c::VALIDATOR
+                && args.development_local_candidate
+                && unhex::<20>(recipient)? != [0; 20],
+            "expected dedicated validator and a valid recipient"
+        );
+    }
     if matches!(&args.command, Command::RecoverDisabledSubmit { .. }) {
         ensure!(
             !args.development_local_candidate,
@@ -1561,6 +1579,11 @@ async fn run(args: Args, failure: &mut app::Failure) -> Result<Value> {
         | Command::RecoveryRange { .. }
         | Command::BootstrapAddress { .. } => unreachable!("offline bootstrap returned before RPC"),
         Command::SoloRecover(_) => unreachable!("solo recovery returned before writable open"),
+        #[cfg(feature = "bridge-4c-sepolia")]
+        Command::Bridge4c { recipient } => {
+            failure.code = "dedicated_deposit_failed";
+            return bridge4c::deliver(&store, &token, r, unhex(&recipient)?).await;
+        }
         Command::New | Command::Sync => println!("synced {}", r.parent_height),
         Command::Address { index } => {
             failure.code = "address_failed";

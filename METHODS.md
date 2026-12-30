@@ -152,7 +152,7 @@ its original network, genesis, settlement and spend relation to the EVM chain
 and activation height on reopen. Only the original Anvil fixture may upgrade
 the earlier local pin format.
 
-For the dedicated bridge chain, first run the empty-schedule checks. Then
+For the base feature, first run the empty-schedule checks. Then
 use [the offline rehearsal](scripts/rehearse-bridge-4c.py) to substitute a
 fixed synthetic address and height in a temporary build. Check the exact
 manifest, chain ID, genesis and proof identifier. A dropped JSON-RPC reply
@@ -161,6 +161,13 @@ Check for one pending action and one lock. Replay from a fresh database,
 remove the deposit on a heavier fork, then include the same spend again.
 Its deposit ID stays fixed even as its inclusion coordinates change. The
 real node clocks, launch manifest and checked-in schedule must stay intact.
+
+For the additional `bridge-4c-sepolia` feature, check candidate heights
+471, 472, 473 and 471 again. Reopen a pre-upgrade copy of the chain in a
+private network namespace. Compare both peers and check every canonical
+header and message list before starting the miner. Only the full development
+wallet uses the isolated author for submission. It scans the independent
+validator first and checks the saved recipient and amount on every retry.
 
 The v1 carrier and retry journal use the same fixed 48-byte relation ID as
 the original local wallet. A test pins the implementation sources separately
